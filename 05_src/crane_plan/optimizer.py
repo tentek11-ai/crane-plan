@@ -88,9 +88,59 @@ def _duration(project: ProjectInput, placements: list[Placement]) -> float:
     return hours / (project.hours_per_day * project.utilization)
 
 
+def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration], step_m: float = 2.0) -> list[str]:
+    """Объяснить пользователю, почему поиск не дал допустимого размещения."""
+    reasons: list[str] = []
+    if not configs:
+        return ["Локальный каталог кранов пуст: добавьте проверенные конфигурации и грузовые характеристики."]
+    grid = list(candidate_grid(project.site.boundary, step_m))
+    valid_bases = [point for point in grid if _valid_base(point, project)]
+    if not valid_bases:
+        return [
+            "Внутри площадки не найдено ни одной допустимой точки установки крана.",
+            f"Проверьте расстояние от здания ({project.site.min_crane_to_building_m:g}-{project.site.max_crane_to_building_m:g} м), границу площадки и запретные зоны.",
+        ]
+    max_jib = max(config.jib_length_m for config in configs)
+    max_hook = max(config.max_free_standing_hook_height_m for config in configs)
+    for point_index, wp in enumerate(project.work_points, 1):
+        name = wp.name or f"Точка подачи груза {point_index}"
+        min_radius = min(distance(base, wp.point) for base in valid_bases)
+        if min_radius > max_jib:
+            reasons.append(f"{name}: минимальный достижимый вылет {min_radius:.1f} м больше максимальной стрелы в каталоге {max_jib:.1f} м.")
+            continue
+        for load in project.loads:
+            hook_height = required_hook_height(wp.level_m, load.height_m, 1.5, True)
+            if hook_height > max_hook:
+                reasons.append(f"{name}: для груза «{load.name}» нужна высота крюка {hook_height:.1f} м, а максимум свободностоящих конфигураций {max_hook:.1f} м. Нужна пристёжка или другая башенная конфигурация.")
+                continue
+            best_capacity = 0.0
+            best_radius = None
+            for base in valid_bases:
+                radius = distance(base, wp.point)
+                for config in configs:
+                    if radius <= config.jib_length_m and hook_height <= config.max_free_standing_hook_height_m:
+                        capacity = allowed_capacity_kg(config, radius)
+                        if capacity > best_capacity:
+                            best_capacity, best_radius = capacity, radius
+            if best_capacity + 1e-6 < load.total_kg:
+                radius_text = f" при вылете {best_radius:.1f} м" if best_radius is not None else ""
+                reasons.append(f"{name}: груз «{load.name}» требует {load.total_kg:.0f} кг, доступно не более {best_capacity:.0f} кг{radius_text}. Уменьшите вылет, массу/оснастку или выберите более грузоподъёмную конфигурацию.")
+            try:
+                danger = danger_zone_offset_from_outer_edge(wp.level_m, load.largest_dimension_m)
+                available = distance_to_polygon(wp.point, project.site.boundary)
+                if available < danger and not project.protective_screen_possible:
+                    reasons.append(f"{name}: для груза «{load.name}» опасная зона требует {danger:.1f} м до границы, доступно {available:.1f} м. Уточните границу либо подтвердите возможность защитного ограждения.")
+            except NormativeInputError as exc:
+                reasons.append(f"{name}: нельзя определить опасную зону для груза «{load.name}»: {exc}")
+    if not reasons:
+        reasons.append("Отдельные точки подачи достижимы, но одним или двумя кранами их нельзя покрыть одновременно при текущих границах, запретах и расстояниях установки.")
+        reasons.append("Попробуйте расширить допустимую зону установки, скорректировать запретные зоны или добавить другую проверенную конфигурацию крана.")
+    return list(dict.fromkeys(reasons))
+
+
 def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_variants: int = 3, step_m: float = 2.0) -> list[ScenarioResult]:
     if not project.work_points:
-        return [ScenarioResult("BLOCKED", [], ["Не заданы рабочие точки"], [])]
+        return [ScenarioResult("BLOCKED", [], ["Не заданы точки подачи грузов на здание"], [])]
     candidates = _candidate_placements(project, configs, step_m)
     all_points = set(range(len(project.work_points)))
     scenarios: list[ScenarioResult] = []
@@ -135,5 +185,5 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 if set(covered) == all_points:
                     scenario.warnings.append("130 EC-B 8 также подходит в этой позиции и может быть принят как резервная 8-тонная модель")
     if not unique:
-        return [ScenarioResult("BLOCKED", [], ["Подходящее размещение не найдено. Проверьте границы, рабочие точки, грузы и защитные меры."], [])]
+        return [ScenarioResult("BLOCKED", [], diagnose_no_solution(project, configs, step_m), [])]
     return unique

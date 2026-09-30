@@ -34,7 +34,7 @@ class WorkPoint:
     y: float
     level_m: float
     load_index: int
-    name: str = "Рабочая точка"
+    name: str = "Точка подачи груза"
 
     @property
     def point(self) -> Point:

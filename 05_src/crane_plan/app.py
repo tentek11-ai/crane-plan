@@ -18,7 +18,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 0.9.0 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 0.9.1 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -124,13 +124,13 @@ class CranePlanApp(tk.Tk):
         ttk.Button(actions, text="4. Запретная зона", command=lambda: self.set_mode("restricted")).pack(side="left", padx=3)
         ttk.Button(actions, text="Замкнуть контур", command=self.finish_contour).pack(side="left", padx=3)
         ttk.Button(actions, text="Отменить сегмент", command=self.undo_contour_point).pack(side="left", padx=3)
-        ttk.Button(actions, text="5. Рабочие точки", command=lambda: self.set_mode("workpoint")).pack(side="left", padx=3)
+        ttk.Button(actions, text="5. Точки подачи грузов", command=lambda: self.set_mode("workpoint")).pack(side="left", padx=3)
         ttk.Button(actions, text="Очистить разметку", command=self.clear_markup).pack(side="right", padx=3)
         zones = ttk.Frame(frame)
         zones.pack(fill="x", padx=6, pady=(0, 5))
         ttk.Button(zones, text="6. Зона разгрузки", command=lambda: self.set_mode("unloading")).pack(side="left", padx=3)
         ttk.Button(zones, text="7. Зона складирования", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
-        ttk.Label(zones, text="Для каждой зоны укажите вершины и нажмите «Замкнуть контур».").pack(side="left", padx=10)
+        ttk.Label(zones, text="Точка подачи — место на здании, куда кран должен доставить груз. Для зон укажите вершины и замкните контур.").pack(side="left", padx=10)
         self.canvas = tk.Canvas(frame, bg="#ececec", cursor="crosshair")
         self.canvas.pack(fill="both", expand=True, padx=6, pady=5)
         self.canvas.bind("<Button-1>", self.on_canvas_click)
@@ -264,7 +264,7 @@ class CranePlanApp(tk.Tk):
             messagebox.showwarning("Сначала масштаб", "Сначала выберите две точки масштаба.")
             return
         self.mode = mode
-        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"рабочие точки", "unloading":"зона разгрузки", "storage":"зона складирования"}
+        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"точки подачи грузов на здание", "unloading":"зона разгрузки", "storage":"зона складирования"}
         instruction = " Щёлкайте вершины по порядку: линии строятся автоматически, затем нажмите «Замкнуть контур»." if mode in self.contour_pixels else " Щёлкните требуемые точки."
         self.status.set(f"Режим: {names[mode]}.{instruction}")
 
@@ -295,7 +295,7 @@ class CranePlanApp(tk.Tk):
         elif self.mode == "storage": self.current_storage_points.append(world); color="#7a1fa2"
         else:
             level = float(self.parapet.get()) - float(self.pit_bottom.get())
-            self.work_points.append(WorkPoint(world[0], world[1], level, 0, f"Точка {len(self.work_points)+1}"))
+            self.work_points.append(WorkPoint(world[0], world[1], level, 0, f"Точка подачи {len(self.work_points)+1}"))
             self.canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill="#008800",tags="markup")
             return
         pixels = self.contour_pixels[self.mode]
@@ -405,9 +405,59 @@ class CranePlanApp(tk.Tk):
             result.append(Load(v[0],float(v[1]),float(v[2]),float(v[3]),float(v[4]),float(v[5]),int(float(v[6]))))
         return result
 
+    def _input_issues(self):
+        blockers=[]; reminders=[]
+        if not self.plan_pdf: blockers.append("Загрузите векторный PDF-план.")
+        if self.m_per_pixel is None or self.origin_px is None: blockers.append("Задайте масштаб плана по двум точкам и известному расстоянию.")
+        if len(self.site_points)<3 or "site" not in self.closed_contours: blockers.append("Нарисуйте и замкните границу строительной площадки.")
+        if len(self.building_points)<3 or "building" not in self.closed_contours: blockers.append("Нарисуйте и замкните контур строящегося здания.")
+        if self.current_zone_points: blockers.append("Завершите или отмените незамкнутую запретную зону.")
+        if self.current_storage_points: blockers.append("Завершите или отмените незамкнутую зону складирования.")
+        if not self.work_points: blockers.append("Укажите минимум одну точку подачи груза — место на здании, куда кран должен доставлять материалы.")
+        try:
+            loads=self._collect_loads()
+            if not loads: blockers.append("Добавьте минимум один груз.")
+            for load in loads:
+                if not load.name.strip() or load.load_kg<=0 or load.rigging_kg<0 or min(load.length_m,load.width_m,load.height_m)<=0 or load.lifts<=0:
+                    blockers.append(f"Исправьте параметры груза «{load.name or 'без названия'}»: масса, габариты и количество подъёмов должны быть положительными.")
+        except Exception:
+            blockers.append("Исправьте числовые значения в таблице грузов.")
+        try:
+            pit=float(self.pit_bottom.get()); parapet=float(self.parapet.get())
+            if parapet<=pit: blockers.append("Отметка верха парапета должна быть выше отметки низа котлована.")
+        except ValueError: blockers.append("Заполните отметки низа котлована и верха парапета числами.")
+        try:
+            year=int(self.year.get())
+            if year<2000 or year>2100: blockers.append("Укажите год проекта в диапазоне 2000-2100.")
+        except ValueError: blockers.append("Укажите год проекта целым числом.")
+        try:
+            hours=float(self.hours.get()); utilization=float(self.utilization.get()); minimum=float(self.min_distance.get()); maximum=float(self.max_distance.get())
+            if hours<=0 or hours>24: blockers.append("Рабочее время должно быть больше 0 и не более 24 часов в сутки.")
+            if utilization<=0 or utilization>1: blockers.append("Коэффициент использования должен быть больше 0 и не более 1.")
+            if minimum<0 or maximum<minimum: blockers.append("Максимальное расстояние от здания должно быть не меньше минимального; минимум не может быть отрицательным.")
+        except ValueError: blockers.append("Исправьте числовые настройки расчёта: часы, коэффициент и расстояния от здания.")
+        if not self.project_name.get().strip(): reminders.append("Заполните название объекта для титульного листа ППРк.")
+        if not self.city.get().strip(): reminders.append("Заполните город для титульного листа ППРк.")
+        if not self.unloading_points: reminders.append("Нанесите зону разгрузки для комплектного стройгенплана.")
+        if not self.storage_zones: reminders.append("Нанесите минимум одну зону складирования.")
+        if not self.section_pdf: reminders.append("Загрузите PDF-разрез для высотной схемы.")
+        elif self.section_m_per_pixel is None: reminders.append("Откалибруйте разрез по нижней и верхней точкам.")
+        if not self.author.get().strip(): reminders.append("Поле разработчика ППРк не заполнено; в отчёте останется строка для ручного заполнения.")
+        return list(dict.fromkeys(blockers)), reminders
+
+    def _show_input_check(self, blockers, reminders):
+        self.results.delete("1.0","end")
+        self.results.insert("end","ПРОВЕРКА ИСХОДНЫХ ДАННЫХ\n\n")
+        if blockers:
+            self.results.insert("end","Расчёт не запущен. Необходимо заполнить или исправить:\n")
+            for item in blockers: self.results.insert("end",f"  • {item}\n")
+        if reminders:
+            self.results.insert("end","\nДля полного комплекта ППРк рекомендуется дополнить:\n")
+            for item in reminders: self.results.insert("end",f"  • {item}\n")
+
     def _project(self):
         if len(self.site_points)<3 or len(self.building_points)<3: raise ValueError("Нужно нанести границу площадки и контур здания минимум по трём точкам")
-        if not self.work_points: raise ValueError("Нужно нанести рабочие точки здания")
+        if not self.work_points: raise ValueError("Нужно нанести точки подачи грузов на здание")
         loads=self._collect_loads()
         for wp in self.work_points: wp.load_index=min(wp.load_index,len(loads)-1)
         project = ProjectInput(
@@ -428,14 +478,32 @@ class CranePlanApp(tk.Tk):
 
     def run_calculation(self):
         try:
+            blockers,reminders=self._input_issues()
+            if blockers:
+                self.scenarios=[]; self._show_input_check(blockers,reminders)
+                self.status.set("Расчёт не запущен: исправьте пункты проверки исходных данных.")
+                messagebox.showwarning("Нужно дополнить исходные данные",f"Обнаружено обязательных пунктов: {len(blockers)}. Подробности показаны на вкладке расчёта.")
+                return
             project=self._project(); catalog=load_catalog(self.catalog_path); self.scenarios=optimize(project,catalog,3,2.0)
             self.results.delete("1.0","end")
+            if self.scenarios and self.scenarios[0].status=="BLOCKED":
+                self.results.insert("end","ПОДХОДЯЩИЙ ВАРИАНТ НЕ НАЙДЕН\n\nПочему расчёт не прошёл:\n")
+                for text in self.scenarios[0].reasons: self.results.insert("end",f"  • {text}\n")
+                if reminders:
+                    self.results.insert("end","\nТакже дополните данные для полного ППРк:\n")
+                    for text in reminders: self.results.insert("end",f"  • {text}\n")
+                self.status.set("Подходящий вариант не найден. Причины и рекомендации показаны в расчёте.")
+                messagebox.showwarning("Вариант не найден","Программа определила причины отказа. Они показаны на вкладке расчёта.")
+                return
             for i,s in enumerate(self.scenarios,1):
                 self.results.insert("end",f"ВАРИАНТ {i}: {s.status}\n")
                 for p in s.placements: self.results.insert("end",f"  {p.model}: X={p.x:.1f}, Y={p.y:.1f}; вылет до {p.max_radius_m:.1f} м; высота крюка {p.required_hook_height_m:.1f} м\n")
                 if s.calendar_days is not None: self.results.insert("end",f"  Оценка: {s.calendar_days:.1f} календарных дней\n")
                 for text in s.warnings+s.reasons: self.results.insert("end",f"  • {text}\n")
                 self.results.insert("end","\n")
+            if reminders:
+                self.results.insert("end","ДОПОЛНИТЬ ДЛЯ ПОЛНОГО ППРк:\n")
+                for text in reminders: self.results.insert("end",f"  • {text}\n")
             self.status.set("Расчёт завершён. Проверьте условия каждого варианта.")
         except Exception as exc: messagebox.showerror("Расчёт не выполнен",str(exc))
 

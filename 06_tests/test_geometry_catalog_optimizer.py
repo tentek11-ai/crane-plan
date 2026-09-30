@@ -76,6 +76,19 @@ class OptimizerTests(unittest.TestCase):
         catalog = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")
         result = optimize(project, catalog, step_m=5)
         self.assertEqual(result[0].status, "BLOCKED")
+        self.assertTrue(any("требует 13100 кг" in reason and "доступно" in reason for reason in result[0].reasons))
+
+    def test_explains_when_installation_area_is_empty(self):
+        project = ProjectInput(
+            name="Тест", city="Москва", year=2026, author="", email="",
+            pit_bottom_m=0, parapet_m=20,
+            site=SiteInput([(-10,-10),(10,-10),(10,10),(-10,10)], [(-9,-9),(9,-9),(9,9),(-9,9)], min_crane_to_building_m=20, max_crane_to_building_m=25),
+            loads=[Load("Груз",1000,100,1,1,1)], work_points=[WorkPoint(0,0,20,0)], protective_screen_possible=True,
+        )
+        catalog = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")
+        result = optimize(project, catalog, step_m=2)
+        self.assertEqual(result[0].status, "BLOCKED")
+        self.assertTrue(any("ни одной допустимой точки установки" in reason for reason in result[0].reasons))
 
 
 if __name__ == "__main__":
