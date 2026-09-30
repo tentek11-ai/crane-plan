@@ -17,6 +17,7 @@ from reportlab.lib.utils import ImageReader
 
 from .geometry import polygon_bounds
 from .models import ProjectInput, ScenarioResult
+from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 from .pdf_workspace import render_page
 
 NAVY = colors.HexColor("#17365D")
@@ -87,14 +88,57 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
     _draw_polygon(canvas,project.site.boundary,transform,colors.black)
     _draw_polygon(canvas,project.site.building,transform,colors.HexColor("#0066CC"),colors.HexColor("#DCE6F1"),1.6)
     for zone in project.site.restricted_zones: _draw_polygon(canvas,zone,transform,RED,colors.HexColor("#FADBD8"),1.5)
+    _draw_polygon(canvas,project.site.unloading_zone,transform,colors.HexColor("#E67E00"),colors.HexColor("#FDEBD0"),1.5)
+    for zone in project.site.storage_zones: _draw_polygon(canvas,zone,transform,colors.HexColor("#7A1FA2"),colors.HexColor("#E8DAEF"),1.5)
+    try:
+        offsets=[danger_zone_offset_from_outer_edge(wp.level_m,load.largest_dimension_m) for wp in project.work_points for load in project.loads]
+        if offsets:
+            bx0,by0,bx1,by1=polygon_bounds(project.site.building); d=max(offsets)
+            canvas.setDash(5,3); _draw_polygon(canvas,[(bx0-d,by0-d),(bx1+d,by0-d),(bx1+d,by1+d),(bx0-d,by1+d)],transform,colors.HexColor("#D00000"),None,1.0); canvas.setDash()
+    except NormativeInputError:
+        pass
+    for index,wp in enumerate(project.work_points,1):
+        x,y=transform(wp.point); canvas.setFillColor(colors.HexColor("#009E73")); canvas.rect(x-1.5*mm,y-1.5*mm,3*mm,3*mm,stroke=0,fill=1)
+        canvas.setFont(font,7); canvas.drawString(x+2*mm,y+2*mm,f"РТ-{index}")
     for index,placement in enumerate(scenario.placements,1):
         x,y=transform((placement.x,placement.y)); rx,_=transform((placement.x+placement.max_radius_m,placement.y)); radius=abs(rx-x)
         canvas.setStrokeColor(colors.HexColor("#008040")); canvas.setLineWidth(1.2); canvas.circle(x,y,radius,stroke=1,fill=0)
         canvas.setFillColor(colors.HexColor("#008040")); canvas.circle(x,y,2.2*mm,stroke=1,fill=1); canvas.setFont(font,8)
         canvas.drawString(x+3*mm,y+2*mm,f"К{index} {placement.model}; R={placement.max_radius_m:.1f} м")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
-    canvas.drawString(12*mm,16*mm,"Синий - здание; красный - запретная зона; зелёный - кран и рабочий радиус.")
+    canvas.drawString(12*mm,16*mm,"Синий - здание; красный - запрет/опасная огибающая; оранжевый - разгрузка; фиолетовый - склад; зелёный - кран/РТ.")
     canvas.drawRightString(width-12*mm,16*mm,"Эскиз спроецирован на загруженный план PDF")
+    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); canvas.restoreState(); canvas.showPage()
+
+
+def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int) -> None:
+    font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    canvas.drawString(12*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. Вариант {number}")
+    left,bottom=12*mm,25*mm; draw_w,draw_h=width-24*mm,height-45*mm
+    source=Path(project.source_section_pdf) if project.source_section_pdf else None
+    calibrated=bool(source and source.exists() and project.section_m_per_pixel>0)
+    if calibrated:
+        image=render_page(source,0,project.section_render_scale); scale=min(draw_w/image.width,draw_h/image.height)
+        shown_w,shown_h=image.width*scale,image.height*scale; left+=(draw_w-shown_w)/2; bottom+=(draw_h-shown_h)/2
+        canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
+        def cv_height(value):
+            px=project.section_origin_x_px+project.section_axis_dx*(value/project.section_m_per_pixel)
+            py=project.section_origin_y_px+project.section_axis_dy*(value/project.section_m_per_pixel)
+            return left+px*scale,bottom+(image.height-py)*scale
+    else:
+        origin=(70*mm,35*mm); available=height-65*mm; max_height=max([p.required_hook_height_m for p in scenario.placements]+[project.parapet_m-project.pit_bottom_m,1])
+        cv_height=lambda value:(origin[0],origin[1]+value/max_height*available)
+    ox,oy=cv_height(0); px,py=cv_height(project.parapet_m-project.pit_bottom_m)
+    canvas.setStrokeColor(colors.HexColor("#0066CC")); canvas.setLineWidth(3); canvas.line(ox+25*mm,oy,px+25*mm,py)
+    canvas.setFont(font,8); canvas.setFillColor(colors.HexColor("#0066CC")); canvas.drawString(px+28*mm,py,f"Верх парапета {project.parapet_m:g} м")
+    canvas.setFillColor(colors.black); canvas.drawString(ox+28*mm,oy,f"Низ котлована {project.pit_bottom_m:g} м")
+    for index,placement in enumerate(scenario.placements,1):
+        tx,ty=cv_height(placement.required_hook_height_m); canvas.setStrokeColor(colors.HexColor("#008040")); canvas.setLineWidth(2)
+        canvas.line(ox,oy,tx,ty); canvas.line(tx-18*mm,ty,tx+18*mm,ty); canvas.line(tx+12*mm,ty,tx+12*mm,ty-8*mm)
+        canvas.setFillColor(colors.HexColor("#008040")); canvas.drawString(tx+20*mm,ty,f"К{index} {placement.model}; H крюка {placement.required_hook_height_m:.1f} м")
+    canvas.setFillColor(colors.black); canvas.setFont(font,7)
+    note="Привязка выполнена по двум точкам загруженного PDF-разреза." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
+    canvas.drawString(12*mm,16*mm,note); canvas.drawRightString(width-12*mm,16*mm,"Проверить по паспорту крана и проекту пристёжек")
     canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); canvas.restoreState(); canvas.showPage()
 
 
@@ -151,5 +195,6 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         for page in base.pages: writer.add_page(page)
         for index,scenario in enumerate(scenarios,1):
             packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _plan_page(canvas,project,scenario,index); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
+            packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _section_page(canvas,project,scenario,index); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         with path.open("wb") as stream: writer.write(stream)
     return path

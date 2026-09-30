@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -17,7 +18,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 0.8.0 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 0.9.0 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -34,6 +35,13 @@ class CranePlanApp(tk.Tk):
         self.section_pdf = ""
         self.plan_image = None
         self.plan_photo = None
+        self.section_image = None
+        self.section_photo = None
+        self.section_image_scale = 1.0
+        self.section_calibration_points: list[tuple[float, float]] = []
+        self.section_m_per_pixel: float | None = None
+        self.section_origin_px: tuple[float, float] | None = None
+        self.section_axis: tuple[float, float] = (0.0, -1.0)
         self.image_scale = 1.0
         self.calibration_points: list[tuple[float, float]] = []
         self.m_per_pixel: float | None = None
@@ -43,7 +51,10 @@ class CranePlanApp(tk.Tk):
         self.building_points: list[tuple[float, float]] = []
         self.current_zone_points: list[tuple[float, float]] = []
         self.restricted_zones: list[list[tuple[float, float]]] = []
-        self.contour_pixels: dict[str, list[tuple[float, float]]] = {"site": [], "building": [], "restricted": []}
+        self.unloading_points: list[tuple[float, float]] = []
+        self.current_storage_points: list[tuple[float, float]] = []
+        self.storage_zones: list[list[tuple[float, float]]] = []
+        self.contour_pixels: dict[str, list[tuple[float, float]]] = {"site": [], "building": [], "restricted": [], "unloading": [], "storage": []}
         self.closed_contours: set[str] = set()
         self.work_points: list[WorkPoint] = []
         self.scenarios = []
@@ -57,11 +68,12 @@ class CranePlanApp(tk.Tk):
     def _build_ui(self):
         notebook = ttk.Notebook(self)
         notebook.pack(fill="both", expand=True, padx=8, pady=8)
-        self.tabs = {name: ttk.Frame(notebook) for name in ("1. Проект", "2. План", "3. Грузы", "4. Расчёт", "5. Отчёт")}
+        self.tabs = {name: ttk.Frame(notebook) for name in ("1. Проект", "2. План", "3. Разрез", "4. Грузы", "5. Расчёт", "6. Отчёт")}
         for name, frame in self.tabs.items():
             notebook.add(frame, text=name)
         self._build_project_tab()
         self._build_plan_tab()
+        self._build_section_tab()
         self._build_loads_tab()
         self._build_calculation_tab()
         self._build_report_tab()
@@ -114,12 +126,29 @@ class CranePlanApp(tk.Tk):
         ttk.Button(actions, text="Отменить сегмент", command=self.undo_contour_point).pack(side="left", padx=3)
         ttk.Button(actions, text="5. Рабочие точки", command=lambda: self.set_mode("workpoint")).pack(side="left", padx=3)
         ttk.Button(actions, text="Очистить разметку", command=self.clear_markup).pack(side="right", padx=3)
+        zones = ttk.Frame(frame)
+        zones.pack(fill="x", padx=6, pady=(0, 5))
+        ttk.Button(zones, text="6. Зона разгрузки", command=lambda: self.set_mode("unloading")).pack(side="left", padx=3)
+        ttk.Button(zones, text="7. Зона складирования", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
+        ttk.Label(zones, text="Для каждой зоны укажите вершины и нажмите «Замкнуть контур».").pack(side="left", padx=10)
         self.canvas = tk.Canvas(frame, bg="#ececec", cursor="crosshair")
         self.canvas.pack(fill="both", expand=True, padx=6, pady=5)
         self.canvas.bind("<Button-1>", self.on_canvas_click)
 
+    def _build_section_tab(self):
+        frame = self.tabs["3. Разрез"]
+        toolbar = ttk.Frame(frame); toolbar.pack(fill="x", padx=6, pady=5)
+        self.section_distance_var = tk.StringVar(value="50")
+        ttk.Label(toolbar, text="Высота между двумя точками, м:").pack(side="left")
+        ttk.Entry(toolbar, textvariable=self.section_distance_var, width=8).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Выбрать низ и верх на разрезе", command=self.start_section_calibration).pack(side="left", padx=3)
+        ttk.Label(toolbar, text="Сначала щёлкните нижнюю, затем верхнюю отметку.").pack(side="left", padx=10)
+        self.section_canvas = tk.Canvas(frame, bg="#ececec", cursor="crosshair")
+        self.section_canvas.pack(fill="both", expand=True, padx=6, pady=5)
+        self.section_canvas.bind("<Button-1>", self.on_section_click)
+
     def _build_loads_tab(self):
-        frame = self.tabs["3. Грузы"]
+        frame = self.tabs["4. Грузы"]
         ttk.Label(frame, text="Стандартные стартовые массы необходимо подтвердить или отредактировать. Укажите нестандартное оборудование для кровли отдельной строкой.", wraplength=1000).pack(anchor="w", padx=10, pady=8)
         columns = ("name", "load", "rigging", "length", "width", "height", "lifts")
         self.load_tree = ttk.Treeview(frame, columns=columns, show="headings", height=16)
@@ -135,7 +164,7 @@ class CranePlanApp(tk.Tk):
         ttk.Button(buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
 
     def _build_calculation_tab(self):
-        frame = self.tabs["4. Расчёт"]
+        frame = self.tabs["5. Расчёт"]
         options = ttk.LabelFrame(frame, text="Настройки")
         options.pack(fill="x", padx=10, pady=10)
         self.priority = tk.StringVar(value="cost")
@@ -154,7 +183,7 @@ class CranePlanApp(tk.Tk):
         self.results.pack(fill="both", expand=True, padx=10, pady=8)
 
     def _build_report_tab(self):
-        frame = self.tabs["5. Отчёт"]
+        frame = self.tabs["6. Отчёт"]
         ttk.Label(frame, text="После расчёта сохраните проект. Будет создана отдельная папка с исходными PDF, версиями project.json и печатным отчётом.", wraplength=900).pack(anchor="w", padx=12, pady=12)
         ttk.Button(frame, text="Сохранить проект и сформировать PDF ППРк", command=self.save_and_report).pack(padx=12, pady=12, anchor="w")
         self.report_path_var = tk.StringVar(value="")
@@ -180,6 +209,8 @@ class CranePlanApp(tk.Tk):
         if path:
             self.section_pdf = path
             self.section_label.config(text=Path(path).name)
+            self._show_section()
+            self.status.set("Разрез загружен. На вкладке «3. Разрез» задайте нижнюю и верхнюю отметки.")
 
     def _show_plan(self):
         if not self.plan_pdf: return
@@ -194,12 +225,46 @@ class CranePlanApp(tk.Tk):
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self.plan_photo, anchor="nw", tags="pdf")
 
+    def _show_section(self):
+        if not self.section_pdf: return
+        image = render_page(self.section_pdf, 0, 1.5)
+        factor = min(1120 / image.width, 650 / image.height, 1.0)
+        self.section_image_scale = factor
+        if factor < 1:
+            image = image.resize((int(image.width * factor), int(image.height * factor)))
+        self.section_image = image; self.section_photo = ImageTk.PhotoImage(image)
+        self.section_canvas.delete("all")
+        self.section_canvas.create_image(0, 0, image=self.section_photo, anchor="nw", tags="pdf")
+
+    def start_section_calibration(self):
+        if not self.section_pdf:
+            messagebox.showwarning("Нет разреза", "Сначала выберите PDF-разрез на вкладке проекта.")
+            return
+        self.section_calibration_points.clear(); self.section_canvas.delete("section_markup")
+        self.status.set("На разрезе укажите нижнюю, затем верхнюю точку с известной разностью отметок.")
+
+    def on_section_click(self, event):
+        if not self.section_pdf: return
+        point=(event.x/self.section_image_scale,event.y/self.section_image_scale)
+        if len(self.section_calibration_points)>=2: self.start_section_calibration()
+        self.section_calibration_points.append(point)
+        self.section_canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill="#7A1FA2",tags="section_markup")
+        if len(self.section_calibration_points)==2:
+            try:
+                p1,p2=self.section_calibration_points; distance=float(self.section_distance_var.get())
+                self.section_m_per_pixel=calibration_m_per_pixel(p1,p2,distance); self.section_origin_px=p1
+                length=math.hypot(p2[0]-p1[0],p2[1]-p1[1]); self.section_axis=((p2[0]-p1[0])/length,(p2[1]-p1[1])/length)
+                self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill="#7A1FA2",width=2,tags="section_markup")
+                self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.")
+            except Exception as exc:
+                messagebox.showerror("Ошибка масштаба разреза",str(exc)); self.section_calibration_points.clear()
+
     def set_mode(self, mode):
         if mode != "calibration" and self.m_per_pixel is None:
             messagebox.showwarning("Сначала масштаб", "Сначала выберите две точки масштаба.")
             return
         self.mode = mode
-        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"рабочие точки"}
+        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"рабочие точки", "unloading":"зона разгрузки", "storage":"зона складирования"}
         instruction = " Щёлкайте вершины по порядку: линии строятся автоматически, затем нажмите «Замкнуть контур»." if mode in self.contour_pixels else " Щёлкните требуемые точки."
         self.status.set(f"Режим: {names[mode]}.{instruction}")
 
@@ -226,6 +291,8 @@ class CranePlanApp(tk.Tk):
         if self.mode == "site": self.site_points.append(world); color="#111111"
         elif self.mode == "building": self.building_points.append(world); color="#0066cc"
         elif self.mode == "restricted": self.current_zone_points.append(world); color="#cc0000"
+        elif self.mode == "unloading": self.unloading_points.append(world); color="#e67e00"
+        elif self.mode == "storage": self.current_storage_points.append(world); color="#7a1fa2"
         else:
             level = float(self.parapet.get()) - float(self.pit_bottom.get())
             self.work_points.append(WorkPoint(world[0], world[1], level, 0, f"Точка {len(self.work_points)+1}"))
@@ -242,6 +309,8 @@ class CranePlanApp(tk.Tk):
     def _current_contour_tag(self):
         if self.mode == "restricted":
             return f"draw_restricted_{len(self.restricted_zones)}"
+        if self.mode == "storage":
+            return f"draw_storage_{len(self.storage_zones)}"
         return f"draw_{self.mode}"
 
     def finish_contour(self):
@@ -252,16 +321,19 @@ class CranePlanApp(tk.Tk):
         if len(pixels) < 3:
             messagebox.showwarning("Недостаточно точек", "Для замкнутого контура требуется минимум три вершины.")
             return
-        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000"}
+        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000", "unloading":"#e67e00", "storage":"#7a1fa2"}
         self.canvas.create_line(*pixels[-1], *pixels[0], fill=colors[self.mode], width=2, tags=("markup", self._current_contour_tag()))
         if self.mode == "restricted":
             self.restricted_zones.append(self.current_zone_points[:])
             self.current_zone_points.clear()
             self.contour_pixels["restricted"] = []
             self.status.set(f"Запретная зона замкнута. Всего зон: {len(self.restricted_zones)}. Можно рисовать следующую.")
+        elif self.mode == "storage":
+            self.storage_zones.append(self.current_storage_points[:]); self.current_storage_points.clear(); self.contour_pixels["storage"]=[]
+            self.status.set(f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. Можно рисовать следующую.")
         else:
             self.closed_contours.add(self.mode)
-            label = "Граница площадки" if self.mode == "site" else "Контур здания"
+            label = {"site":"Граница площадки","building":"Контур здания","unloading":"Зона разгрузки"}[self.mode]
             self.status.set(f"{label} замкнут. Выберите следующий вид разметки.")
 
     def undo_contour_point(self):
@@ -272,12 +344,12 @@ class CranePlanApp(tk.Tk):
         if not pixels:
             return
         pixels.pop()
-        points = self.site_points if self.mode == "site" else self.building_points if self.mode == "building" else self.current_zone_points
+        points = {"site":self.site_points,"building":self.building_points,"restricted":self.current_zone_points,"unloading":self.unloading_points,"storage":self.current_storage_points}[self.mode]
         if points:
             points.pop()
         draw_tag = self._current_contour_tag()
         self.canvas.delete(draw_tag)
-        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000"}
+        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000", "unloading":"#e67e00", "storage":"#7a1fa2"}
         color = colors[self.mode]
         for index, (x, y) in enumerate(pixels):
             if index:
@@ -288,7 +360,8 @@ class CranePlanApp(tk.Tk):
     def clear_markup(self):
         self.calibration_points.clear(); self.m_per_pixel=None; self.origin_px=None
         self.site_points.clear(); self.building_points.clear(); self.current_zone_points.clear(); self.restricted_zones.clear(); self.work_points.clear()
-        self.contour_pixels = {"site": [], "building": [], "restricted": []}; self.closed_contours.clear()
+        self.unloading_points.clear(); self.current_storage_points.clear(); self.storage_zones.clear()
+        self.contour_pixels = {"site": [], "building": [], "restricted": [], "unloading": [], "storage": []}; self.closed_contours.clear()
         self._show_plan(); self.status.set("Разметка очищена. Выберите две точки масштаба.")
 
     def auto_suggest_boundary(self):
@@ -340,13 +413,17 @@ class CranePlanApp(tk.Tk):
         project = ProjectInput(
             self.project_name.get().strip(),self.city.get().strip(),int(self.year.get()),self.author.get().strip(),self.email.get().strip(),
             float(self.pit_bottom.get()),float(self.parapet.get()),
-            SiteInput(self.site_points,self.building_points,self.restricted_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
+            SiteInput(self.site_points,self.building_points,self.restricted_zones,self.unloading_points,self.storage_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
             loads,self.work_points,self.priority.get(),float(self.hours.get()),float(self.utilization.get()),self.screen_possible.get(),False,self.plan_pdf,self.section_pdf,
         )
         if self.origin_px and self.m_per_pixel:
             project.plan_origin_x_px = self.origin_px[0]
             project.plan_origin_y_px = self.origin_px[1]
             project.plan_m_per_pixel = self.m_per_pixel
+        if self.section_origin_px and self.section_m_per_pixel:
+            project.section_origin_x_px=self.section_origin_px[0]; project.section_origin_y_px=self.section_origin_px[1]
+            project.section_axis_dx=self.section_axis[0]; project.section_axis_dy=self.section_axis[1]
+            project.section_m_per_pixel=self.section_m_per_pixel
         return project
 
     def run_calculation(self):

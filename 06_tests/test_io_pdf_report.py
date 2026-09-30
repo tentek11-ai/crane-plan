@@ -71,11 +71,17 @@ class ReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source=Path(tmp)/"plan.pdf"; c=Canvas(str(source),pagesize=A4)
             c.setFont("Helvetica",12); c.drawString(50,780,"SOURCE PLAN"); c.rect(80,120,430,550); c.save()
+            section=Path(tmp)/"section.pdf"; c=Canvas(str(section),pagesize=A4)
+            c.drawString(50,780,"SOURCE SECTION"); c.rect(220,120,170,520); c.save()
             project.source_plan_pdf=str(source); project.plan_m_per_pixel=.2
             project.plan_origin_x_px=300; project.plan_origin_y_px=400
+            project.source_section_pdf=str(section); project.section_m_per_pixel=.1
+            project.section_origin_x_px=300; project.section_origin_y_px=900
+            project.section_axis_dx=0; project.section_axis_dy=-1
             path=generate_report(Path(tmp)/"report.pdf",project,[scenario])
             reader=PdfReader(path); text="\n".join(page.extract_text() or "" for page in reader.pages)
             self.assertIn("Эскиз спроецирован",text)
+            self.assertIn("Привязка выполнена",text)
             self.assertIn("____________________________",text)
 
 

@@ -75,6 +75,12 @@ class ProjectInput:
     plan_origin_y_px: float = 0.0
     plan_m_per_pixel: float = 0.0
     plan_render_scale: float = 1.5
+    section_origin_x_px: float = 0.0
+    section_origin_y_px: float = 0.0
+    section_axis_dx: float = 0.0
+    section_axis_dy: float = -1.0
+    section_m_per_pixel: float = 0.0
+    section_render_scale: float = 1.5
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
