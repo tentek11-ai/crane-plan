@@ -29,25 +29,42 @@ def _coverage(point: Point, config: CraneConfiguration, project: ProjectInput) -
     max_height = 0.0
     warnings: list[str] = []
     for index, wp in enumerate(project.work_points):
-        load = project.loads[wp.load_index]
         radius = distance(point, wp.point)
-        hook_height = required_hook_height(wp.level_m, load.height_m, 1.5, True)
-        if radius > config.jib_length_m or allowed_capacity_kg(config, radius) + 1e-6 < load.total_kg:
+        if radius > config.jib_length_m:
             continue
-        if hook_height > config.max_free_standing_hook_height_m:
+        point_hook_height = 0.0
+        point_ok = True
+        point_danger_warning = False
+        for load in project.loads:
+            hook_height = required_hook_height(wp.level_m, load.height_m, 1.5, True)
+            if allowed_capacity_kg(config, radius) + 1e-6 < load.total_kg:
+                point_ok = False
+                break
+            if hook_height > config.max_free_standing_hook_height_m:
+                point_ok = False
+                warnings.append(f"{wp.name}: для груза «{load.name}» требуется пристёжка или иная высотная конфигурация")
+                break
+            try:
+                danger = danger_zone_offset_from_outer_edge(wp.level_m, load.largest_dimension_m)
+            except NormativeInputError:
+                point_ok = False
+                break
+            if distance_to_polygon(wp.point, project.site.boundary) < danger:
+                if not project.protective_screen_possible:
+                    point_ok = False
+                    break
+                point_danger_warning = True
+            point_hook_height = max(point_hook_height, hook_height)
+        if not point_ok:
+            continue
+        if point_danger_warning:
+            warnings.append(f"{wp.name}: опасная зона выходит за площадку; требуется проект защитного ограждения")
+        if point_hook_height > config.max_free_standing_hook_height_m:
             warnings.append(f"{wp.name}: требуется пристёжка или иная высотная конфигурация")
             continue
-        try:
-            danger = danger_zone_offset_from_outer_edge(wp.level_m, load.largest_dimension_m)
-        except NormativeInputError:
-            continue
-        if distance_to_polygon(wp.point, project.site.boundary) < danger:
-            if not project.protective_screen_possible:
-                continue
-            warnings.append(f"{wp.name}: опасная зона выходит за площадку; требуется проект защитного ограждения")
         covered.append(index)
         max_radius = max(max_radius, radius)
-        max_height = max(max_height, hook_height)
+        max_height = max(max_height, point_hook_height)
     return covered, max_radius, max_height, warnings
 
 

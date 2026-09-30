@@ -65,6 +65,18 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(len(result[0].placements), 1)
         self.assertTrue(any("130 EC-B 8" in warning for warning in result[0].warnings))
 
+    def test_every_load_is_checked_at_every_work_point(self):
+        project = ProjectInput(
+            name="Тест", city="Москва", year=2026, author="Автор", email="a@example.test",
+            pit_bottom_m=0, parapet_m=20,
+            site=SiteInput([(-50,-50),(50,-50),(50,50),(-50,50)], [(-5,-5),(5,-5),(5,5),(-5,5)], min_crane_to_building_m=1, max_crane_to_building_m=25),
+            loads=[Load("Лёгкий",100,10,1,1,1), Load("Сверх нормы",13000,100,1,1,1)],
+            work_points=[WorkPoint(0,0,20,0)], protective_screen_possible=True,
+        )
+        catalog = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")
+        result = optimize(project, catalog, step_m=5)
+        self.assertEqual(result[0].status, "BLOCKED")
+
 
 if __name__ == "__main__":
     unittest.main()
