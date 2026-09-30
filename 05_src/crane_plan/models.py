@@ -71,6 +71,10 @@ class ProjectInput:
     commercial_offer_present: bool = False
     source_plan_pdf: str = ""
     source_section_pdf: str = ""
+    plan_origin_x_px: float = 0.0
+    plan_origin_y_px: float = 0.0
+    plan_m_per_pixel: float = 0.0
+    plan_render_scale: float = 1.5
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

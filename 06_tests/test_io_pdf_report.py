@@ -8,6 +8,7 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from pypdf import PdfReader  # noqa: E402
+from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 from crane_plan.models import Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
 from crane_plan.pdf_workspace import calibration_m_per_pixel, inspect_pdf, pixel_to_world, suggest_vector_bounds  # noqa: E402
@@ -17,7 +18,7 @@ from crane_plan.report import generate_report  # noqa: E402
 
 def sample_project():
     return ProjectInput(
-        "Жилой дом", "Москва", 2026, "Мигин Владимир Игоревич", "tentek11@gmail.com", -3, 45,
+        "Жилой дом", "Москва", 2026, "", "", -3, 45,
         SiteInput([(-50,-50),(50,-50),(50,50),(-50,50)], [(-10,-10),(10,-10),(10,10),(-10,10)]),
         [Load("Бадья",2600,100,1.8,1.8,2.4,100)], [WorkPoint(0,0,48,0)], protective_screen_possible=True,
     )
@@ -63,6 +64,19 @@ class ReportTests(unittest.TestCase):
             text="\n".join(page.extract_text() or "" for page in reader.pages)
             self.assertIn("130 EC-B 6",text)
             self.assertIn("Жилой дом",text)
+
+    def test_report_projects_markup_onto_source_plan_and_allows_blank_author(self):
+        project=sample_project(); project.author=""; project.email=""
+        scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",0,0,[0],25,55)],[],[],3.5,1)
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/"plan.pdf"; c=Canvas(str(source),pagesize=A4)
+            c.setFont("Helvetica",12); c.drawString(50,780,"SOURCE PLAN"); c.rect(80,120,430,550); c.save()
+            project.source_plan_pdf=str(source); project.plan_m_per_pixel=.2
+            project.plan_origin_x_px=300; project.plan_origin_y_px=400
+            path=generate_report(Path(tmp)/"report.pdf",project,[scenario])
+            reader=PdfReader(path); text="\n".join(page.extract_text() or "" for page in reader.pages)
+            self.assertIn("Эскиз спроецирован",text)
+            self.assertIn("____________________________",text)
 
 
 if __name__ == "__main__":

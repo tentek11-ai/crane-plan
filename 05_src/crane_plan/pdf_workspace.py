@@ -37,10 +37,19 @@ def inspect_pdf(path: str | Path) -> PdfInspection:
 
 def render_page(path: str | Path, page_index: int = 0, scale: float = 1.5):
     pdf = pdfium.PdfDocument(str(path))
-    if page_index < 0 or page_index >= len(pdf):
-        raise IndexError("Номер страницы вне диапазона")
-    bitmap = pdf[page_index].render(scale=scale)
-    return bitmap.to_pil()
+    page = bitmap = None
+    try:
+        if page_index < 0 or page_index >= len(pdf):
+            raise IndexError("Номер страницы вне диапазона")
+        page = pdf[page_index]
+        bitmap = page.render(scale=scale)
+        return bitmap.to_pil().copy()
+    finally:
+        if bitmap is not None:
+            bitmap.close()
+        if page is not None:
+            page.close()
+        pdf.close()
 
 
 def calibration_m_per_pixel(p1: tuple[float, float], p2: tuple[float, float], known_distance_m: float) -> float:

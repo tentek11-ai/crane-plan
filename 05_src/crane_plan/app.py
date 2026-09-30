@@ -17,7 +17,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 0.7.3 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 0.8.0 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -82,8 +82,8 @@ class CranePlanApp(tk.Tk):
         self.project_name = self._field(form, 0, "Название объекта")
         self.city = self._field(form, 1, "Город")
         self.year = self._field(form, 2, "Год", "2026")
-        self.author = self._field(form, 3, "Автор", "Мигин Владимир Игоревич")
-        self.email = self._field(form, 4, "E-mail", "tentek11@gmail.com")
+        self.author = self._field(form, 3, "Автор / разработчик ППРк")
+        self.email = self._field(form, 4, "E-mail")
         self.pit_bottom = self._field(form, 5, "Отметка низа котлована, м", "0")
         self.parapet = self._field(form, 6, "Отметка верха парапета, м", "45")
         pdfs = ttk.LabelFrame(frame, text="Исходные PDF")
@@ -337,12 +337,17 @@ class CranePlanApp(tk.Tk):
         if not self.work_points: raise ValueError("Нужно нанести рабочие точки здания")
         loads=self._collect_loads()
         for wp in self.work_points: wp.load_index=min(wp.load_index,len(loads)-1)
-        return ProjectInput(
+        project = ProjectInput(
             self.project_name.get().strip(),self.city.get().strip(),int(self.year.get()),self.author.get().strip(),self.email.get().strip(),
             float(self.pit_bottom.get()),float(self.parapet.get()),
             SiteInput(self.site_points,self.building_points,self.restricted_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
             loads,self.work_points,self.priority.get(),float(self.hours.get()),float(self.utilization.get()),self.screen_possible.get(),False,self.plan_pdf,self.section_pdf,
         )
+        if self.origin_px and self.m_per_pixel:
+            project.plan_origin_x_px = self.origin_px[0]
+            project.plan_origin_y_px = self.origin_px[1]
+            project.plan_m_per_pixel = self.m_per_pixel
+        return project
 
     def run_calculation(self):
         try:
