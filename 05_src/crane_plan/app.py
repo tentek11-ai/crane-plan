@@ -18,7 +18,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 0.9.1 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 1.0.0 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -98,6 +98,11 @@ class CranePlanApp(tk.Tk):
         self.email = self._field(form, 4, "E-mail")
         self.pit_bottom = self._field(form, 5, "Отметка низа котлована, м", "0")
         self.parapet = self._field(form, 6, "Отметка верха парапета, м", "45")
+        self.organization = self._field(form, 7, "Организация")
+        self.project_code = self._field(form, 8, "Шифр проекта")
+        self.project_stage = self._field(form, 9, "Стадия", "ППРк")
+        self.checked_by = self._field(form, 10, "Проверил")
+        self.approved_by = self._field(form, 11, "Утвердил")
         pdfs = ttk.LabelFrame(frame, text="Исходные PDF")
         pdfs.pack(fill="x", padx=12, pady=8)
         self.plan_label = ttk.Label(pdfs, text="План не выбран")
@@ -443,6 +448,10 @@ class CranePlanApp(tk.Tk):
         if not self.section_pdf: reminders.append("Загрузите PDF-разрез для высотной схемы.")
         elif self.section_m_per_pixel is None: reminders.append("Откалибруйте разрез по нижней и верхней точкам.")
         if not self.author.get().strip(): reminders.append("Поле разработчика ППРк не заполнено; в отчёте останется строка для ручного заполнения.")
+        if not self.organization.get().strip(): reminders.append("Заполните организацию для проектного штампа.")
+        if not self.project_code.get().strip(): reminders.append("Заполните шифр проекта для проектного штампа.")
+        if not self.checked_by.get().strip(): reminders.append("Заполните поле «Проверил» для проектного штампа.")
+        if not self.approved_by.get().strip(): reminders.append("Заполните поле «Утвердил» для проектного штампа.")
         return list(dict.fromkeys(blockers)), reminders
 
     def _show_input_check(self, blockers, reminders):
@@ -474,6 +483,8 @@ class CranePlanApp(tk.Tk):
             project.section_origin_x_px=self.section_origin_px[0]; project.section_origin_y_px=self.section_origin_px[1]
             project.section_axis_dx=self.section_axis[0]; project.section_axis_dy=self.section_axis[1]
             project.section_m_per_pixel=self.section_m_per_pixel
+        project.organization=self.organization.get().strip(); project.project_code=self.project_code.get().strip()
+        project.project_stage=self.project_stage.get().strip() or "ППРк"; project.checked_by=self.checked_by.get().strip(); project.approved_by=self.approved_by.get().strip()
         return project
 
     def run_calculation(self):

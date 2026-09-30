@@ -48,13 +48,28 @@ def _table(rows, font, widths=None, size=8, header=True):
     return table
 
 
-def _page_frame(canvas, doc):
+def _project_stamp(canvas, project: ProjectInput, sheet_title: str, sheet_number: str = ""):
+    font=_font(); width,height=canvas._pagesize; x=width-195*mm; y=8*mm; w=185*mm; h=30*mm
+    canvas.setStrokeColor(colors.black); canvas.setLineWidth(.45); canvas.rect(x,y,w,h)
+    canvas.line(x+95*mm,y,x+95*mm,y+h); canvas.line(x+165*mm,y,x+165*mm,y+h)
+    canvas.line(x,y+10*mm,x+w,y+10*mm); canvas.line(x,y+20*mm,x+w,y+20*mm)
+    canvas.setFont(font,6); canvas.setFillColor(colors.black)
+    canvas.drawString(x+2*mm,y+h-4*mm,(project.organization or "ОРГАНИЗАЦИЯ: ____________________")[:52])
+    canvas.drawString(x+2*mm,y+13*mm,(project.name or "ОБЪЕКТ: ____________________")[:56])
+    canvas.drawString(x+2*mm,y+3*mm,sheet_title[:58])
+    canvas.drawCentredString(x+130*mm,y+24*mm,(project.project_code or "ШИФР: ____________________")[:38])
+    canvas.drawCentredString(x+130*mm,y+14*mm,f"{project.project_stage or 'ППРк'} | Разраб.: {(project.author or '______')[:24]}")
+    canvas.setFont(font,5)
+    canvas.drawCentredString(x+130*mm,y+4*mm,f"Пров.: {(project.checked_by or '______')[:20]} | Утв.: {(project.approved_by or '______')[:20]}")
+    canvas.setFont(font,6); canvas.drawCentredString(x+175*mm,y+24*mm,"Лист")
+    canvas.setFont(font,9); canvas.drawCentredString(x+175*mm,y+12*mm,str(sheet_number or "__"))
+
+
+def _page_frame(canvas, doc, project: ProjectInput):
     font = _font(); width, height = A4
     canvas.saveState(); canvas.setStrokeColor(NAVY); canvas.setLineWidth(.7)
     canvas.rect(10*mm, 10*mm, width-20*mm, height-20*mm); canvas.line(10*mm, 18*mm, width-10*mm, 18*mm)
-    canvas.setFont(font, 7); canvas.setFillColor(colors.HexColor("#445566"))
-    canvas.drawString(13*mm, 13*mm, "КранПлан - предварительный ППРк. Требует проверки, дополнения и утверждения.")
-    canvas.drawRightString(width-13*mm, 13*mm, f"Лист {doc.page}"); canvas.restoreState()
+    _project_stamp(canvas,project,"Пояснительная записка",str(doc.page)); canvas.restoreState()
 
 
 def _draw_polygon(canvas, points, transform, stroke, fill=None, width=1.3):
@@ -69,7 +84,7 @@ def _draw_polygon(canvas, points, transform, stroke, fill=None, width=1.3):
 def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int) -> None:
     font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     canvas.drawString(12*mm,height-13*mm,f"СТРОЙГЕНПЛАН. Вариант {number}: расположение башенных кранов")
-    left,bottom=12*mm,25*mm; draw_w,draw_h=width-24*mm,height-45*mm; transform=None
+    left,bottom=12*mm,48*mm; draw_w,draw_h=width-24*mm,height-68*mm; transform=None
     source=Path(project.source_plan_pdf) if project.source_plan_pdf else None
     if source and source.exists() and project.plan_m_per_pixel>0:
         image=render_page(source,0,project.plan_render_scale); scale=min(draw_w/image.width,draw_h/image.height)
@@ -106,15 +121,15 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
         canvas.setFillColor(colors.HexColor("#008040")); canvas.circle(x,y,2.2*mm,stroke=1,fill=1); canvas.setFont(font,8)
         canvas.drawString(x+3*mm,y+2*mm,f"К{index} {placement.model}; R={placement.max_radius_m:.1f} м")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
-    canvas.drawString(12*mm,16*mm,"Синий - здание; красный - запрет/опасная огибающая; оранжевый - разгрузка; фиолетовый - склад; зелёный - кран/РТ.")
-    canvas.drawRightString(width-12*mm,16*mm,"Эскиз спроецирован на загруженный план PDF")
-    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); canvas.restoreState(); canvas.showPage()
+    canvas.drawString(12*mm,42*mm,"Синий - здание; красный - запрет/опасная огибающая; оранжевый - разгрузка; фиолетовый - склад; зелёный - кран/РТ.")
+    canvas.drawRightString(width-12*mm,42*mm,"Эскиз спроецирован на загруженный план PDF")
+    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); _project_stamp(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number)); canvas.restoreState(); canvas.showPage()
 
 
 def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int) -> None:
     font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     canvas.drawString(12*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. Вариант {number}")
-    left,bottom=12*mm,25*mm; draw_w,draw_h=width-24*mm,height-45*mm
+    left,bottom=12*mm,48*mm; draw_w,draw_h=width-24*mm,height-68*mm
     source=Path(project.source_section_pdf) if project.source_section_pdf else None
     calibrated=bool(source and source.exists() and project.section_m_per_pixel>0)
     if calibrated:
@@ -138,8 +153,115 @@ def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResul
         canvas.setFillColor(colors.HexColor("#008040")); canvas.drawString(tx+20*mm,ty,f"К{index} {placement.model}; H крюка {placement.required_hook_height_m:.1f} м")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     note="Привязка выполнена по двум точкам загруженного PDF-разреза." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
-    canvas.drawString(12*mm,16*mm,note); canvas.drawRightString(width-12*mm,16*mm,"Проверить по паспорту крана и проекту пристёжек")
-    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); canvas.restoreState(); canvas.showPage()
+    canvas.drawString(12*mm,42*mm,note); canvas.drawRightString(width-12*mm,42*mm,"Проверить по паспорту крана и проекту пристёжек")
+    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); _project_stamp(canvas,project,"Высотная привязка башенного крана",str(number)); canvas.restoreState(); canvas.showPage()
+
+
+def _wrapped(canvas, text, x, y, width_chars=55, leading=3.5*mm, max_lines=4):
+    words=text.split(); lines=[]; current=""
+    for word in words:
+        test=(current+" "+word).strip()
+        if len(test)>width_chars and current: lines.append(current); current=word
+        else: current=test
+    if current: lines.append(current)
+    for index,line in enumerate(lines[:max_lines]): canvas.drawString(x,y-index*leading,line)
+
+
+def _sling_type(name: str) -> tuple[str,str]:
+    low=name.lower()
+    if "арматур" in low: return "Двухточечная строповка пакета", "Два петлевых стропа или траверса; применять оттяжки."
+    if "опалуб" in low: return "Четырёхветвевая схема за штатные точки", "Проверить замки пакета и исключить свободные элементы."
+    if "газоблок" in low or "поддон" in low: return "Поддон в сертифицированной таре", "Обязательны ограждение/сетка от выпадения блоков."
+    if "бадь" in low or "бетон" in low: return "За штатные цапфы или проушины бадьи", "Затвор закрыт; нахождение под бадьёй запрещено."
+    if "фасад" in low: return "Пакет с траверсой и двумя поясами", "Защитить кромки и исключить прогиб элементов."
+    if "контейнер" in low or "раствор" in low: return "Четырёхветвевая схема за проушины", "Проверить запорные устройства и отсутствие налипания."
+    return "Симметричная четырёхветвевая схема", "Точки зацепки и оснастку подтвердить изготовителем груза."
+
+
+def _draw_sling_card(canvas, project: ProjectInput, load, x, y, w, h, number):
+    font=_font(); canvas.setStrokeColor(colors.HexColor("#657786")); canvas.rect(x,y,w,h)
+    canvas.setFont(font,9); canvas.setFillColor(NAVY); canvas.drawString(x+4*mm,y+h-6*mm,f"{number}. {load.name}")
+    diagram_cx=x+38*mm; hook_y=y+h-17*mm; load_y=y+18*mm; load_w=min(52*mm,max(30*mm,load.length_m/max(load.length_m,load.width_m)*52*mm))
+    canvas.setStrokeColor(colors.black); canvas.setLineWidth(1.2); canvas.circle(diagram_cx,hook_y,2.2*mm,stroke=1,fill=0)
+    title,note=_sling_type(load.name); use_spreader=("арматур" in load.name.lower() or "фасад" in load.name.lower())
+    if use_spreader:
+        canvas.line(diagram_cx,hook_y-2*mm,diagram_cx,hook_y-9*mm); canvas.line(diagram_cx-21*mm,hook_y-9*mm,diagram_cx+21*mm,hook_y-9*mm)
+        canvas.line(diagram_cx-18*mm,hook_y-9*mm,diagram_cx-load_w/2+3*mm,load_y+12*mm); canvas.line(diagram_cx+18*mm,hook_y-9*mm,diagram_cx+load_w/2-3*mm,load_y+12*mm)
+    else:
+        canvas.line(diagram_cx-1*mm,hook_y-2*mm,diagram_cx-load_w/2+3*mm,load_y+12*mm); canvas.line(diagram_cx+1*mm,hook_y-2*mm,diagram_cx+load_w/2-3*mm,load_y+12*mm)
+        canvas.line(diagram_cx,hook_y-2*mm,diagram_cx-10*mm,load_y+12*mm); canvas.line(diagram_cx,hook_y-2*mm,diagram_cx+10*mm,load_y+12*mm)
+    canvas.setFillColor(colors.HexColor("#E7EEF6")); canvas.rect(diagram_cx-load_w/2,load_y,load_w,12*mm,stroke=1,fill=1)
+    if "газоблок" in load.name.lower() or "поддон" in load.name.lower():
+        canvas.line(diagram_cx-load_w/2,load_y,diagram_cx+load_w/2,load_y+12*mm); canvas.line(diagram_cx+load_w/2,load_y,diagram_cx-load_w/2,load_y+12*mm)
+    canvas.setFillColor(colors.black); canvas.setFont(font,7)
+    canvas.drawCentredString(diagram_cx,load_y+4.5*mm,f"Q={load.total_kg:.0f} кг")
+    tx=x+72*mm; canvas.setFont(font,7.5); canvas.setFillColor(NAVY); _wrapped(canvas,title,tx,y+h-18*mm,45,3.7*mm,3)
+    canvas.setFillColor(colors.black); canvas.setFont(font,6.5); _wrapped(canvas,note,tx,y+h-34*mm,48,3.3*mm,4)
+    _wrapped(canvas,"Марку, количество ветвей, угол, точки зацепки и грузоподъёмность оснастки утвердить отдельной картой строповки.",tx,y+h-51*mm,51,3.1*mm,4)
+
+
+def _slinging_page(canvas: Canvas, project: ProjectInput, loads, page_number: int, sheet_number: int):
+    font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFillColor(NAVY); canvas.setFont(font,14)
+    canvas.drawString(12*mm,height-13*mm,f"ТИПОВЫЕ СХЕМЫ СТРОПОВКИ. Лист {page_number}")
+    positions=[(12*mm,120*mm),(151*mm,120*mm),(12*mm,45*mm),(151*mm,45*mm)]
+    for index,(load,pos) in enumerate(zip(loads,positions),1): _draw_sling_card(canvas,project,load,*pos,134*mm,68*mm,(page_number-1)*4+index)
+    canvas.setFont(font,6.5); canvas.setFillColor(RED); canvas.drawString(12*mm,40*mm,"Типовые схемы не заменяют утверждённые карты строповки и паспорта грузозахватных приспособлений.")
+    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); _project_stamp(canvas,project,"Схемы строповки и таблица масс",str(sheet_number)); canvas.restoreState(); canvas.showPage()
+
+
+def _arrow(canvas,x1,y1,x2,y2):
+    from math import atan2,cos,sin,pi
+    canvas.line(x1,y1,x2,y2); angle=atan2(y2-y1,x2-x1)
+    for delta in (.8,-.8): canvas.line(x2,y2,x2-5*mm*cos(angle+delta),y2-5*mm*sin(angle+delta))
+
+
+def _logistics_page(canvas: Canvas, project: ProjectInput, sheet_number: int):
+    font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    canvas.drawString(12*mm,height-13*mm,"ТЕХНОЛОГИЧЕСКАЯ СХЕМА: РАЗГРУЗКА - СКЛАД - ПОДАЧА")
+    boxes=[("Грузовой автомобиль","Подача по команде"),("Зона разгрузки","Строповка и контрольный подъём 200-300 мм"),("Зона складирования","Устойчивое размещение по видам материалов"),("Точка подачи на здании","Приём груза обученным персоналом")]
+    x_positions=[15,82,151,220]
+    for (title,note),xm in zip(boxes,x_positions):
+        x=xm*mm; y=95*mm; canvas.setFillColor(colors.HexColor("#E7EEF6")); canvas.setStrokeColor(NAVY); canvas.rect(x,y,58*mm,42*mm,stroke=1,fill=1)
+        canvas.setFillColor(NAVY); canvas.setFont(font,9); canvas.drawCentredString(x+29*mm,y+32*mm,title)
+        canvas.setFillColor(colors.black); canvas.setFont(font,6.5); _wrapped(canvas,note,x+4*mm,y+23*mm,40,3.3*mm,5)
+    canvas.setStrokeColor(colors.HexColor("#008040")); canvas.setLineWidth(2)
+    for a,b in zip(x_positions,x_positions[1:]): _arrow(canvas,(a+58)*mm,116*mm,b*mm,116*mm)
+    notes=["1. Водитель покидает кабину/опасную зону по принятой схеме.","2. Стропальщик проверяет массу, маркировку и исправность тары.","3. После натяжения выполняется пробный подъём на 200-300 мм.","4. Пронос над людьми, бытовыми помещениями и действующими проездами запрещён.","5. Путь груза назначается внутри границ площадки и контролируемой опасной зоны."]
+    canvas.setFont(font,8); canvas.setFillColor(colors.black)
+    for i,note in enumerate(notes): canvas.drawString(18*mm,(78-i*8)*mm,note)
+    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); _project_stamp(canvas,project,"Схема разгрузки, складирования и подачи",str(sheet_number)); canvas.restoreState(); canvas.showPage()
+
+
+def _installation_page(canvas: Canvas, project: ProjectInput, sheet_number: int):
+    font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    canvas.drawString(12*mm,height-13*mm,"ТЕХНОЛОГИЧЕСКАЯ СХЕМА ПОДЪЁМА И МОНТАЖА ЭЛЕМЕНТА")
+    steps=[("1","Осмотр груза и оснастки"),("2","Строповка по утверждённой карте"),("3","Пробный подъём 200-300 мм"),("4","Перемещение с оттяжками"),("5","Наведение и временное закрепление"),("6","Расстроповка после устойчивого закрепления")]
+    for index,(num,label) in enumerate(steps):
+        col=index%3; row=index//3; x=(15+col*92)*mm; y=(118-row*63)*mm
+        canvas.setFillColor(colors.HexColor("#F3F6F9")); canvas.setStrokeColor(NAVY); canvas.roundRect(x,y,82*mm,48*mm,3*mm,stroke=1,fill=1)
+        canvas.setFillColor(NAVY); canvas.circle(x+10*mm,y+34*mm,6*mm,stroke=1,fill=0); canvas.setFont(font,11); canvas.drawCentredString(x+10*mm,y+31*mm,num)
+        canvas.setFont(font,8); _wrapped(canvas,label,x+20*mm,y+37*mm,36,4*mm,4)
+        if index<5:
+            nx=(15+((index+1)%3)*92)*mm if (index+1)%3 else 0
+            if col<2: canvas.setStrokeColor(colors.HexColor("#008040")); _arrow(canvas,x+82*mm,y+24*mm,x+91*mm,y+24*mm)
+    canvas.setFont(font,7); canvas.setFillColor(RED); canvas.drawString(15*mm,45*mm,"Запрещается исправлять положение стропов на весу, находиться под грузом и расстроповывать незакреплённый элемент.")
+    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); _project_stamp(canvas,project,"Последовательность подъёма и монтажа",str(sheet_number)); canvas.restoreState(); canvas.showPage()
+
+
+def _coordination_page(canvas: Canvas, project: ProjectInput, sheet_number: int):
+    font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    canvas.drawString(12*mm,height-13*mm,"СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ")
+    c1=(95*mm,112*mm); c2=(175*mm,112*mm); radius=58*mm
+    canvas.setStrokeColor(colors.HexColor("#008040")); canvas.setLineWidth(1.5); canvas.circle(*c1,radius,stroke=1,fill=0)
+    canvas.setStrokeColor(colors.HexColor("#C06000")); canvas.circle(*c2,radius,stroke=1,fill=0)
+    canvas.setFillColor(colors.HexColor("#008040")); canvas.circle(*c1,3*mm,stroke=0,fill=1); canvas.setFillColor(colors.HexColor("#C06000")); canvas.circle(*c2,3*mm,stroke=0,fill=1)
+    canvas.setFillColor(colors.black); canvas.setFont(font,8); canvas.drawString(c1[0]-8*mm,c1[1]+5*mm,"Кран К1"); canvas.drawString(c2[0]-8*mm,c2[1]+5*mm,"Кран К2")
+    canvas.setDash(4,3); canvas.setStrokeColor(RED); canvas.rect(117*mm,70*mm,36*mm,84*mm,stroke=1,fill=0); canvas.setDash()
+    canvas.setFillColor(RED); canvas.drawCentredString(135*mm,65*mm,"Зона совместного контроля")
+    notes=["- назначить разные уровни стрел и проверить вертикальный габарит;","- обеспечить не менее установленного проектом горизонтального разрыва;","- задать секторы, приоритет движения и запрет одновременного входа в общую зону;","- применить координатную защиту, радиосвязь и единый порядок команд;","- фактические ограничения уточнить по выбранным кранам и утверждённому ППРк."]
+    canvas.setFont(font,7.5); canvas.setFillColor(colors.black)
+    for i,note in enumerate(notes): canvas.drawString(20*mm,(55-i*6)*mm,note)
+    canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); _project_stamp(canvas,project,"Совместная работа двух кранов",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
 def generate_report(path: str|Path, project: ProjectInput, scenarios: list[ScenarioResult]) -> Path:
@@ -153,10 +275,10 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
     blank="____________________________"; author=project.author.strip() or blank; email=project.email.strip() or blank
     story=[Spacer(1,12*mm),Paragraph("ПРОЕКТ ПРОИЗВОДСТВА РАБОТ КРАНАМИ",title),
         Paragraph("предварительная автоматизированная редакция",ParagraphStyle("Sub",parent=body,alignment=TA_CENTER,fontSize=10)),Spacer(1,8*mm),
-        _table([["Объект",project.name or blank],["Местонахождение",project.city or blank],["Разработчик ППРк",author],["Контактный e-mail",email],["Год",str(project.year)]],font,[48*mm,122*mm],9,False),
+        _table([["Объект",project.name or blank],["Местонахождение",project.city or blank],["Организация",project.organization or blank],["Шифр / стадия",f"{project.project_code or blank} / {project.project_stage or 'ППРк'}"],["Разработчик ППРк",author],["Проверил",project.checked_by or blank],["Утвердил",project.approved_by or blank],["Контактный e-mail",email],["Год",str(project.year)]],font,[48*mm,122*mm],9,False),
         Spacer(1,20*mm),_table([["Разработал","________________","____________","__________"],["Проверил","________________","____________","__________"],["Утвердил","________________","____________","__________"]],font,[35*mm,55*mm,40*mm,40*mm],8,False),
         Spacer(1,12*mm),Paragraph("Подписи, должности, организация, шифр проекта и согласования заполняются разработчиком до выпуска документа в производство.",small),PageBreak()]
-    sheets=[("Пояснительная записка","Исходные данные, технология, организация и безопасность"),("Сравнение вариантов","До трёх вариантов размещения"),("Стройгенплан","Эскиз поверх исходного PDF-плана"),("Высотная привязка","Требуемая высота крюка и отметки"),("Грузовая ведомость","Массы, габариты, оснастка и количество подъёмов"),("Опасные зоны","Границы работы и перемещения грузов"),("Организация разгрузки и складирования","Технологическая последовательность"),("Требования охраны труда и промышленной безопасности","Обязательные организационные меры"),("Контрольные листы","Проверка исходных данных и готовности"),("Лист регистрации изменений","Заполняется при корректировках")]
+    sheets=[("Пояснительная записка","Исходные данные, технология, организация и безопасность"),("Сравнение вариантов","До трёх вариантов размещения"),("Стройгенплан","Эскиз поверх исходного PDF-плана"),("Высотная привязка","Требуемая высота крюка и отметки"),("Грузовая ведомость","Массы, габариты, оснастка и количество подъёмов"),("Схемы строповки","Типовые схемы для каждого груза"),("Опасные зоны","Границы работы и перемещения грузов"),("Разгрузка, складирование и подача","Технологическая схема материального потока"),("Подъём и монтаж элемента","Последовательность безопасной операции"),("Совместная работа кранов","Зоны и организационные ограничения"),("Требования охраны труда и промышленной безопасности","Обязательные организационные меры"),("Контрольные листы","Проверка исходных данных и готовности"),("Лист регистрации изменений","Заполняется при корректировках")]
     story += [Paragraph("ВЕДОМОСТЬ СОСТАВА ППРк",h1),_table([["№","Наименование","Содержание"]]+[[str(i),a,b] for i,(a,b) in enumerate(sheets,1)],font,[10*mm,65*mm,95*mm]),PageBreak()]
     story += [Paragraph("1. ОБЩИЕ ДАННЫЕ И ОБЛАСТЬ ПРИМЕНЕНИЯ",h1),Paragraph(f"ППРк разработан для объекта «{project.name or 'наименование не заполнено'}» в городе {project.city or 'не указан'}. Несущая система - монолитный железобетон; перегородки - газобетонные блоки; наружная облицовка - вентилируемый фасад.",body),Paragraph("Документ определяет предварительное размещение башенных кранов, проверку охвата, грузовысотных параметров, опасных зон и организацию типовых подъёмов. Расчёт фундамента крана, монтаж и демонтаж крана, проект пристёжек, фасадные люльки и специальные подъёмы разрабатываются отдельно.",body),Paragraph("Исходные документы",h2),_table([["Документ","Статус"],["Векторный PDF-план",Path(project.source_plan_pdf).name if project.source_plan_pdf else "Не приложен"],["PDF-разрез",Path(project.source_section_pdf).name if project.source_section_pdf else "Не приложен"],["Паспорт конкретного крана","Подлежит приложению перед утверждением"],["ПОС / календарный график","Подлежит сверке"],["Геология и решение по основанию","Отдельный расчёт"]],font,[75*mm,95*mm]),Paragraph("Высотные исходные данные",h2),Paragraph(f"Отметка низа котлована: {project.pit_bottom_m:g} м. Отметка верха парапета: {project.parapet_m:g} м. Расчётная высота: {project.parapet_m-project.pit_bottom_m:g} м.",body),PageBreak()]
     story += [Paragraph("2. СРАВНЕНИЕ ВАРИАНТОВ И ПРИНЯТОЕ РЕШЕНИЕ",h1)]
@@ -187,8 +309,9 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
     norms=["ФНП для ОПО, на которых используются подъёмные сооружения, приказ Ростехнадзора № 461.","Правила по охране труда при строительстве, реконструкции и ремонте, приказ Минтруда России № 883н.","СП 48.13330.2019 «Организация строительства» с действующими изменениями.","Паспорт и руководство по эксплуатации конкретного экземпляра крана.","Проект основания, проект монтажа/демонтажа и проект пристёжек - при их применимости."]
     for item in norms: story.append(Paragraph("• "+item,body))
     story += [Spacer(1,5*mm),Paragraph("12. ЛИСТ РЕГИСТРАЦИИ ИЗМЕНЕНИЙ",h1),_table([["Изм.","Листы","Содержание изменения","Основание","Подпись","Дата"]]+[["","","","","",""] for _ in range(8)],font,[13*mm,22*mm,65*mm,30*mm,20*mm,20*mm],8),Spacer(1,4*mm),Paragraph(f"Документ сформирован {datetime.now():%d.%m.%Y %H:%M}.",small)]
-    doc=SimpleDocTemplate(str(path),pagesize=A4,leftMargin=15*mm,rightMargin=15*mm,topMargin=16*mm,bottomMargin=22*mm,title=f"ППРк - {project.name}",author=project.author or "")
-    doc.build(story,onFirstPage=_page_frame,onLaterPages=_page_frame)
+    doc=SimpleDocTemplate(str(path),pagesize=A4,leftMargin=15*mm,rightMargin=15*mm,topMargin=16*mm,bottomMargin=42*mm,title=f"ППРк - {project.name}",author=project.author or "")
+    page_callback=lambda canvas,doc:_page_frame(canvas,doc,project)
+    doc.build(story,onFirstPage=page_callback,onLaterPages=page_callback)
     if scenarios:
         from pypdf import PdfReader,PdfWriter
         base=PdfReader(str(path)); writer=PdfWriter()
@@ -196,5 +319,10 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         for index,scenario in enumerate(scenarios,1):
             packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _plan_page(canvas,project,scenario,index); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
             packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _section_page(canvas,project,scenario,index); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
+        for page_index,start in enumerate(range(0,len(project.loads),4),1):
+            packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _slinging_page(canvas,project,project.loads[start:start+4],page_index,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
+        packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _logistics_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
+        packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _installation_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
+        packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _coordination_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         with path.open("wb") as stream: writer.write(stream)
     return path

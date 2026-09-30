@@ -17,11 +17,14 @@ from crane_plan.report import generate_report  # noqa: E402
 
 
 def sample_project():
-    return ProjectInput(
+    project = ProjectInput(
         "Жилой дом", "Москва", 2026, "", "", -3, 45,
         SiteInput([(-50,-50),(50,-50),(50,50),(-50,50)], [(-10,-10),(10,-10),(10,10),(-10,10)]),
         [Load("Бадья",2600,100,1.8,1.8,2.4,100)], [WorkPoint(0,0,48,0)], protective_screen_possible=True,
     )
+    project.organization="Тестовая организация"; project.project_code="TEST-PPRK-01"
+    project.checked_by="Проверяющий"; project.approved_by="Утверждающий"
+    return project
 
 
 class ProjectIOTests(unittest.TestCase):
@@ -33,6 +36,7 @@ class ProjectIOTests(unittest.TestCase):
             loaded = load_project(folder)
             self.assertEqual(loaded.name, project.name)
             self.assertEqual(loaded.site.building, project.site.building)
+            self.assertEqual(loaded.project_code, "TEST-PPRK-01")
 
 
 class PdfWorkspaceTests(unittest.TestCase):
@@ -64,6 +68,9 @@ class ReportTests(unittest.TestCase):
             text="\n".join(page.extract_text() or "" for page in reader.pages)
             self.assertIn("130 EC-B 6",text)
             self.assertIn("Жилой дом",text)
+            self.assertIn("ТИПОВЫЕ СХЕМЫ СТРОПОВКИ",text)
+            self.assertIn("ТЕХНОЛОГИЧЕСКАЯ СХЕМА ПОДЪЁМА",text)
+            self.assertIn("TEST-PPRK-01",text)
 
     def test_report_projects_markup_onto_source_plan_and_allows_blank_author(self):
         project=sample_project(); project.author=""; project.email=""

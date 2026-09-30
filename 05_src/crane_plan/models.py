@@ -81,6 +81,11 @@ class ProjectInput:
     section_axis_dy: float = -1.0
     section_m_per_pixel: float = 0.0
     section_render_scale: float = 1.5
+    organization: str = ""
+    project_code: str = ""
+    project_stage: str = "ППРк"
+    checked_by: str = ""
+    approved_by: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
