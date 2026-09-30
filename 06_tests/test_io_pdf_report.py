@@ -72,6 +72,18 @@ class ReportTests(unittest.TestCase):
             self.assertIn("ТЕХНОЛОГИЧЕСКАЯ СХЕМА ПОДЪЁМА",text)
             self.assertIn("TEST-PPRK-01",text)
 
+    def test_report_can_select_and_reorder_pages(self):
+        project=sample_project()
+        scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",-20,0,[0],25,55)],[],[],3.5,1)
+        with tempfile.TemporaryDirectory() as tmp:
+            full=generate_report(Path(tmp)/"full.pdf",project,[scenario])
+            full_reader=PdfReader(full); last=len(full_reader.pages)-1
+            selected=generate_report(Path(tmp)/"selected.pdf",project,[scenario],selected_pages=[last,0])
+            reader=PdfReader(selected)
+            self.assertEqual(len(reader.pages),2)
+            self.assertIn("СХЕМА СОВМЕСТНОЙ РАБОТЫ",reader.pages[0].extract_text())
+            self.assertIn("ПРОЕКТ ПРОИЗВОДСТВА РАБОТ КРАНАМИ",reader.pages[1].extract_text())
+
     def test_report_projects_markup_onto_source_plan_and_allows_blank_author(self):
         project=sample_project(); project.author=""; project.email=""
         scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",0,0,[0],25,55)],[],[],3.5,1)

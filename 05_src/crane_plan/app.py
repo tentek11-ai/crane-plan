@@ -6,6 +6,7 @@ import json
 import math
 import tkinter as tk
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from tkinter import filedialog, messagebox, ttk
 
 from PIL import ImageTk
@@ -18,7 +19,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 1.0.0 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 1.1.0 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -58,6 +59,8 @@ class CranePlanApp(tk.Tk):
         self.closed_contours: set[str] = set()
         self.work_points: list[WorkPoint] = []
         self.scenarios = []
+        self.report_page_order: list[int] | None = None
+        self.report_excluded_pages: set[int] = set()
         self.loads = self._default_loads()
         self._build_ui()
 
@@ -190,7 +193,11 @@ class CranePlanApp(tk.Tk):
     def _build_report_tab(self):
         frame = self.tabs["6. Отчёт"]
         ttk.Label(frame, text="После расчёта сохраните проект. Будет создана отдельная папка с исходными PDF, версиями project.json и печатным отчётом.", wraplength=900).pack(anchor="w", padx=12, pady=12)
-        ttk.Button(frame, text="Сохранить проект и сформировать PDF ППРк", command=self.save_and_report).pack(padx=12, pady=12, anchor="w")
+        buttons=ttk.Frame(frame); buttons.pack(fill="x",padx=12,pady=8)
+        ttk.Button(buttons, text="Предпросмотр и состав листов", command=self.preview_report_pages).pack(side="left")
+        ttk.Button(buttons, text="Сохранить проект и сформировать PDF ППРк", command=self.save_and_report).pack(side="left",padx=8)
+        self.report_selection_var=tk.StringVar(value="Состав листов: полный комплект по умолчанию")
+        ttk.Label(frame,textvariable=self.report_selection_var).pack(anchor="w",padx=12,pady=4)
         self.report_path_var = tk.StringVar(value="")
         ttk.Label(frame, textvariable=self.report_path_var, wraplength=1000).pack(anchor="w", padx=12, pady=8)
 
@@ -496,6 +503,7 @@ class CranePlanApp(tk.Tk):
                 messagebox.showwarning("Нужно дополнить исходные данные",f"Обнаружено обязательных пунктов: {len(blockers)}. Подробности показаны на вкладке расчёта.")
                 return
             project=self._project(); catalog=load_catalog(self.catalog_path); self.scenarios=optimize(project,catalog,3,2.0)
+            self.report_page_order=None; self.report_excluded_pages.clear(); self.report_selection_var.set("Состав листов: полный комплект по умолчанию")
             self.results.delete("1.0","end")
             if self.scenarios and self.scenarios[0].status=="BLOCKED":
                 self.results.insert("end","ПОДХОДЯЩИЙ ВАРИАНТ НЕ НАЙДЕН\n\nПочему расчёт не прошёл:\n")
@@ -518,6 +526,84 @@ class CranePlanApp(tk.Tk):
             self.status.set("Расчёт завершён. Проверьте условия каждого варианта.")
         except Exception as exc: messagebox.showerror("Расчёт не выполнен",str(exc))
 
+    def preview_report_pages(self):
+        try:
+            if not self.scenarios: self.run_calculation()
+            if not self.scenarios: return
+            project=self._project(); temp=TemporaryDirectory(prefix="craneplan_preview_")
+            preview_path=Path(temp.name)/"preview.pdf"
+            self.status.set("Формируется предпросмотр листов..."); self.update_idletasks()
+            generate_report(preview_path,project,self.scenarios)
+            from pypdf import PdfReader
+            reader=PdfReader(str(preview_path)); page_count=len(reader.pages); titles=[]
+            for number,page in enumerate(reader.pages,1):
+                lines=[line.strip() for line in (page.extract_text() or "").splitlines() if line.strip()]
+                title=lines[0] if lines else f"Лист {number}"
+                titles.append(title[:100])
+            if getattr(reader,"stream",None): reader.stream.close()
+            if self.report_page_order is None or set(self.report_page_order)!=set(range(page_count)):
+                order=list(range(page_count)); excluded=set()
+            else:
+                order=list(self.report_page_order); excluded=set(self.report_excluded_pages)&set(order)
+            dialog=tk.Toplevel(self); dialog.title("Предпросмотр и состав листов ППРк"); dialog.geometry("1080x720"); dialog.transient(self); dialog.grab_set()
+            left=ttk.Frame(dialog); left.pack(side="left",fill="y",padx=8,pady=8)
+            tree=ttk.Treeview(left,columns=("included","number","title"),show="headings",height=27)
+            tree.heading("included",text="Включён"); tree.heading("number",text="Исх. №"); tree.heading("title",text="Наименование листа")
+            tree.column("included",width=70,anchor="center"); tree.column("number",width=55,anchor="center"); tree.column("title",width=420)
+            tree.pack(fill="y",expand=True)
+            preview=ttk.Label(dialog,anchor="center"); preview.pack(side="right",fill="both",expand=True,padx=8,pady=8)
+            controls=ttk.Frame(left); controls.pack(fill="x",pady=6)
+            preview_photo=[None]
+
+            def rebuild(select_index=None):
+                tree.delete(*tree.get_children())
+                for position,page_index in enumerate(order):
+                    tree.insert("","end",iid=str(page_index),values=("нет" if page_index in excluded else "да",page_index+1,titles[page_index]))
+                if select_index is not None:
+                    tree.selection_set(str(select_index)); tree.focus(str(select_index)); tree.see(str(select_index))
+
+            def show_selected(_event=None):
+                selected=tree.selection()
+                if not selected: return
+                page_index=int(selected[0]); image=render_page(preview_path,page_index,.7)
+                image.thumbnail((520,650)); preview_photo[0]=ImageTk.PhotoImage(image)
+                preview.configure(image=preview_photo[0],text="")
+
+            def toggle():
+                selected=tree.selection()
+                if not selected: return
+                page_index=int(selected[0])
+                if page_index in excluded: excluded.remove(page_index)
+                else: excluded.add(page_index)
+                rebuild(page_index); show_selected()
+
+            def move(delta):
+                selected=tree.selection()
+                if not selected: return
+                page_index=int(selected[0]); position=order.index(page_index); target=position+delta
+                if target<0 or target>=len(order): return
+                order[position],order[target]=order[target],order[position]; rebuild(page_index); show_selected()
+
+            def close(save=False):
+                if save:
+                    included=[page for page in order if page not in excluded]
+                    if not included:
+                        messagebox.showwarning("Пустой комплект","Оставьте включённым хотя бы один лист.",parent=dialog); return
+                    self.report_page_order=list(order); self.report_excluded_pages=set(excluded)
+                    self.report_selection_var.set(f"Состав листов: включено {len(included)} из {len(order)}; порядок сохранён")
+                    self.status.set("Состав и порядок листов сохранены для итогового PDF.")
+                dialog.destroy(); temp.cleanup()
+
+            ttk.Button(controls,text="Включить / исключить",command=toggle).pack(side="left")
+            ttk.Button(controls,text="Вверх",command=lambda:move(-1)).pack(side="left",padx=3)
+            ttk.Button(controls,text="Вниз",command=lambda:move(1)).pack(side="left",padx=3)
+            ttk.Button(left,text="Применить состав и порядок",command=lambda:close(True)).pack(fill="x",pady=3)
+            ttk.Button(left,text="Закрыть без изменений",command=lambda:close(False)).pack(fill="x",pady=3)
+            tree.bind("<<TreeviewSelect>>",show_selected); dialog.protocol("WM_DELETE_WINDOW",lambda:close(False))
+            rebuild(order[0]); show_selected(); self.status.set("Предпросмотр готов. Настройте состав и порядок листов.")
+        except Exception as exc:
+            messagebox.showerror("Предпросмотр не выполнен",str(exc))
+
     def save_and_report(self):
         try:
             if not self.scenarios: self.run_calculation()
@@ -527,7 +613,8 @@ class CranePlanApp(tk.Tk):
             if self.plan_pdf: project.source_plan_pdf=str(copy_source_pdf(self.plan_pdf,folder,"план"))
             if self.section_pdf: project.source_section_pdf=str(copy_source_pdf(self.section_pdf,folder,"разрез"))
             save_project(folder,project,[s.to_dict() for s in self.scenarios])
-            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,self.scenarios)
+            selected_pages=None if self.report_page_order is None else [page for page in self.report_page_order if page not in self.report_excluded_pages]
+            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,self.scenarios,selected_pages=selected_pages)
             self.report_path_var.set(f"Готово: {report}")
             self.status.set("Проект и PDF сохранены.")
             messagebox.showinfo("Готово",f"Проект сохранён:\n{folder}")

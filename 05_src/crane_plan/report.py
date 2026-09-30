@@ -264,7 +264,7 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, sheet_number: int)
     canvas.setStrokeColor(NAVY); canvas.rect(8*mm,8*mm,width-16*mm,height-16*mm); _project_stamp(canvas,project,"Совместная работа двух кранов",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
-def generate_report(path: str|Path, project: ProjectInput, scenarios: list[ScenarioResult]) -> Path:
+def generate_report(path: str|Path, project: ProjectInput, scenarios: list[ScenarioResult], selected_pages: list[int] | None = None) -> Path:
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); font=_font(); styles=getSampleStyleSheet()
     for style in styles.byName.values(): style.fontName=font
     title=ParagraphStyle("PPRKTitle",parent=styles["Title"],fontName=font,fontSize=17,leading=21,textColor=NAVY,alignment=TA_CENTER,spaceAfter=8*mm)
@@ -325,4 +325,16 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _installation_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _coordination_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         with path.open("wb") as stream: writer.write(stream)
+    if selected_pages is not None:
+        from pypdf import PdfReader,PdfWriter
+        reader=PdfReader(str(path)); page_count=len(reader.pages)
+        if not selected_pages:
+            raise ValueError("Для итогового ППРк должен быть выбран хотя бы один лист")
+        if len(set(selected_pages))!=len(selected_pages) or any(index<0 or index>=page_count for index in selected_pages):
+            raise ValueError("Некорректный состав или порядок листов ППРк")
+        selected_writer=PdfWriter()
+        for index in selected_pages: selected_writer.add_page(reader.pages[index])
+        selected_path=path.with_name(path.stem+"_selected.pdf")
+        with selected_path.open("wb") as stream: selected_writer.write(stream)
+        selected_path.replace(path)
     return path
