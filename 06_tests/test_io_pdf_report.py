@@ -1,0 +1,69 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT / "05_src"))
+
+from pypdf import PdfReader  # noqa: E402
+from reportlab.pdfgen.canvas import Canvas  # noqa: E402
+from crane_plan.models import Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.pdf_workspace import calibration_m_per_pixel, inspect_pdf, pixel_to_world, suggest_vector_bounds  # noqa: E402
+from crane_plan.project_io import create_project_folder, load_project, save_project  # noqa: E402
+from crane_plan.report import generate_report  # noqa: E402
+
+
+def sample_project():
+    return ProjectInput(
+        "Жилой дом", "Москва", 2026, "Мигин Владимир Игоревич", "tentek11@gmail.com", -3, 45,
+        SiteInput([(-50,-50),(50,-50),(50,50),(-50,50)], [(-10,-10),(10,-10),(10,10),(-10,10)]),
+        [Load("Бадья",2600,100,1.8,1.8,2.4,100)], [WorkPoint(0,0,48,0)], protective_screen_possible=True,
+    )
+
+
+class ProjectIOTests(unittest.TestCase):
+    def test_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = sample_project()
+            folder = create_project_folder(tmp, project)
+            save_project(folder, project)
+            loaded = load_project(folder)
+            self.assertEqual(loaded.name, project.name)
+            self.assertEqual(loaded.site.building, project.site.building)
+
+
+class PdfWorkspaceTests(unittest.TestCase):
+    def test_calibration(self):
+        scale = calibration_m_per_pixel((10,10),(110,10),20)
+        self.assertEqual(scale,0.2)
+        self.assertEqual(pixel_to_world((20,0),(10,10),scale),(2,2))
+
+    def test_vector_pdf_inspection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"vector.pdf"; c=Canvas(str(path))
+            for i in range(12): c.line(10,i*10+10,200,i*10+10)
+            c.drawString(20,200,"Vector plan"); c.save()
+            result=inspect_pdf(path)
+            self.assertTrue(result.likely_vector)
+            self.assertEqual(result.pages,1)
+            bounds=suggest_vector_bounds(path)
+            self.assertLess(bounds[0],bounds[2])
+
+
+class ReportTests(unittest.TestCase):
+    def test_report_is_readable_and_multipage(self):
+        project=sample_project()
+        scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",-20,0,[0],25,55)],[],[],3.5,1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=generate_report(Path(tmp)/"report.pdf",project,[scenario])
+            reader=PdfReader(path)
+            self.assertGreaterEqual(len(reader.pages),4)
+            text="\n".join(page.extract_text() or "" for page in reader.pages)
+            self.assertIn("130 EC-B 6",text)
+            self.assertIn("Жилой дом",text)
+
+
+if __name__ == "__main__":
+    unittest.main()

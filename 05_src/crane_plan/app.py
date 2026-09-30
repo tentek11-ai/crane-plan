@@ -1,0 +1,318 @@
+"""Русский настольный интерфейс первой версии Crane Plan."""
+
+from __future__ import annotations
+
+import json
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import ImageTk
+
+from .catalog import load_catalog
+from .models import Load, ProjectInput, SiteInput, WorkPoint
+from .optimizer import optimize
+from .pdf_workspace import calibration_m_per_pixel, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds
+from .project_io import copy_source_pdf, create_project_folder, save_project
+from .report import generate_report
+
+
+APP_TITLE = "КранПлан 0.7 - предварительная расстановка башенных кранов"
+
+
+class CranePlanApp(tk.Tk):
+    def __init__(self, resource_root: Path | None = None):
+        super().__init__()
+        self.title(APP_TITLE)
+        self.geometry("1180x820")
+        self.minsize(1020, 700)
+        self.resource_root = resource_root or Path(__file__).parents[2]
+        self.catalog_path = self.resource_root / "02_processed_data/cranes/crane_configurations.json"
+        self.loads_path = self.resource_root / "02_processed_data/loads/standard_monolithic_loads.json"
+        self.project_root = Path.home() / "Documents" / "КранПлан проекты"
+        self.plan_pdf = ""
+        self.section_pdf = ""
+        self.plan_image = None
+        self.plan_photo = None
+        self.image_scale = 1.0
+        self.calibration_points: list[tuple[float, float]] = []
+        self.m_per_pixel: float | None = None
+        self.origin_px: tuple[float, float] | None = None
+        self.mode = "calibration"
+        self.site_points: list[tuple[float, float]] = []
+        self.building_points: list[tuple[float, float]] = []
+        self.current_zone_points: list[tuple[float, float]] = []
+        self.restricted_zones: list[list[tuple[float, float]]] = []
+        self.work_points: list[WorkPoint] = []
+        self.scenarios = []
+        self.loads = self._default_loads()
+        self._build_ui()
+
+    def _default_loads(self) -> list[Load]:
+        data = json.loads(self.loads_path.read_text(encoding="utf-8"))
+        return [Load(name=x["name"], load_kg=x["load_kg"], rigging_kg=x["rigging_kg"], length_m=x["length_m"], width_m=x["width_m"], height_m=x["height_m"], lifts=10) for x in data["loads"]]
+
+    def _build_ui(self):
+        notebook = ttk.Notebook(self)
+        notebook.pack(fill="both", expand=True, padx=8, pady=8)
+        self.tabs = {name: ttk.Frame(notebook) for name in ("1. Проект", "2. План", "3. Грузы", "4. Расчёт", "5. Отчёт")}
+        for name, frame in self.tabs.items():
+            notebook.add(frame, text=name)
+        self._build_project_tab()
+        self._build_plan_tab()
+        self._build_loads_tab()
+        self._build_calculation_tab()
+        self._build_report_tab()
+        self.status = tk.StringVar(value="Создайте проект и загрузите векторный PDF-план.")
+        ttk.Label(self, textvariable=self.status, relief="sunken", anchor="w").pack(fill="x", side="bottom")
+
+    def _field(self, parent, row, label, default="", width=45):
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=6, pady=4)
+        var = tk.StringVar(value=str(default))
+        ttk.Entry(parent, textvariable=var, width=width).grid(row=row, column=1, sticky="ew", padx=6, pady=4)
+        return var
+
+    def _build_project_tab(self):
+        frame = self.tabs["1. Проект"]
+        form = ttk.LabelFrame(frame, text="Карточка объекта")
+        form.pack(fill="x", padx=12, pady=12)
+        form.columnconfigure(1, weight=1)
+        self.project_name = self._field(form, 0, "Название объекта")
+        self.city = self._field(form, 1, "Город")
+        self.year = self._field(form, 2, "Год", "2026")
+        self.author = self._field(form, 3, "Автор", "Мигин Владимир Игоревич")
+        self.email = self._field(form, 4, "E-mail", "tentek11@gmail.com")
+        self.pit_bottom = self._field(form, 5, "Отметка низа котлована, м", "0")
+        self.parapet = self._field(form, 6, "Отметка верха парапета, м", "45")
+        pdfs = ttk.LabelFrame(frame, text="Исходные PDF")
+        pdfs.pack(fill="x", padx=12, pady=8)
+        self.plan_label = ttk.Label(pdfs, text="План не выбран")
+        self.plan_label.grid(row=0, column=1, sticky="w", padx=6, pady=5)
+        ttk.Button(pdfs, text="Выбрать план PDF", command=self.choose_plan).grid(row=0, column=0, padx=6, pady=5)
+        self.section_label = ttk.Label(pdfs, text="Разрез не выбран")
+        self.section_label.grid(row=1, column=1, sticky="w", padx=6, pady=5)
+        ttk.Button(pdfs, text="Выбрать разрез PDF", command=self.choose_section).grid(row=1, column=0, padx=6, pady=5)
+        ttk.Label(frame, text="Разрез используется для высотной привязки. В первой версии отметки вводятся вручную и проверяются по выбранному PDF.", wraplength=900).pack(anchor="w", padx=18, pady=8)
+
+    def _build_plan_tab(self):
+        frame = self.tabs["2. План"]
+        toolbar = ttk.Frame(frame)
+        toolbar.pack(fill="x", padx=6, pady=5)
+        self.distance_var = tk.StringVar(value="10")
+        ttk.Label(toolbar, text="Известное расстояние, м:").pack(side="left")
+        ttk.Entry(toolbar, textvariable=self.distance_var, width=8).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="1. Масштаб: выбрать 2 точки", command=lambda: self.set_mode("calibration")).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Авто: предложить границу", command=self.auto_suggest_boundary).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="2. Граница площадки", command=lambda: self.set_mode("site")).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="3. Контур здания", command=lambda: self.set_mode("building")).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="4. Запретная зона", command=lambda: self.set_mode("restricted")).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Завершить зону", command=self.finish_zone).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="5. Рабочие точки", command=lambda: self.set_mode("workpoint")).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Очистить разметку", command=self.clear_markup).pack(side="right", padx=3)
+        self.canvas = tk.Canvas(frame, bg="#ececec", cursor="crosshair")
+        self.canvas.pack(fill="both", expand=True, padx=6, pady=5)
+        self.canvas.bind("<Button-1>", self.on_canvas_click)
+
+    def _build_loads_tab(self):
+        frame = self.tabs["3. Грузы"]
+        ttk.Label(frame, text="Стандартные стартовые массы необходимо подтвердить или отредактировать. Укажите нестандартное оборудование для кровли отдельной строкой.", wraplength=1000).pack(anchor="w", padx=10, pady=8)
+        columns = ("name", "load", "rigging", "length", "width", "height", "lifts")
+        self.load_tree = ttk.Treeview(frame, columns=columns, show="headings", height=16)
+        labels = ("Груз", "Масса, кг", "Оснастка, кг", "Длина, м", "Ширина, м", "Высота, м", "Подъёмов")
+        for col, label in zip(columns, labels):
+            self.load_tree.heading(col, text=label)
+            self.load_tree.column(col, width=125 if col == "name" else 90)
+        self.load_tree.pack(fill="both", expand=True, padx=10, pady=5)
+        for load in self.loads:
+            self.load_tree.insert("", "end", values=(load.name, load.load_kg, load.rigging_kg, load.length_m, load.width_m, load.height_m, load.lifts))
+        buttons = ttk.Frame(frame); buttons.pack(fill="x", padx=10, pady=5)
+        ttk.Button(buttons, text="Редактировать выбранный", command=self.edit_load).pack(side="left")
+        ttk.Button(buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
+
+    def _build_calculation_tab(self):
+        frame = self.tabs["4. Расчёт"]
+        options = ttk.LabelFrame(frame, text="Настройки")
+        options.pack(fill="x", padx=10, pady=10)
+        self.priority = tk.StringVar(value="cost")
+        ttk.Label(options, text="Что важнее?").grid(row=0, column=0, padx=5, pady=5)
+        ttk.Radiobutton(options, text="Цена (приоритет одному крану)", variable=self.priority, value="cost").grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(options, text="Скорость (показывать два крана)", variable=self.priority, value="speed").grid(row=0, column=2, sticky="w")
+        self.hours = self._field(options, 1, "Рабочих часов в сутки", "24", 10)
+        self.utilization = self._field(options, 2, "Коэффициент использования", "0.7", 10)
+        self.min_distance = self._field(options, 3, "Минимум от здания, м", "1", 10)
+        self.max_distance = self._field(options, 4, "Максимум от здания, м", "25", 10)
+        self.screen_possible = tk.BooleanVar(value=False)
+        ttk.Checkbutton(options, text="Возможно защитное ограждение на монтажном горизонте", variable=self.screen_possible).grid(row=5, column=1, columnspan=2, sticky="w", pady=4)
+        ttk.Label(options, text="?  Положительный ответ не отменяет отдельный проект и повторную проверку опасной зоны.").grid(row=6, column=1, columnspan=2, sticky="w")
+        ttk.Button(frame, text="РАССЧИТАТЬ ДО 3 ВАРИАНТОВ", command=self.run_calculation).pack(pady=8)
+        self.results = tk.Text(frame, height=24, wrap="word")
+        self.results.pack(fill="both", expand=True, padx=10, pady=8)
+
+    def _build_report_tab(self):
+        frame = self.tabs["5. Отчёт"]
+        ttk.Label(frame, text="После расчёта сохраните проект. Будет создана отдельная папка с исходными PDF, версиями project.json и печатным отчётом.", wraplength=900).pack(anchor="w", padx=12, pady=12)
+        ttk.Button(frame, text="Сохранить проект и сформировать PDF ППРк", command=self.save_and_report).pack(padx=12, pady=12, anchor="w")
+        self.report_path_var = tk.StringVar(value="")
+        ttk.Label(frame, textvariable=self.report_path_var, wraplength=1000).pack(anchor="w", padx=12, pady=8)
+
+    def choose_plan(self):
+        path = filedialog.askopenfilename(title="Выберите векторный PDF-план", filetypes=[("PDF", "*.pdf")])
+        if not path: return
+        try:
+            inspection = inspect_pdf(path)
+            if not inspection.likely_vector:
+                messagebox.showerror("Не векторный PDF", "В документе недостаточно векторных элементов. Растровые сканы в первой версии не поддерживаются.")
+                return
+            self.plan_pdf = path
+            self.plan_label.config(text=f"{Path(path).name}; страниц: {inspection.pages}; векторных элементов: {inspection.vector_lines + inspection.vector_rects}")
+            self._show_plan()
+            self.status.set("План загружен. Выберите две точки с известным расстоянием.")
+        except Exception as exc:
+            messagebox.showerror("Ошибка PDF", str(exc))
+
+    def choose_section(self):
+        path = filedialog.askopenfilename(title="Выберите PDF-разрез", filetypes=[("PDF", "*.pdf")])
+        if path:
+            self.section_pdf = path
+            self.section_label.config(text=Path(path).name)
+
+    def _show_plan(self):
+        if not self.plan_pdf: return
+        image = render_page(self.plan_pdf, 0, 1.5)
+        max_w, max_h = 1120, 650
+        factor = min(max_w / image.width, max_h / image.height, 1.0)
+        self.image_scale = factor
+        if factor < 1:
+            image = image.resize((int(image.width * factor), int(image.height * factor)))
+        self.plan_image = image
+        self.plan_photo = ImageTk.PhotoImage(image)
+        self.canvas.delete("all")
+        self.canvas.create_image(0, 0, image=self.plan_photo, anchor="nw", tags="pdf")
+
+    def set_mode(self, mode):
+        if mode != "calibration" and self.m_per_pixel is None:
+            messagebox.showwarning("Сначала масштаб", "Сначала выберите две точки масштаба.")
+            return
+        self.mode = mode
+        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"рабочие точки"}
+        self.status.set(f"Режим: {names[mode]}. Щёлкайте точки по порядку.")
+
+    def on_canvas_click(self, event):
+        if not self.plan_pdf: return
+        point_px = (event.x / self.image_scale, event.y / self.image_scale)
+        if self.mode == "calibration":
+            self.calibration_points.append(point_px)
+            self.canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill="#ff8800",tags="markup")
+            if len(self.calibration_points) == 2:
+                try:
+                    self.m_per_pixel = calibration_m_per_pixel(*self.calibration_points, float(self.distance_var.get()))
+                    self.origin_px = self.calibration_points[0]
+                    self.status.set(f"Масштаб принят: {self.m_per_pixel:.5f} м/пиксель. Нанесите границу площадки.")
+                except Exception as exc:
+                    messagebox.showerror("Ошибка масштаба", str(exc)); self.calibration_points.clear()
+            elif len(self.calibration_points) > 2:
+                self.calibration_points = [point_px]
+            return
+        world = pixel_to_world(point_px, self.origin_px, self.m_per_pixel)
+        if self.mode == "site": self.site_points.append(world); color="#111111"
+        elif self.mode == "building": self.building_points.append(world); color="#0066cc"
+        elif self.mode == "restricted": self.current_zone_points.append(world); color="#cc0000"
+        else:
+            level = float(self.parapet.get()) - float(self.pit_bottom.get())
+            self.work_points.append(WorkPoint(world[0], world[1], level, 0, f"Точка {len(self.work_points)+1}"))
+            self.canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill="#008800",tags="markup")
+            return
+        self.canvas.create_oval(event.x-3,event.y-3,event.x+3,event.y+3,fill=color,tags="markup")
+
+    def finish_zone(self):
+        if self.mode == "restricted" and len(self.current_zone_points) >= 3:
+            self.restricted_zones.append(self.current_zone_points[:]); self.current_zone_points.clear()
+            self.status.set(f"Запретная зона добавлена. Всего: {len(self.restricted_zones)}")
+
+    def clear_markup(self):
+        self.calibration_points.clear(); self.m_per_pixel=None; self.origin_px=None
+        self.site_points.clear(); self.building_points.clear(); self.current_zone_points.clear(); self.restricted_zones.clear(); self.work_points.clear()
+        self._show_plan(); self.status.set("Разметка очищена. Выберите две точки масштаба.")
+
+    def auto_suggest_boundary(self):
+        if not self.plan_pdf or self.m_per_pixel is None:
+            messagebox.showwarning("Недостаточно данных", "Загрузите план и задайте масштаб по двум точкам.")
+            return
+        try:
+            x0, y0, x1, y1 = suggest_vector_bounds(self.plan_pdf)
+            # PDFium рендерится с scale=1.5; переводим PDF-точки в пиксели исходного рендера.
+            points_px = [(x0*1.5,y0*1.5),(x1*1.5,y0*1.5),(x1*1.5,y1*1.5),(x0*1.5,y1*1.5)]
+            proposed = [pixel_to_world(point,self.origin_px,self.m_per_pixel) for point in points_px]
+            if messagebox.askyesno("Автоматическое предложение", "Предложена рамка по векторным элементам. Использовать её как черновую границу площадки? После этого обязательно проверьте все точки."):
+                self.site_points = proposed
+                coords=[]
+                for px,py in points_px: coords += [px*self.image_scale,py*self.image_scale]
+                self.canvas.create_polygon(*coords,outline="#111111",fill="",width=2,tags="markup")
+                self.status.set("Автоматическая граница добавлена как черновик. Проверьте её; при ошибке очистите и нанесите вручную.")
+        except Exception as exc:
+            messagebox.showerror("Автоматическое предложение не выполнено",str(exc))
+
+    def edit_load(self, new=False):
+        selected = self.load_tree.selection()
+        values = ("Новый груз",1000,100,1,1,1,10) if new or not selected else self.load_tree.item(selected[0], "values")
+        dialog = tk.Toplevel(self); dialog.title("Параметры груза"); dialog.transient(self); dialog.grab_set()
+        vars_=[]
+        for row,(label,value) in enumerate(zip(("Название","Масса, кг","Оснастка, кг","Длина, м","Ширина, м","Высота, м","Подъёмов"),values)):
+            ttk.Label(dialog,text=label).grid(row=row,column=0,padx=5,pady=3,sticky="w"); var=tk.StringVar(value=value); vars_.append(var); ttk.Entry(dialog,textvariable=var).grid(row=row,column=1,padx=5,pady=3)
+        def apply():
+            row=(vars_[0].get(),)+tuple(float(v.get()) for v in vars_[1:6])+(int(float(vars_[6].get())),)
+            if new or not selected: self.load_tree.insert("","end",values=row)
+            else: self.load_tree.item(selected[0],values=row)
+            dialog.destroy()
+        ttk.Button(dialog,text="Сохранить",command=apply).grid(row=7,column=0,columnspan=2,pady=8)
+
+    def _collect_loads(self):
+        result=[]
+        for item in self.load_tree.get_children():
+            v=self.load_tree.item(item,"values")
+            result.append(Load(v[0],float(v[1]),float(v[2]),float(v[3]),float(v[4]),float(v[5]),int(float(v[6]))))
+        return result
+
+    def _project(self):
+        if len(self.site_points)<3 or len(self.building_points)<3: raise ValueError("Нужно нанести границу площадки и контур здания минимум по трём точкам")
+        if not self.work_points: raise ValueError("Нужно нанести рабочие точки здания")
+        loads=self._collect_loads()
+        for wp in self.work_points: wp.load_index=min(wp.load_index,len(loads)-1)
+        return ProjectInput(
+            self.project_name.get().strip(),self.city.get().strip(),int(self.year.get()),self.author.get().strip(),self.email.get().strip(),
+            float(self.pit_bottom.get()),float(self.parapet.get()),
+            SiteInput(self.site_points,self.building_points,self.restricted_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
+            loads,self.work_points,self.priority.get(),float(self.hours.get()),float(self.utilization.get()),self.screen_possible.get(),False,self.plan_pdf,self.section_pdf,
+        )
+
+    def run_calculation(self):
+        try:
+            project=self._project(); catalog=load_catalog(self.catalog_path); self.scenarios=optimize(project,catalog,3,2.0)
+            self.results.delete("1.0","end")
+            for i,s in enumerate(self.scenarios,1):
+                self.results.insert("end",f"ВАРИАНТ {i}: {s.status}\n")
+                for p in s.placements: self.results.insert("end",f"  {p.model}: X={p.x:.1f}, Y={p.y:.1f}; вылет до {p.max_radius_m:.1f} м; высота крюка {p.required_hook_height_m:.1f} м\n")
+                if s.calendar_days is not None: self.results.insert("end",f"  Оценка: {s.calendar_days:.1f} календарных дней\n")
+                for text in s.warnings+s.reasons: self.results.insert("end",f"  • {text}\n")
+                self.results.insert("end","\n")
+            self.status.set("Расчёт завершён. Проверьте условия каждого варианта.")
+        except Exception as exc: messagebox.showerror("Расчёт не выполнен",str(exc))
+
+    def save_and_report(self):
+        try:
+            if not self.scenarios: self.run_calculation()
+            if not self.scenarios: return
+            project=self._project(); self.project_root.mkdir(parents=True,exist_ok=True)
+            folder=create_project_folder(self.project_root,project)
+            if self.plan_pdf: project.source_plan_pdf=str(copy_source_pdf(self.plan_pdf,folder,"план"))
+            if self.section_pdf: project.source_section_pdf=str(copy_source_pdf(self.section_pdf,folder,"разрез"))
+            save_project(folder,project,[s.to_dict() for s in self.scenarios])
+            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,self.scenarios)
+            self.report_path_var.set(f"Готово: {report}")
+            self.status.set("Проект и PDF сохранены.")
+            messagebox.showinfo("Готово",f"Проект сохранён:\n{folder}")
+        except Exception as exc: messagebox.showerror("Ошибка сохранения",str(exc))
+
+
+def run():
+    CranePlanApp().mainloop()

@@ -1,0 +1,70 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT / "05_src"))
+
+from crane_plan.catalog import allowed_capacity_kg, load_catalog  # noqa: E402
+from crane_plan.geometry import distance_to_polygon, point_in_polygon  # noqa: E402
+from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.optimizer import optimize  # noqa: E402
+
+
+class GeometryTests(unittest.TestCase):
+    square = [(0, 0), (10, 0), (10, 10), (0, 10)]
+
+    def test_point_inside_and_outside(self):
+        self.assertTrue(point_in_polygon((5, 5), self.square))
+        self.assertFalse(point_in_polygon((11, 5), self.square))
+
+    def test_distance_to_boundary(self):
+        self.assertEqual(distance_to_polygon((5, 5), self.square), 5)
+
+
+class CatalogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")
+
+    def test_priority_130_ecb_6_first(self):
+        self.assertEqual(self.catalog[0].model, "130 EC-B 6")
+
+    def test_verified_catalog_contains_ecb_and_ech_fallbacks(self):
+        models = {item.model for item in self.catalog}
+        self.assertIn("150 EC-B 8 Litronic", models)
+        self.assertIn("280 EC-H 12 Litronic", models)
+
+    def test_capacity_interpolates_conservatively(self):
+        self.assertAlmostEqual(allowed_capacity_kg(self.catalog[0], 28.75), 5550)
+
+    def test_outside_jib_is_zero(self):
+        self.assertEqual(allowed_capacity_kg(self.catalog[0], 61), 0)
+
+
+class OptimizerTests(unittest.TestCase):
+    def test_finds_one_crane_for_simple_site(self):
+        project = ProjectInput(
+            name="Тест", city="Москва", year=2026, author="Автор", email="a@example.test",
+            pit_bottom_m=0, parapet_m=20,
+            site=SiteInput(
+                boundary=[(-50,-50),(50,-50),(50,50),(-50,50)],
+                building=[(-10,-10),(10,-10),(10,10),(-10,10)],
+                min_crane_to_building_m=1, max_crane_to_building_m=25,
+            ),
+            loads=[Load("Груз", 1000, 100, 1, 1, 1, 100)],
+            work_points=[WorkPoint(-8,-8,20,0), WorkPoint(8,8,20,0)],
+            protective_screen_possible=True,
+        )
+        catalog = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")
+        result = optimize(project, catalog, step_m=5)
+        self.assertIn(result[0].status, {"PASS", "PASS_WITH_CONDITIONS"})
+        self.assertEqual(len(result[0].placements), 1)
+        self.assertTrue(any("130 EC-B 8" in warning for warning in result[0].warnings))
+
+
+if __name__ == "__main__":
+    unittest.main()

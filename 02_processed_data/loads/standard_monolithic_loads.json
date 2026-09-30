@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "note": "Редактируемые стартовые значения, не нормативные постоянные",
+  "loads": [
+    {"id":"reinforcement_bundle","name":"Пакет арматуры","load_kg":2500,"rigging_kg":120,"length_m":11.7,"width_m":0.6,"height_m":0.6},
+    {"id":"formwork_wall","name":"Щит стеновой опалубки","load_kg":1800,"rigging_kg":100,"length_m":3.3,"width_m":0.3,"height_m":3.0},
+    {"id":"formwork_slab","name":"Пакет опалубки перекрытия","load_kg":1500,"rigging_kg":100,"length_m":3.0,"width_m":1.5,"height_m":1.5},
+    {"id":"concrete_bucket","name":"Бадья с бетоном 1 м³","load_kg":2600,"rigging_kg":100,"length_m":1.8,"width_m":1.8,"height_m":2.4},
+    {"id":"gas_blocks","name":"Поддон газобетонных блоков","load_kg":1200,"rigging_kg":80,"length_m":1.2,"width_m":1.0,"height_m":1.5},
+    {"id":"facade_pack","name":"Пакет элементов вентфасада","load_kg":1000,"rigging_kg":80,"length_m":3.0,"width_m":1.2,"height_m":1.2},
+    {"id":"mortar_container","name":"Контейнер раствора","load_kg":1200,"rigging_kg":80,"length_m":1.5,"width_m":1.5,"height_m":1.5}
+  ]
+}
