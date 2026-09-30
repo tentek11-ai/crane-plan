@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# IDE and operating system
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Generated and temporary files
+*.tmp
+*.log
+~$*
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Generated exports and backups (keep directory placeholders)
+10_exports/*
+!10_exports/.gitkeep
+11_backups/*
+!11_backups/.gitkeep
+
