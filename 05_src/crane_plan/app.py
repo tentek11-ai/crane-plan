@@ -17,7 +17,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 0.7 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 0.7.3 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -43,6 +43,8 @@ class CranePlanApp(tk.Tk):
         self.building_points: list[tuple[float, float]] = []
         self.current_zone_points: list[tuple[float, float]] = []
         self.restricted_zones: list[list[tuple[float, float]]] = []
+        self.contour_pixels: dict[str, list[tuple[float, float]]] = {"site": [], "building": [], "restricted": []}
+        self.closed_contours: set[str] = set()
         self.work_points: list[WorkPoint] = []
         self.scenarios = []
         self.loads = self._default_loads()
@@ -103,12 +105,15 @@ class CranePlanApp(tk.Tk):
         ttk.Entry(toolbar, textvariable=self.distance_var, width=8).pack(side="left", padx=4)
         ttk.Button(toolbar, text="1. Масштаб: выбрать 2 точки", command=lambda: self.set_mode("calibration")).pack(side="left", padx=3)
         ttk.Button(toolbar, text="Авто: предложить границу", command=self.auto_suggest_boundary).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="2. Граница площадки", command=lambda: self.set_mode("site")).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="3. Контур здания", command=lambda: self.set_mode("building")).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="4. Запретная зона", command=lambda: self.set_mode("restricted")).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Завершить зону", command=self.finish_zone).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="5. Рабочие точки", command=lambda: self.set_mode("workpoint")).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Очистить разметку", command=self.clear_markup).pack(side="right", padx=3)
+        actions = ttk.Frame(frame)
+        actions.pack(fill="x", padx=6, pady=(0, 5))
+        ttk.Button(actions, text="2. Граница площадки", command=lambda: self.set_mode("site")).pack(side="left", padx=3)
+        ttk.Button(actions, text="3. Контур здания", command=lambda: self.set_mode("building")).pack(side="left", padx=3)
+        ttk.Button(actions, text="4. Запретная зона", command=lambda: self.set_mode("restricted")).pack(side="left", padx=3)
+        ttk.Button(actions, text="Замкнуть контур", command=self.finish_contour).pack(side="left", padx=3)
+        ttk.Button(actions, text="Отменить сегмент", command=self.undo_contour_point).pack(side="left", padx=3)
+        ttk.Button(actions, text="5. Рабочие точки", command=lambda: self.set_mode("workpoint")).pack(side="left", padx=3)
+        ttk.Button(actions, text="Очистить разметку", command=self.clear_markup).pack(side="right", padx=3)
         self.canvas = tk.Canvas(frame, bg="#ececec", cursor="crosshair")
         self.canvas.pack(fill="both", expand=True, padx=6, pady=5)
         self.canvas.bind("<Button-1>", self.on_canvas_click)
@@ -195,7 +200,8 @@ class CranePlanApp(tk.Tk):
             return
         self.mode = mode
         names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"рабочие точки"}
-        self.status.set(f"Режим: {names[mode]}. Щёлкайте точки по порядку.")
+        instruction = " Щёлкайте вершины по порядку: линии строятся автоматически, затем нажмите «Замкнуть контур»." if mode in self.contour_pixels else " Щёлкните требуемые точки."
+        self.status.set(f"Режим: {names[mode]}.{instruction}")
 
     def on_canvas_click(self, event):
         if not self.plan_pdf: return
@@ -214,6 +220,9 @@ class CranePlanApp(tk.Tk):
                 self.calibration_points = [point_px]
             return
         world = pixel_to_world(point_px, self.origin_px, self.m_per_pixel)
+        if self.mode in self.contour_pixels and self.mode in self.closed_contours:
+            messagebox.showinfo("Контур уже замкнут", "Очистите разметку, если требуется нарисовать этот контур заново.")
+            return
         if self.mode == "site": self.site_points.append(world); color="#111111"
         elif self.mode == "building": self.building_points.append(world); color="#0066cc"
         elif self.mode == "restricted": self.current_zone_points.append(world); color="#cc0000"
@@ -222,16 +231,64 @@ class CranePlanApp(tk.Tk):
             self.work_points.append(WorkPoint(world[0], world[1], level, 0, f"Точка {len(self.work_points)+1}"))
             self.canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill="#008800",tags="markup")
             return
-        self.canvas.create_oval(event.x-3,event.y-3,event.x+3,event.y+3,fill=color,tags="markup")
+        pixels = self.contour_pixels[self.mode]
+        draw_tag = self._current_contour_tag()
+        if pixels:
+            x0, y0 = pixels[-1]
+            self.canvas.create_line(x0, y0, event.x, event.y, fill=color, width=2, tags=("markup", draw_tag))
+        pixels.append((event.x, event.y))
+        self.canvas.create_oval(event.x-3,event.y-3,event.x+3,event.y+3,fill=color,outline=color,tags=("markup", draw_tag))
 
-    def finish_zone(self):
-        if self.mode == "restricted" and len(self.current_zone_points) >= 3:
-            self.restricted_zones.append(self.current_zone_points[:]); self.current_zone_points.clear()
-            self.status.set(f"Запретная зона добавлена. Всего: {len(self.restricted_zones)}")
+    def _current_contour_tag(self):
+        if self.mode == "restricted":
+            return f"draw_restricted_{len(self.restricted_zones)}"
+        return f"draw_{self.mode}"
+
+    def finish_contour(self):
+        if self.mode not in self.contour_pixels:
+            messagebox.showinfo("Выберите контур", "Сначала выберите границу площадки, контур здания или запретную зону.")
+            return
+        pixels = self.contour_pixels[self.mode]
+        if len(pixels) < 3:
+            messagebox.showwarning("Недостаточно точек", "Для замкнутого контура требуется минимум три вершины.")
+            return
+        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000"}
+        self.canvas.create_line(*pixels[-1], *pixels[0], fill=colors[self.mode], width=2, tags=("markup", self._current_contour_tag()))
+        if self.mode == "restricted":
+            self.restricted_zones.append(self.current_zone_points[:])
+            self.current_zone_points.clear()
+            self.contour_pixels["restricted"] = []
+            self.status.set(f"Запретная зона замкнута. Всего зон: {len(self.restricted_zones)}. Можно рисовать следующую.")
+        else:
+            self.closed_contours.add(self.mode)
+            label = "Граница площадки" if self.mode == "site" else "Контур здания"
+            self.status.set(f"{label} замкнут. Выберите следующий вид разметки.")
+
+    def undo_contour_point(self):
+        if self.mode not in self.contour_pixels or self.mode in self.closed_contours:
+            messagebox.showinfo("Отмена недоступна", "Отменять можно вершины текущего незамкнутого контура.")
+            return
+        pixels = self.contour_pixels[self.mode]
+        if not pixels:
+            return
+        pixels.pop()
+        points = self.site_points if self.mode == "site" else self.building_points if self.mode == "building" else self.current_zone_points
+        if points:
+            points.pop()
+        draw_tag = self._current_contour_tag()
+        self.canvas.delete(draw_tag)
+        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000"}
+        color = colors[self.mode]
+        for index, (x, y) in enumerate(pixels):
+            if index:
+                self.canvas.create_line(*pixels[index-1], x, y, fill=color, width=2, tags=("markup", draw_tag))
+            self.canvas.create_oval(x-3,y-3,x+3,y+3,fill=color,outline=color,tags=("markup", draw_tag))
+        self.status.set(f"Последняя вершина отменена. Осталось: {len(pixels)}.")
 
     def clear_markup(self):
         self.calibration_points.clear(); self.m_per_pixel=None; self.origin_px=None
         self.site_points.clear(); self.building_points.clear(); self.current_zone_points.clear(); self.restricted_zones.clear(); self.work_points.clear()
+        self.contour_pixels = {"site": [], "building": [], "restricted": []}; self.closed_contours.clear()
         self._show_plan(); self.status.set("Разметка очищена. Выберите две точки масштаба.")
 
     def auto_suggest_boundary(self):
@@ -245,6 +302,8 @@ class CranePlanApp(tk.Tk):
             proposed = [pixel_to_world(point,self.origin_px,self.m_per_pixel) for point in points_px]
             if messagebox.askyesno("Автоматическое предложение", "Предложена рамка по векторным элементам. Использовать её как черновую границу площадки? После этого обязательно проверьте все точки."):
                 self.site_points = proposed
+                self.contour_pixels["site"] = [(px*self.image_scale,py*self.image_scale) for px,py in points_px]
+                self.closed_contours.add("site")
                 coords=[]
                 for px,py in points_px: coords += [px*self.image_scale,py*self.image_scale]
                 self.canvas.create_polygon(*coords,outline="#111111",fill="",width=2,tags="markup")
