@@ -123,6 +123,29 @@ def _draw_tower_crane_plan(canvas, center, target, reach, color, label):
     canvas.setFont(_font(),7); canvas.drawString(x+5*mm,y+5*mm,label)
 
 
+def _draw_sector_overlay(canvas, center, radius, placement, color):
+    """Разрешённый сектор, запретная дуга и блокировка подхода к соседней башне."""
+    if placement.allowed_sector_start_deg is None or placement.allowed_sector_end_deg is None:
+        return
+    x,y=center; start=placement.allowed_sector_start_deg; end=placement.allowed_sector_end_deg
+    extent=max(0.0,min(360.0,end-start))
+    canvas.setStrokeColor(color); canvas.setLineWidth(2.2); canvas.setDash()
+    canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=start,extent=extent)
+    for angle in (start,end):
+        rad=angle*pi/180; canvas.line(x,y,x+radius*cos(rad),y+radius*sin(rad))
+    if extent<359.5:
+        canvas.setStrokeColor(RED); canvas.setLineWidth(1.5); canvas.setDash(4,2)
+        canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=end,extent=360-extent)
+        canvas.setDash()
+    if placement.tower_exclusion_start_deg is not None and placement.tower_exclusion_end_deg is not None:
+        ex_start=placement.tower_exclusion_start_deg; ex_end=placement.tower_exclusion_end_deg
+        canvas.setStrokeColor(RED); canvas.setFillColor(colors.HexColor("#F8CECC")); canvas.setLineWidth(1.2); canvas.setDash(3,2)
+        for angle in (ex_start,ex_end):
+            rad=angle*pi/180; canvas.line(x,y,x+radius*.7*cos(rad),y+radius*.7*sin(rad))
+        canvas.arc(x-radius*.7,y-radius*.7,x+radius*.7,y+radius*.7,startAng=ex_start,extent=ex_end-ex_start)
+        canvas.setDash()
+
+
 def _draw_tower_crane_elevation(canvas, base_x, base_y, top_y, jib_half, color, label):
     """Фасад башенного крана: решётчатая башня, стрела, противострела и крюк."""
     mast_w=7*mm; canvas.setStrokeColor(color); canvas.setFillColor(colors.white); canvas.setLineWidth(.8)
@@ -177,14 +200,22 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
     crane_colors=[colors.HexColor("#004C99"),colors.HexColor("#C05000")]
     building_target=transform(polygon_centroid(project.site.building))
     clip=canvas.beginPath(); clip.rect(left,bottom,draw_w,draw_h); canvas.saveState(); canvas.clipPath(clip,stroke=0,fill=0)
+    if scenario.joint_plan and scenario.joint_plan.overlap_polygon:
+        canvas.saveState()
+        if hasattr(canvas,"setFillAlpha"): canvas.setFillAlpha(.22)
+        _draw_polygon(canvas,scenario.joint_plan.overlap_polygon,transform,RED,colors.HexColor("#F8CECC"),1.0)
+        canvas.restoreState()
     for index,placement in enumerate(scenario.placements,1):
-        x,y=transform((placement.x,placement.y)); rx,_=transform((placement.x+placement.max_radius_m,placement.y)); radius=abs(rx-x)
+        physical_radius=placement.jib_length_m or placement.max_radius_m
+        x,y=transform((placement.x,placement.y)); rx,_=transform((placement.x+physical_radius,placement.y)); radius=abs(rx-x)
         color=crane_colors[(index-1)%len(crane_colors)]; canvas.setStrokeColor(color); canvas.setLineWidth(.9); canvas.setDash(6,3); canvas.circle(x,y,radius,stroke=1,fill=0); canvas.setDash()
-        _draw_tower_crane_plan(canvas,(x,y),building_target,radius,color,f"К{index} {placement.model}; R={placement.max_radius_m:.1f} м")
+        _draw_sector_overlay(canvas,(x,y),radius,placement,color)
+        _draw_tower_crane_plan(canvas,(x,y),building_target,radius,color,f"К{index} {placement.model}; L={physical_radius:.1f} м")
     canvas.restoreState()
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
-    canvas.drawString(22*mm,49*mm,"Синий - здание; красный - запрет/опасная огибающая; оранжевый - разгрузка; фиолетовый - склад; ТПГ - точка подачи груза.")
-    canvas.drawRightString(width-7*mm,49*mm,"Эскиз спроецирован на загруженный план PDF")
+    canvas.drawString(22*mm,52*mm,"Синий - здание; красный - запрет/опасная огибающая; оранжевый - разгрузка; фиолетовый - склад; ТПГ - точка подачи груза.")
+    canvas.drawString(22*mm,48.5*mm,"Толстая дуга - разрешённый сектор; красная штриховая дуга - блокировка; розовая линза - зона взаимного доступа кранов.")
+    canvas.drawRightString(width-7*mm,48.5*mm,"Эскиз спроецирован на загруженный план PDF")
     _sheet_frame(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number)); canvas.restoreState(); canvas.showPage()
 
 
@@ -203,16 +234,20 @@ def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResul
             py=project.section_origin_y_px+project.section_axis_dy*(value/project.section_m_per_pixel)
             return left+px*scale,bottom+(image.height-py)*scale
     else:
-        origin=(70*mm,35*mm); available=height-65*mm; max_height=max([p.required_hook_height_m for p in scenario.placements]+[project.parapet_m-project.pit_bottom_m,1])
+        origin=(70*mm,35*mm); available=height-65*mm; max_height=max([(p.jib_level_m or p.required_hook_height_m) for p in scenario.placements]+[project.parapet_m-project.pit_bottom_m,1])
         cv_height=lambda value:(origin[0],origin[1]+value/max_height*available)
     ox,oy=cv_height(0); px,py=cv_height(project.parapet_m-project.pit_bottom_m)
     canvas.setStrokeColor(colors.HexColor("#0066CC")); canvas.setLineWidth(3); canvas.line(ox+25*mm,oy,px+25*mm,py)
     canvas.setFont(font,8); canvas.setFillColor(colors.HexColor("#0066CC")); canvas.drawString(px+28*mm,py,f"Верх парапета {project.parapet_m:g} м")
     canvas.setFillColor(colors.black); canvas.drawString(ox+28*mm,oy,f"Низ котлована {project.pit_bottom_m:g} м")
     for index,placement in enumerate(scenario.placements,1):
-        _,ty=cv_height(placement.required_hook_height_m); color=[colors.HexColor("#004C99"),colors.HexColor("#C05000")][(index-1)%2]
+        jib_level=placement.jib_level_m or placement.required_hook_height_m
+        _,ty=cv_height(jib_level); color=[colors.HexColor("#004C99"),colors.HexColor("#C05000")][(index-1)%2]
         base_x=ox-(18*mm if len(scenario.placements)>1 and index==1 else 0)+(18*mm if len(scenario.placements)>1 and index==2 else 0)
-        _draw_tower_crane_elevation(canvas,base_x,oy,ty,42*mm,color,f"К{index} {placement.model}; Hкр={placement.required_hook_height_m:.1f} м")
+        _draw_tower_crane_elevation(canvas,base_x,oy,ty,42*mm,color,f"К{index} {placement.model}; Hстр={jib_level:.1f}; Hкр≥{placement.required_hook_height_m:.1f} м")
+    if scenario.joint_plan:
+        canvas.setFillColor(RED); canvas.setFont(font,7)
+        canvas.drawString(22*mm,53*mm,f"Разность уровней стрел принята {scenario.joint_plan.vertical_separation_m:.1f} м (предварительно; уточнить по башенным комбинациям и паспортам).")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     note="Привязка выполнена по двум точкам загруженного PDF-разреза." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
     canvas.drawString(22*mm,49*mm,note); canvas.drawRightString(width-7*mm,49*mm,"Проверить по паспорту крана и проекту пристёжек")
@@ -338,20 +373,63 @@ def _installation_page(canvas: Canvas, project: ProjectInput, sheet_number: int)
     _sheet_frame(canvas,project,"Последовательность подъёма и монтажа",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
-def _coordination_page(canvas: Canvas, project: ProjectInput, sheet_number: int):
-    font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
-    canvas.drawString(22*mm,height-13*mm,"СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ")
-    c1=(95*mm,112*mm); c2=(175*mm,112*mm); radius=58*mm
-    canvas.setStrokeColor(colors.HexColor("#008040")); canvas.setLineWidth(1.5); canvas.circle(*c1,radius,stroke=1,fill=0)
-    canvas.setStrokeColor(colors.HexColor("#C06000")); canvas.circle(*c2,radius,stroke=1,fill=0)
-    canvas.setFillColor(colors.HexColor("#008040")); canvas.circle(*c1,3*mm,stroke=0,fill=1); canvas.setFillColor(colors.HexColor("#C06000")); canvas.circle(*c2,3*mm,stroke=0,fill=1)
-    canvas.setFillColor(colors.black); canvas.setFont(font,8); canvas.drawString(c1[0]-8*mm,c1[1]+5*mm,"Кран К1"); canvas.drawString(c2[0]-8*mm,c2[1]+5*mm,"Кран К2")
-    canvas.setDash(4,3); canvas.setStrokeColor(RED); canvas.rect(117*mm,70*mm,36*mm,84*mm,stroke=1,fill=0); canvas.setDash()
-    canvas.setFillColor(RED); canvas.drawCentredString(135*mm,65*mm,"Зона совместного контроля")
-    notes=["- назначить разные уровни стрел и проверить вертикальный габарит;","- обеспечить не менее установленного проектом горизонтального разрыва;","- задать секторы, приоритет движения и запрет одновременного входа в общую зону;","- применить координатную защиту, радиосвязь и единый порядок команд;","- фактические ограничения уточнить по выбранным кранам и утверждённому ППРк."]
-    canvas.setFont(font,7.5); canvas.setFillColor(colors.black)
-    for i,note in enumerate(notes): canvas.drawString(22*mm,(75-i*6)*mm,note)
-    _sheet_frame(canvas,project,"Совместная работа двух кранов",str(sheet_number)); canvas.restoreState(); canvas.showPage()
+def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult | None, variant_number: int, sheet_number: int):
+    font=_font(); width,height=landscape(A3); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    canvas.drawString(22*mm,height-13*mm,f"СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ. ВАРИАНТ {variant_number}")
+    if scenario is None or len(scenario.placements)<2 or not scenario.joint_plan:
+        canvas.setFillColor(colors.black); canvas.setFont(font,11)
+        canvas.drawString(25*mm,height-40*mm,"В выбранных вариантах совместная работа двух кранов не применяется.")
+        canvas.setFont(font,8); canvas.drawString(25*mm,height-52*mm,"Лист сохранён в составе ППРк как резерв для последующей корректировки.")
+        _sheet_frame(canvas,project,"Совместная работа двух кранов",str(sheet_number)); canvas.restoreState(); canvas.showPage(); return
+    joint=scenario.joint_plan; placements=scenario.placements[:2]
+    draw_left,draw_bottom,draw_w,draw_h=22*mm,48*mm,260*mm,height-68*mm
+    xs=[]; ys=[]
+    for p in placements:
+        radius=p.jib_length_m or p.max_radius_m; xs.extend([p.x-radius,p.x+radius]); ys.extend([p.y-radius,p.y+radius])
+    for poly in (project.site.boundary,project.site.building):
+        if poly:
+            b=polygon_bounds(poly); xs.extend([b[0],b[2]]); ys.extend([b[1],b[3]])
+    min_x,max_x=min(xs),max(xs); min_y,max_y=min(ys),max(ys); pad=2.0
+    scale=min(draw_w/max(1,max_x-min_x+2*pad),draw_h/max(1,max_y-min_y+2*pad))
+    transform=lambda p:(draw_left+(p[0]-min_x+pad)*scale,draw_bottom+(p[1]-min_y+pad)*scale)
+    _draw_polygon(canvas,project.site.boundary,transform,colors.black,None,1.1)
+    _draw_polygon(canvas,project.site.building,transform,colors.HexColor("#0066CC"),colors.HexColor("#DCE6F1"),1.6)
+    if joint.overlap_polygon:
+        canvas.saveState()
+        if hasattr(canvas,"setFillAlpha"): canvas.setFillAlpha(.3)
+        _draw_polygon(canvas,joint.overlap_polygon,transform,RED,colors.HexColor("#F8CECC"),1.2)
+        canvas.restoreState()
+    crane_colors=[colors.HexColor("#004C99"),colors.HexColor("#C05000")]
+    target=transform(polygon_centroid(project.site.building))
+    for index,p in enumerate(placements,1):
+        center=transform((p.x,p.y)); physical=p.jib_length_m or p.max_radius_m
+        edge=transform((p.x+physical,p.y)); radius=abs(edge[0]-center[0]); color=crane_colors[index-1]
+        canvas.setStrokeColor(color); canvas.setLineWidth(.9); canvas.setDash(5,3); canvas.circle(*center,radius,stroke=1,fill=0); canvas.setDash()
+        _draw_sector_overlay(canvas,center,radius,p,color)
+        _draw_tower_crane_plan(canvas,center,target,radius,color,f"К{index}: {p.model}")
+    table_x=292*mm; table_y=height-27*mm
+    rows=[["Параметр","Расчётное значение"],["Расстояние между осями",f"{joint.axis_distance_m:.1f} м"],["Рабочий горизонтальный разрыв",f"не менее {joint.working_horizontal_clearance_m:.1f} м"],["Стоянка: горизонталь / вертикаль",f"{joint.parking_horizontal_clearance_m:.1f} / {joint.vertical_separation_m:.1f} м"],["Площадь общей зоны",f"{joint.overlap_area_m2:.1f} м²"],["Приоритет / верхний кран",f"К{joint.priority_crane_index} / К{joint.higher_crane_index}"]]
+    for index,p in enumerate(placements,1):
+        sector=(f"{p.allowed_sector_start_deg:.1f}°…{p.allowed_sector_end_deg:.1f}°" if p.allowed_sector_start_deg is not None else "не назначен")
+        rows.extend([[f"К{index}: уровень стрелы",f"{(p.jib_level_m or p.required_hook_height_m):.1f} м"],[f"К{index}: разрешённый сектор",sector],[f"К{index}: точек контура",str(len(p.assigned_contour_points))]])
+    table_h=_canvas_table(canvas,rows,table_x,table_y,[54*mm,63*mm],font,7)
+    canvas.setFillColor(NAVY); canvas.setFont(font,9); canvas.drawString(table_x,table_y-table_h-8*mm,"ЛОГИКА БЛОКИРОВОК И ОЧЕРЁДНОСТИ")
+    canvas.setFillColor(colors.black); canvas.setFont(font,7)
+    notes=[
+        "К2 имеет приоритет входа в общую зону; К1 ожидает вне общей зоны.",
+        "В общей зоне одновременно допускается только один перемещаемый груз.",
+        "Координатная защита блокирует запрещённые секторы и сближение менее 5 м.",
+        "После окончания работ стрелы ставятся в назначенные стояночные положения.",
+        "Машинисты работают по одному радиоканалу и командам ответственного специалиста.",
+    ]
+    y=table_y-table_h-15*mm
+    for note in notes:
+        _wrapped(canvas,"• "+note,table_x,y,72,4*mm,3); y-=9*mm
+    canvas.setFillColor(RED); canvas.setFont(font,7)
+    _wrapped(canvas,"ПРЕДВАРИТЕЛЬНАЯ СХЕМА. Значения не являются настройкой ограничителей без проверки паспортов, башенных комбинаций, фактической геометрии и наладки координатной защиты.",table_x,58*mm,72,4*mm,4)
+    canvas.setFillColor(colors.black); canvas.setFont(font,7)
+    canvas.drawString(22*mm,48.5*mm,"Розовая линза — противоколлизионная зона; толстые дуги — разрешённые секторы; красные штриховые дуги — заблокированные направления.")
+    _sheet_frame(canvas,project,"Совместная работа. Сектора и противоколлизионная защита",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
 def generate_report(path: str|Path, project: ProjectInput, scenarios: list[ScenarioResult], selected_pages: list[int] | None = None) -> Path:
@@ -377,7 +455,12 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
     story += [_table(rows,font,[9*mm,22*mm,13*mm,35*mm,22*mm,69*mm],7),Spacer(1,4*mm),Paragraph(f"Режим: {project.hours_per_day:g} ч/сут; коэффициент использования: {project.utilization:g}; приоритет - {'стоимость' if project.priority=='cost' else 'скорость'}. Стоимость {'учитывается по коммерческому предложению' if project.commercial_offer_present else 'не рассчитывается: коммерческое предложение не введено'}.",body)]
     for i,s in enumerate(scenarios,1):
         story.append(Paragraph(f"Вариант {i}",h2))
-        for p in s.placements: story.append(Paragraph(f"{p.model}: X={p.x:.1f} м, Y={p.y:.1f} м; рабочий вылет {p.max_radius_m:.1f} м; требуемая высота крюка {p.required_hook_height_m:.1f} м.",body))
+        for j,p in enumerate(s.placements,1):
+            sector=(f"; разрешённый сектор {p.allowed_sector_start_deg:.1f}°…{p.allowed_sector_end_deg:.1f}°" if p.allowed_sector_start_deg is not None else "")
+            story.append(Paragraph(f"К{j} {p.model}: X={p.x:.1f} м, Y={p.y:.1f} м; рабочий вылет {p.max_radius_m:.1f} м; длина стрелы {(p.jib_length_m or p.max_radius_m):.1f} м; требуемая высота крюка {p.required_hook_height_m:.1f} м; предварительный уровень стрелы {(p.jib_level_m or p.required_hook_height_m):.1f} м{sector}.",body))
+        if s.joint_plan:
+            jp=s.joint_plan
+            story.append(Paragraph(f"Совместная работа: расстояние между осями {jp.axis_distance_m:.1f} м; площадь пересечения рабочих окружностей {jp.overlap_area_m2:.1f} м²; рабочий горизонтальный разрыв не менее {jp.working_horizontal_clearance_m:.1f} м; стояночный горизонтальный разрыв не менее {jp.parking_horizontal_clearance_m:.1f} м; разность уровней стрел {jp.vertical_separation_m:.1f} м; приоритет К{jp.priority_crane_index}.",body))
     story.append(Paragraph("Алгоритм выбора положения крана",h2))
     algorithm_steps=[
         "Граница площадки покрывается регулярной сеткой с шагом 2 м. Каждая узловая точка рассматривается как возможная ось вращения крана.",
@@ -385,20 +468,29 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         "Контур здания дискретизируется контрольными точками с шагом не более 5 м. Вариант с одним краном допускается только при покрытии всех точек подачи грузов и всего контура здания.",
         "Для каждой точки подачи и каждого груза проверяются вылет, паспортная грузоподъёмность Q(R), требуемая высота крюка Hкр = Hточки + 2,3 + Hгруза + 1,5 и опасная зона.",
         "Если один кран не покрывает весь контур, перебираются пары допустимых позиций. Пара принимается, когда объединение зон двух кранов покрывает весь контур и все точки подачи, а расстояние между осями не менее 5 м.",
+        "Для принятой пары точки контура и подачи распределяются между кранами по минимальному вылету. По азимутам назначенных точек определяется минимальный разрешённый сектор поворота с технологическим запасом 10°.",
+        "Общая противоколлизионная зона строится как геометрическое пересечение окружностей с радиусами, равными полной длине стрел. В направлении соседней башни назначается отдельный запрещённый коридор, соответствующий горизонтальному габариту 5 м.",
+        "К2 назначается приоритетным и более высоким. Предварительные уровни стрел разводятся не менее чем на 1 м; в общей зоне допускается только один груз, второй кран ожидает вне зоны.",
         "Допустимые варианты ранжируются по числу кранов, календарной продолжительности, рабочему вылету и приоритету модели. При приоритете цены штраф за второй кран существенно выше; при приоритете скорости допускается преимущество параллельной работы.",
     ]
     for step_index,item in enumerate(algorithm_steps,1): story.append(Paragraph(f"{step_index}. {item}",small))
     story.append(PageBreak())
     story += [Paragraph("3. ХАРАКТЕРИСТИКИ КРАНОВ И ВЫСОТНАЯ ПРИВЯЗКА",h1)]
-    crane_rows=[["Вар.","Кран","Модель","X, м","Y, м","R, м","H крюка, м"]]
+    crane_rows=[["Вар.","Кран","Модель","X, м","Y, м","R, м","H крюка, м","H стрелы, м","Сектор"]]
     for i,s in enumerate(scenarios,1):
-        for j,p in enumerate(s.placements,1): crane_rows.append([str(i),f"К{j}",p.model,f"{p.x:.1f}",f"{p.y:.1f}",f"{p.max_radius_m:.1f}",f"{p.required_hook_height_m:.1f}"])
-    story += [_table(crane_rows,font,[13*mm,14*mm,47*mm,20*mm,20*mm,20*mm,27*mm],8),Spacer(1,4*mm),Paragraph("Требуемая высота крюка определяется по отметке точки подачи груза на здание, высоте груза, высоте строповки и безопасному зазору. Окончательная башенная комбинация, балласт, анкеровка и уровни пристёжек принимаются только по паспорту и руководству изготовителя конкретного крана.",body),Paragraph("Высотная схема на загруженном разрезе проверяется ответственным специалистом. Автоматическая численная привязка не заменяет проект пристёжек и расчёт башенной системы.",body),PageBreak()]
+        for j,p in enumerate(s.placements,1):
+            sector=(f"{p.allowed_sector_start_deg:.0f}…{p.allowed_sector_end_deg:.0f}°" if p.allowed_sector_start_deg is not None else "—")
+            crane_rows.append([str(i),f"К{j}",p.model,f"{p.x:.1f}",f"{p.y:.1f}",f"{p.max_radius_m:.1f}",f"{p.required_hook_height_m:.1f}",f"{(p.jib_level_m or p.required_hook_height_m):.1f}",sector])
+    story += [_table(crane_rows,font,[9*mm,10*mm,32*mm,15*mm,15*mm,15*mm,21*mm,22*mm,30*mm],7),Spacer(1,4*mm),Paragraph("Требуемая высота крюка определяется по отметке точки подачи груза на здание, высоте груза, высоте строповки и безопасному зазору. Окончательная башенная комбинация, балласт, анкеровка и уровни пристёжек принимаются только по паспорту и руководству изготовителя конкретного крана.",body),Paragraph("Высотная схема на загруженном разрезе проверяется ответственным специалистом. Автоматическая численная привязка не заменяет проект пристёжек и расчёт башенной системы.",body),PageBreak()]
     story += [Paragraph("4. ГРУЗОВАЯ ВЕДОМОСТЬ И ТИПОВЫЕ ПОДЪЁМЫ",h1)]
     load_rows=[["№","Груз","Груз, кг","Оснастка, кг","Итого, кг","Габарит Д×Ш×В, м","Подъёмов"]]
     for i,load in enumerate(project.loads,1): load_rows.append([str(i),load.name,f"{load.load_kg:g}",f"{load.rigging_kg:g}",f"{load.total_kg:g}",f"{load.length_m:g}×{load.width_m:g}×{load.height_m:g}",str(load.lifts)])
     story += [_table(load_rows,font,[8*mm,45*mm,23*mm,23*mm,23*mm,34*mm,18*mm],7.5),Spacer(1,3*mm),Paragraph("Перед производством работ массы и габариты сверяются с паспортами, накладными и фактической оснасткой. Для груза, отсутствующего в ведомости, разрабатывается и утверждается отдельная схема строповки; подъём неизвестного по массе груза запрещается.",body),PageBreak()]
-    sections=[("5. ПОДГОТОВИТЕЛЬНЫЕ МЕРОПРИЯТИЯ",["Оформить разрешительную документацию и назначить ответственных специалистов.","Проверить основание, пути, заземление, ограждения, освещение, связь и знаки безопасности.","Сверить фактические препятствия, ЛЭП, действующие кабели, деревья, охранные зоны, проезды и соседние здания с планом; до начала работ выполнить предусмотренный проектом вынос или защиту коммуникаций.","Обеспечить монтажную площадку и подъезд; монтаж и демонтаж выполнять по отдельному проекту."]),("6. ОРГАНИЗАЦИЯ РАЗГРУЗКИ, СКЛАДИРОВАНИЯ И ПОДАЧИ",["Автотранспорт принимается в выделенной зоне разгрузки по команде ответственного лица; работа крана над кабиной запрещается.","После строповки люди покидают кузов и опасную зону; выполняется контрольный подъём на 200-300 мм.","Материал передаётся на обозначенную площадку складирования, затем - к точке подачи груза на здание.","Арматура, опалубка и иные материалы складируются устойчиво по типу, с прокладками и проходами; высота штабеля подтверждается технологической картой.","Проходы, проезды, пожарные подъезды и доступ к инженерным сетям не загромождаются."]),("7. ОПАСНЫЕ ЗОНЫ И ОГРАНИЧЕНИЯ",["Опасная зона определяется от крайнего положения груза с учётом его максимального габарита и нормативного расстояния возможного отлёта.","Груз не должен проноситься за границей строительной площадки. Выход расчётной зоны требует отдельного решения и повторной проверки.","При допустимости защитных ограждений на монтажном горизонте их конструкция оформляется отдельным техническим решением.","Ограничители поворота и вылета настраиваются по утверждённому стройгенплану и проверяются перед работой.","Места стоянки автотранспорта и складирования назначаются за пределами путей движения противовеса и контролируемой зоны, если паспортом или ППРк не установлено иное."]),("8. СОВМЕСТНАЯ РАБОТА КРАНОВ",["При применении двух кранов назначается единый порядок взаимодействия и приоритет операций.","Обеспечиваются требуемые горизонтальные и вертикальные разрывы, зонно-координатная защита и радиосвязь.","Одновременная работа в общей зоне выполняется только по команде ответственного специалиста.","В общей зоне запрещается одновременное перемещение грузов без согласованной очередности; расстояния между грузами, стрелами и конструкциями подтверждаются отдельной схемой совместной работы."]),("9. ОХРАНА ТРУДА И ПРОМЫШЛЕННАЯ БЕЗОПАСНОСТЬ",["К работе допускается аттестованный и проинструктированный персонал.","Применяются только исправные и освидетельствованные грузозахватные приспособления с маркировкой.","Запрещаются подъём людей, подтаскивание груза, освобождение защемлённых стропов краном, нахождение людей под грузом и работа при неисправных приборах безопасности.","Работа прекращается при ветре выше паспортного значения, грозе, тумане, снегопаде или недостаточной видимости.","Должны быть определены сигналы, радиоканал, аварийная остановка и порядок действий при штормовом предупреждении."])]
+    joint_details=[]
+    for i,s in enumerate(scenarios,1):
+        if s.joint_plan:
+            jp=s.joint_plan; joint_details.append(f"Для варианта {i}: оси {jp.axis_distance_m:.1f} м; общая зона {jp.overlap_area_m2:.1f} м²; К{jp.priority_crane_index} имеет приоритет; одновременно в общей зоне допускается один груз.")
+    sections=[("5. ПОДГОТОВИТЕЛЬНЫЕ МЕРОПРИЯТИЯ",["Оформить разрешительную документацию и назначить ответственных специалистов.","Проверить основание, пути, заземление, ограждения, освещение, связь и знаки безопасности.","Сверить фактические препятствия, ЛЭП, действующие кабели, деревья, охранные зоны, проезды и соседние здания с планом; до начала работ выполнить предусмотренный проектом вынос или защиту коммуникаций.","Обеспечить монтажную площадку и подъезд; монтаж и демонтаж выполнять по отдельному проекту."]),("6. ОРГАНИЗАЦИЯ РАЗГРУЗКИ, СКЛАДИРОВАНИЯ И ПОДАЧИ",["Автотранспорт принимается в выделенной зоне разгрузки по команде ответственного лица; работа крана над кабиной запрещается.","После строповки люди покидают кузов и опасную зону; выполняется контрольный подъём на 200-300 мм.","Материал передаётся на обозначенную площадку складирования, затем - к точке подачи груза на здание.","Арматура, опалубка и иные материалы складируются устойчиво по типу, с прокладками и проходами; высота штабеля подтверждается технологической картой.","Проходы, проезды, пожарные подъезды и доступ к инженерным сетям не загромождаются."]),("7. ОПАСНЫЕ ЗОНЫ И ОГРАНИЧЕНИЯ",["Опасная зона определяется от крайнего положения груза с учётом его максимального габарита и нормативного расстояния возможного отлёта.","Груз не должен проноситься за границей строительной площадки. Выход расчётной зоны требует отдельного решения и повторной проверки.","При допустимости защитных ограждений на монтажном горизонте их конструкция оформляется отдельным техническим решением.","Ограничители поворота и вылета настраиваются по утверждённому стройгенплану и проверяются перед работой.","Места стоянки автотранспорта и складирования назначаются за пределами путей движения противовеса и контролируемой зоны, если паспортом или ППРк не установлено иное."]),("8. СОВМЕСТНАЯ РАБОТА КРАНОВ",["При применении двух кранов назначается единый порядок взаимодействия и приоритет операций.","В рабочем режиме выдерживается горизонтальный разрыв не менее 5 м между кранами, стрелами, перемещаемыми грузами и конструкциями; разность уровней горизонтальных стрел и противовесных консолей принимается не менее 1 м.","На стоянке принимаются разрывы не менее 2 м по горизонтали и 1 м по вертикали.","Координатная защита блокирует запрещённые секторы и одновременный вход двух грузов в общую зону; машинисты используют единый радиоканал."]+joint_details),("9. ОХРАНА ТРУДА И ПРОМЫШЛЕННАЯ БЕЗОПАСНОСТЬ",["К работе допускается аттестованный и проинструктированный персонал.","Применяются только исправные и освидетельствованные грузозахватные приспособления с маркировкой.","Запрещаются подъём людей, подтаскивание груза, освобождение защемлённых стропов краном, нахождение людей под грузом и работа при неисправных приборах безопасности.","Работа прекращается при ветре выше паспортного значения, грозе, тумане, снегопаде или недостаточной видимости.","Должны быть определены сигналы, радиоканал, аварийная остановка и порядок действий при штормовом предупреждении."])]
     for heading,bullets in sections:
         story.append(Paragraph(heading,h1))
         for item in bullets: story.append(Paragraph("• "+item,body))
@@ -423,7 +515,10 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
             packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A3)); _slinging_page(canvas,project,project.loads[start:start+6],page_index,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _logistics_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _installation_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
-        packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _coordination_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
+        joint_scenarios=[(index,s) for index,s in enumerate(scenarios,1) if s.joint_plan]
+        if not joint_scenarios: joint_scenarios=[(1,None)]
+        for variant_number,joint_scenario in joint_scenarios:
+            packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A3)); _coordination_page(canvas,project,joint_scenario,variant_number,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         with path.open("wb") as stream: writer.write(stream)
     if selected_pages is not None:
         from pypdf import PdfReader,PdfWriter

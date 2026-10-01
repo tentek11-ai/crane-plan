@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "05_src"))
 from pypdf import PdfReader  # noqa: E402
 from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.pdfgen.canvas import Canvas  # noqa: E402
-from crane_plan.models import Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.models import JointCranePlan, Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
 from crane_plan.pdf_workspace import calibration_m_per_pixel, inspect_pdf, pixel_to_world, suggest_vector_bounds  # noqa: E402
 from crane_plan.project_io import create_project_folder, load_project, save_project  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
@@ -102,6 +102,21 @@ class ReportTests(unittest.TestCase):
             self.assertIn("Эскиз спроецирован",text)
             self.assertIn("Привязка выполнена",text)
             self.assertIn("____________________________",text)
+
+    def test_joint_crane_sheet_contains_calculated_sectors(self):
+        project=sample_project()
+        p1=Placement("c1","130 EC-B 6",-25,0,[0],25,55,60,[0,1],58,320,410,345,375)
+        p2=Placement("c2","130 EC-B 6",25,0,[],25,55,60,[2,3],59,130,220,165,195)
+        joint=JointCranePlan(50,5,2,1,2,2,True,2200,[(-10,-20),(10,-20),(10,20),(-10,20)],[])
+        scenario=ScenarioResult("PASS_WITH_CONDITIONS",[p1,p2],[],[],3.5,1,joint)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=generate_report(Path(tmp)/"joint.pdf",project,[scenario])
+            reader=PdfReader(path); coordination=reader.pages[-1]
+            text=coordination.extract_text() or ""
+            self.assertGreater(float(coordination.mediabox.width),1100)
+            self.assertIn("130 EC-B 6",text)
+            self.assertIn("5.0",text)
+            self.assertIn("320.0",text)
 
 
 if __name__ == "__main__":

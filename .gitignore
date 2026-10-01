@@ -18,6 +18,7 @@ desktop.ini
 *.tmp
 *.log
 ~$*
+work/
 
 # Local secrets
 .env

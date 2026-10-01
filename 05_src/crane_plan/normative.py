@@ -13,6 +13,9 @@ from enum import StrEnum
 HEIGHT_POINTS_M = (10.0, 20.0, 70.0, 120.0, 200.0, 300.0, 450.0)
 LOAD_FALL_M = (4.0, 7.0, 10.0, 15.0, 20.0, 25.0, 30.0)
 BUILDING_OBJECT_FALL_M = (3.5, 5.0, 7.0, 10.0, 15.0, 20.0, 25.0)
+JOINT_WORK_HORIZONTAL_M = 5.0
+JOINT_PARKING_HORIZONTAL_M = 2.0
+JOINT_VERTICAL_M = 1.0
 
 
 class NormativeInputError(ValueError):
@@ -104,12 +107,23 @@ def validate_joint_crane_clearances(
     horizontal_m: float,
     vertical_jib_level_difference_m: float,
 ) -> CheckResult:
-    """Проверить минимумы совместной работы по п. 164 ФНП № 461."""
+    """Проверить минимумы совместной работы по разделу ППР ФНП № 461."""
 
     horizontal = _non_negative("Горизонтальное расстояние", horizontal_m)
     vertical = _non_negative("Разность уровней стрел", vertical_jib_level_difference_m)
-    if horizontal < 5.0:
+    if horizontal < JOINT_WORK_HORIZONTAL_M:
         return CheckResult(False, "BLOCKED", "Горизонтальное расстояние меньше 5 м")
-    if vertical < 1.0:
+    if vertical < JOINT_VERTICAL_M:
         return CheckResult(False, "BLOCKED", "Разность уровней стрел меньше 1 м")
     return CheckResult(True, "PASS_WITH_CONDITIONS", "Минимальные расстояния соблюдены; нужны решения ППР и ограничители")
+
+
+def validate_joint_crane_parking_clearances(horizontal_m: float, vertical_m: float) -> CheckResult:
+    """Проверить взаимные габариты башенных кранов на стоянке."""
+    horizontal=_non_negative("Горизонтальное расстояние на стоянке",horizontal_m)
+    vertical=_non_negative("Вертикальное расстояние на стоянке",vertical_m)
+    if horizontal<JOINT_PARKING_HORIZONTAL_M:
+        return CheckResult(False,"BLOCKED","На стоянке горизонтальное расстояние между кранами или их частями меньше 2 м")
+    if vertical<JOINT_VERTICAL_M:
+        return CheckResult(False,"BLOCKED","На стоянке вертикальное расстояние между кранами или их частями меньше 1 м")
+    return CheckResult(True,"PASS_WITH_CONDITIONS","Стояночные габариты соблюдены; свободный поворот и фактические конфигурации подтверждаются ППРк")

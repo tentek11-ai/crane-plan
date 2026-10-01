@@ -112,6 +112,27 @@ class Placement:
     assigned_work_points: list[int]
     max_radius_m: float
     required_hook_height_m: float
+    jib_length_m: float = 0.0
+    assigned_contour_points: list[int] = field(default_factory=list)
+    jib_level_m: float | None = None
+    allowed_sector_start_deg: float | None = None
+    allowed_sector_end_deg: float | None = None
+    tower_exclusion_start_deg: float | None = None
+    tower_exclusion_end_deg: float | None = None
+
+
+@dataclass
+class JointCranePlan:
+    axis_distance_m: float
+    working_horizontal_clearance_m: float
+    parking_horizontal_clearance_m: float
+    vertical_separation_m: float
+    higher_crane_index: int
+    priority_crane_index: int
+    overlap_exists: bool
+    overlap_area_m2: float
+    overlap_polygon: list[Point] = field(default_factory=list)
+    rules: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -122,6 +143,7 @@ class ScenarioResult:
     warnings: list[str]
     calendar_days: float | None = None
     score: float | None = None
+    joint_plan: JointCranePlan | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

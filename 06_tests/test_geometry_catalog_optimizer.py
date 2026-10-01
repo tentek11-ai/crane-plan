@@ -108,6 +108,12 @@ class OptimizerTests(unittest.TestCase):
         self.assertIn(result[0].status,{"PASS","PASS_WITH_CONDITIONS"})
         self.assertEqual(len(result[0].placements),2)
         self.assertTrue(any("Совместная работа" in warning for warning in result[0].warnings))
+        self.assertIsNotNone(result[0].joint_plan)
+        self.assertGreaterEqual(result[0].joint_plan.vertical_separation_m,1)
+        self.assertGreater(result[0].joint_plan.overlap_area_m2,0)
+        self.assertEqual(result[0].joint_plan.priority_crane_index,2)
+        self.assertTrue(all(p.allowed_sector_end_deg>p.allowed_sector_start_deg for p in result[0].placements))
+        self.assertEqual(sum(len(p.assigned_contour_points) for p in result[0].placements),44)
 
 
 if __name__ == "__main__":

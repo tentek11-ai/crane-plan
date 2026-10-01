@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import combinations
-from math import ceil
+from math import acos, asin, atan2, ceil, cos, degrees, pi, sin, sqrt
 
 from .catalog import allowed_capacity_kg
 from .geometry import candidate_grid, distance, distance_to_polygon, point_in_polygon
-from .models import CraneConfiguration, Placement, Point, ProjectInput, ScenarioResult
+from .models import CraneConfiguration, JointCranePlan, Placement, Point, ProjectInput, ScenarioResult
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge, required_hook_height
 
 
@@ -98,8 +99,76 @@ def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguratio
             if covered or contour_covered:
                 if contour_covered:
                     max_radius = max(max_radius, max(distance(point, contour[index]) for index in contour_covered))
-                result.append((Placement(config.id, config.model, point[0], point[1], covered, max_radius, max_height), warnings, contour_covered))
+                result.append((Placement(config.id, config.model, point[0], point[1], covered, max_radius, max_height, config.jib_length_m), warnings, contour_covered))
     return result
+
+
+def _minimal_covering_sector(origin: Point, targets: list[Point], padding_deg: float = 10.0) -> tuple[float, float]:
+    """Минимальный циклический сектор, содержащий цели, с технологическим запасом."""
+    if not targets:
+        return 0.0, 360.0
+    angles=sorted((degrees(atan2(y-origin[1],x-origin[0]))%360.0) for x,y in targets)
+    if len(angles)==1:
+        return (angles[0]-max(15.0,padding_deg))%360.0, (angles[0]-max(15.0,padding_deg))%360.0+2*max(15.0,padding_deg)
+    gaps=[((angles[(index+1)%len(angles)]-angles[index])%360.0,index) for index in range(len(angles))]
+    largest_gap,gap_index=max(gaps)
+    start=angles[(gap_index+1)%len(angles)]; span=360.0-largest_gap
+    if span+2*padding_deg>=360.0:
+        return 0.0,360.0
+    padded_start=(start-padding_deg)%360.0
+    return padded_start,padded_start+span+2*padding_deg
+
+
+def _circle_overlap(c1: Point, r1: float, c2: Point, r2: float, segments: int = 36) -> tuple[float,list[Point]]:
+    """Площадь и полигон линзы пересечения рабочих окружностей."""
+    d=distance(c1,c2)
+    if d>=r1+r2 or r1<=0 or r2<=0:
+        return 0.0,[]
+    if d<=abs(r1-r2):
+        center,radius=(c1,r1) if r1<=r2 else (c2,r2)
+        polygon=[(center[0]+radius*cos(2*pi*i/segments),center[1]+radius*sin(2*pi*i/segments)) for i in range(segments)]
+        return pi*radius*radius,polygon
+    alpha=acos((d*d+r1*r1-r2*r2)/(2*d*r1)); beta=acos((d*d+r2*r2-r1*r1)/(2*d*r2)); theta=atan2(c2[1]-c1[1],c2[0]-c1[0])
+    area=r1*r1*alpha+r2*r2*beta-.5*sqrt(max(0.0,(-d+r1+r2)*(d+r1-r2)*(d-r1+r2)*(d+r1+r2)))
+    first=[(c1[0]+r1*cos(theta-alpha+2*alpha*i/segments),c1[1]+r1*sin(theta-alpha+2*alpha*i/segments)) for i in range(segments+1)]
+    second=[(c2[0]+r2*cos(theta+pi-beta+2*beta*i/segments),c2[1]+r2*sin(theta+pi-beta+2*beta*i/segments)) for i in range(segments+1)]
+    return area,first+second
+
+
+def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], project: ProjectInput, contour: list[Point], configs: dict[str,CraneConfiguration]) -> tuple[Placement,Placement,JointCranePlan] | None:
+    """Разделить фронт работ и назначить предварительную противоколлизионную схему."""
+    work_assignments=[[],[]]; contour_assignments=[[],[]]; centers=[(a.x,a.y),(b.x,b.y)]
+    for index,wp in enumerate(project.work_points):
+        eligible=[crane for crane,placement in enumerate((a,b)) if index in placement.assigned_work_points]
+        selected=min(eligible,key=lambda crane:distance(centers[crane],wp.point)); work_assignments[selected].append(index)
+    for index,target in enumerate(contour):
+        eligible=[crane for crane,covered in enumerate((ca,cb)) if index in covered]
+        selected=min(eligible,key=lambda crane:distance(centers[crane],target)); contour_assignments[selected].append(index)
+    assigned_targets=[]
+    for crane in range(2):
+        targets=[project.work_points[index].point for index in work_assignments[crane]]+[contour[index] for index in contour_assignments[crane]]
+        assigned_targets.append(targets)
+    sectors=[_minimal_covering_sector(centers[index],assigned_targets[index]) for index in range(2)]
+    axis_distance=distance(centers[0],centers[1]); tower_exclusions=[]
+    for index,(placement,other) in enumerate(((a,b),(b,a))):
+        angle=degrees(atan2(other.y-placement.y,other.x-placement.x))%360.0; jib=configs[placement.crane_id].jib_length_m
+        if jib+5.0>=axis_distance:
+            half=degrees(asin(min(1.0,5.0/max(axis_distance,5.0))))+3.0; start=(angle-half)%360.0; tower_exclusions.append((start,start+2*half))
+        else:
+            tower_exclusions.append((None,None))
+    base_level=max(a.required_hook_height_m,b.required_hook_height_m)+3.0
+    levels=[base_level,base_level+1.0]
+    pa=replace(a,assigned_work_points=work_assignments[0],assigned_contour_points=contour_assignments[0],jib_level_m=levels[0],allowed_sector_start_deg=sectors[0][0],allowed_sector_end_deg=sectors[0][1],tower_exclusion_start_deg=tower_exclusions[0][0],tower_exclusion_end_deg=tower_exclusions[0][1])
+    pb=replace(b,assigned_work_points=work_assignments[1],assigned_contour_points=contour_assignments[1],jib_level_m=levels[1],allowed_sector_start_deg=sectors[1][0],allowed_sector_end_deg=sectors[1][1],tower_exclusion_start_deg=tower_exclusions[1][0],tower_exclusion_end_deg=tower_exclusions[1][1])
+    overlap_area,overlap_polygon=_circle_overlap(centers[0],configs[a.crane_id].jib_length_m,centers[1],configs[b.crane_id].jib_length_m)
+    plan=JointCranePlan(axis_distance,5.0,2.0,levels[1]-levels[0],2,2,bool(overlap_polygon),overlap_area,overlap_polygon,[
+        "К2 является высотным и операционным приоритетом в общей зоне.",
+        "Одновременное нахождение двух грузов в общей противоколлизионной зоне запрещено.",
+        "Координатная защита блокирует запретные секторы и взаимное сближение менее 5 м.",
+        "В нерабочем положении обеспечить не менее 2 м по горизонтали и 1 м по вертикали.",
+        "Предварительные отметки стрел уточняются по башенным комбинациям и паспортам выбранных кранов.",
+    ])
+    return pa,pb,plan
 
 
 def _duration(project: ProjectInput, placements: list[Placement]) -> float:
@@ -163,10 +232,16 @@ def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration
 def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_variants: int = 3, step_m: float = 2.0) -> list[ScenarioResult]:
     if not project.work_points:
         return [ScenarioResult("BLOCKED", [], ["Не заданы точки подачи грузов на здание"], [])]
+    # Граница версии 1.x: в автоматическом подборе используются башенные краны
+    # Liebherr EC-B. EC-H остаются в справочнике для будущего расширения.
+    ec_b_configs=[config for config in configs if "EC-B" in config.model]
+    if ec_b_configs:
+        configs=ec_b_configs
     candidates = _candidate_placements(project, configs, step_m)
     all_points = set(range(len(project.work_points)))
     contour = _sample_building_contour(project.site.building)
     all_contour = set(range(len(contour)))
+    configs_by_id={config.id:config for config in configs}
     scenarios: list[ScenarioResult] = []
 
     for placement, warnings, contour_covered in candidates:
@@ -182,15 +257,20 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 continue
             if ca | cb != all_contour:
                 continue
-            warnings = sorted(set(wa + wb + ["Совместная работа требует ППР, разных уровней стрел и системы ограничений"]))
-            scenarios.append(ScenarioResult("PASS_WITH_CONDITIONS", [a, b], [], warnings, _duration(project, [a, b])))
+            prepared=_prepare_joint_plan(a,b,ca,cb,project,contour,configs_by_id)
+            if prepared is None:
+                continue
+            pa,pb,joint_plan=prepared
+            warnings = sorted(set(wa + wb + ["Совместная работа допускается только по рассчитанным секторам, с разными уровнями стрел, координатной защитой и запретом одновременного входа двух грузов в общую зону"]))
+            scenarios.append(ScenarioResult("PASS_WITH_CONDITIONS", [pa, pb], [], warnings, _duration(project, [pa, pb]), joint_plan=joint_plan))
 
     crane_penalty = 1000.0 if project.priority == "cost" else 20.0
     model_priority = {config.id: config.priority for config in configs}
     for scenario in scenarios:
         scenario.score = (len(scenario.placements) * crane_penalty + (scenario.calendar_days or 0)
                           + sum(p.max_radius_m for p in scenario.placements) / 100.0
-                          + sum(model_priority[p.crane_id] for p in scenario.placements) / 100.0)
+                          + sum(model_priority[p.crane_id] for p in scenario.placements) / 100.0
+                          + ((scenario.joint_plan.overlap_area_m2 / 1000.0 + 20.0 / max(scenario.joint_plan.axis_distance_m,5.0)) if scenario.joint_plan else 0.0))
     scenarios.sort(key=lambda s: s.score if s.score is not None else float("inf"))
 
     unique: list[ScenarioResult] = []

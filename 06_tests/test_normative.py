@@ -11,6 +11,7 @@ from crane_plan.normative import (  # noqa: E402
     fall_distance,
     required_hook_height,
     validate_joint_crane_clearances,
+    validate_joint_crane_parking_clearances,
 )
 
 
@@ -56,6 +57,10 @@ class ClearanceTests(unittest.TestCase):
         result = validate_joint_crane_clearances(5, 0)
         self.assertFalse(result.passed)
         self.assertEqual(result.status, "BLOCKED")
+
+    def test_parking_clearances(self):
+        self.assertTrue(validate_joint_crane_parking_clearances(2,1).passed)
+        self.assertFalse(validate_joint_crane_parking_clearances(1.99,1).passed)
 
 
 if __name__ == "__main__":
