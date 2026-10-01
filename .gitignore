@@ -20,6 +20,7 @@ desktop.ini
 ~$*
 work/
 tmp/
+outputs/
 
 # Local secrets
 .env
