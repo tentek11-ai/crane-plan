@@ -65,7 +65,7 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(len(result[0].placements), 1)
         self.assertTrue(any("130 EC-B 8" in warning for warning in result[0].warnings))
 
-    def test_every_load_is_checked_at_every_work_point(self):
+    def test_only_assigned_load_is_checked_at_work_point(self):
         project = ProjectInput(
             name="Тест", city="Москва", year=2026, author="Автор", email="a@example.test",
             pit_bottom_m=0, parapet_m=20,
@@ -75,8 +75,36 @@ class OptimizerTests(unittest.TestCase):
         )
         catalog = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")
         result = optimize(project, catalog, step_m=5)
+        self.assertIn(result[0].status, {"PASS", "PASS_WITH_CONDITIONS"})
+        project.work_points[0].load_index = 1
+        result = optimize(project, catalog, step_m=5)
         self.assertEqual(result[0].status, "BLOCKED")
         self.assertTrue(any("требует 13100 кг" in reason and "доступно" in reason for reason in result[0].reasons))
+
+    def test_restricted_zone_blocks_boom_direction(self):
+        project = ProjectInput(
+            name="Тест", city="Москва", year=2026, author="", email="", pit_bottom_m=0, parapet_m=20,
+            site=SiteInput([(-40,-40),(40,-40),(40,40),(-40,40)],[(-5,-5),(5,-5),(5,5),(-5,5)],restricted_zones=[[(-12,-12),(12,-12),(12,12),(-12,12)]],min_crane_to_building_m=13,max_crane_to_building_m=25),
+            loads=[Load("Груз",500,50,1,1,1)],work_points=[WorkPoint(0,0,20,0)],protective_screen_possible=True,
+        )
+        crane=CraneConfiguration("test","130 EC-B 6 test",1,35,6000,60,((0,6000),(35,2000)),"test")
+        self.assertEqual(optimize(project,[crane],step_m=5)[0].status,"BLOCKED")
+
+    def test_self_intersecting_site_is_blocked(self):
+        project=ProjectInput("x","x",2026,"","",0,10,SiteInput([(0,0),(20,20),(0,20),(20,0)],[(8,8),(12,8),(12,12),(8,12)]),[Load("x",1,0,1,1,1)],[WorkPoint(10,10,10,0)])
+        crane=CraneConfiguration("test","130 EC-B 6 test",1,35,6000,60,((0,6000),(35,2000)),"test")
+        result=optimize(project,[crane],step_m=5)[0]
+        self.assertEqual(result.status,"BLOCKED")
+        self.assertTrue(any("самопересечение" in reason for reason in result.reasons))
+
+    def test_joint_levels_must_fit_free_standing_configuration(self):
+        project = ProjectInput(
+            name="Протяжённый корпус", city="Москва", year=2026, author="", email="", pit_bottom_m=0, parapet_m=20,
+            site=SiteInput([(-65,-30),(65,-30),(65,30),(-65,30)],[(-50,-5),(50,-5),(50,5),(-50,5)],min_crane_to_building_m=1,max_crane_to_building_m=20),
+            loads=[Load("Груз",500,50,1,1,1)],work_points=[WorkPoint(-25,0,20,0),WorkPoint(25,0,20,0)],protective_screen_possible=True,
+        )
+        crane=CraneConfiguration("test","130 EC-B 6 test",1,35,6000,27,((0,6000),(35,2000)),"test")
+        self.assertEqual(optimize(project,[crane],step_m=5)[0].status,"BLOCKED")
 
     def test_explains_when_installation_area_is_empty(self):
         project = ProjectInput(

@@ -11,6 +11,18 @@ import pdfplumber
 import pypdfium2 as pdfium
 
 
+MAX_PDF_BYTES = 200 * 1024 * 1024
+MAX_PDF_PAGES = 200
+MAX_RENDER_SCALE = 4.0
+
+
+def _validate_pdf_file(path: Path) -> None:
+    if not path.is_file():
+        raise ValueError("PDF-файл не найден")
+    if path.stat().st_size > MAX_PDF_BYTES:
+        raise ValueError("PDF превышает допустимый размер 200 МБ")
+
+
 @dataclass(frozen=True)
 class PdfInspection:
     path: str
@@ -24,9 +36,16 @@ class PdfInspection:
 
 def inspect_pdf(path: str | Path) -> PdfInspection:
     path = Path(path)
-    digest = sha256(path.read_bytes()).hexdigest()
+    _validate_pdf_file(path)
+    digest_builder = sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest_builder.update(chunk)
+    digest = digest_builder.hexdigest()
     lines = rects = text_chars = 0
     with pdfplumber.open(path) as pdf:
+        if len(pdf.pages) > MAX_PDF_PAGES:
+            raise ValueError(f"PDF содержит более {MAX_PDF_PAGES} страниц")
         for page in pdf.pages:
             lines += len(page.lines) + len(page.curves)
             rects += len(page.rects)
@@ -36,7 +55,14 @@ def inspect_pdf(path: str | Path) -> PdfInspection:
 
 
 def render_page(path: str | Path, page_index: int = 0, scale: float = 1.5):
+    path = Path(path)
+    _validate_pdf_file(path)
+    if scale <= 0 or scale > MAX_RENDER_SCALE:
+        raise ValueError(f"Масштаб рендеринга должен быть больше 0 и не более {MAX_RENDER_SCALE}")
     pdf = pdfium.PdfDocument(str(path))
+    if len(pdf) > MAX_PDF_PAGES:
+        pdf.close()
+        raise ValueError(f"PDF содержит более {MAX_PDF_PAGES} страниц")
     page = bitmap = None
     try:
         if page_index < 0 or page_index >= len(pdf):

@@ -17,7 +17,7 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from reportlab.lib.utils import ImageReader
 
-from .geometry import polygon_bounds, polygon_centroid
+from .geometry import offset_polygon, polygon_bounds, polygon_centroid
 from .models import ProjectInput, ScenarioResult
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 from .pdf_workspace import render_page
@@ -123,7 +123,7 @@ def _draw_tower_crane_plan(canvas, center, target, reach, color, label):
     canvas.setFont(_font(),7); canvas.drawString(x+5*mm,y+5*mm,label)
 
 
-def _draw_sector_overlay(canvas, center, radius, placement, color):
+def _draw_sector_overlay(canvas, center, radius, placement, color, exclusion_inner_radius=0.0):
     """Разрешённый сектор, запретная дуга и блокировка подхода к соседней башне."""
     if placement.allowed_sector_start_deg is None or placement.allowed_sector_end_deg is None:
         return
@@ -141,8 +141,9 @@ def _draw_sector_overlay(canvas, center, radius, placement, color):
         ex_start=placement.tower_exclusion_start_deg; ex_end=placement.tower_exclusion_end_deg
         canvas.setStrokeColor(RED); canvas.setFillColor(colors.HexColor("#F8CECC")); canvas.setLineWidth(1.2); canvas.setDash(3,2)
         for angle in (ex_start,ex_end):
-            rad=angle*pi/180; canvas.line(x,y,x+radius*.7*cos(rad),y+radius*.7*sin(rad))
-        canvas.arc(x-radius*.7,y-radius*.7,x+radius*.7,y+radius*.7,startAng=ex_start,extent=ex_end-ex_start)
+            rad=angle*pi/180; canvas.line(x+exclusion_inner_radius*cos(rad),y+exclusion_inner_radius*sin(rad),x+radius*cos(rad),y+radius*sin(rad))
+        canvas.arc(x-exclusion_inner_radius,y-exclusion_inner_radius,x+exclusion_inner_radius,y+exclusion_inner_radius,startAng=ex_start,extent=ex_end-ex_start)
+        canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=ex_start,extent=ex_end-ex_start)
         canvas.setDash()
 
 
@@ -170,19 +171,41 @@ def _draw_tower_crane_elevation(canvas, base_x, base_y, top_y, jib_half, color, 
     canvas.setFillColor(color); canvas.setFont(_font(),7); canvas.drawString(base_x+7*mm,top_y+5*mm,label)
 
 
-def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int) -> None:
+def _pdf_layout(source: Path, render_scale: float, left: float, bottom: float, draw_w: float, draw_h: float):
+    from pypdf import PdfReader
+    page=PdfReader(str(source)).pages[0]
+    pixel_w=float(page.mediabox.width)*render_scale; pixel_h=float(page.mediabox.height)*render_scale
+    scale=min(draw_w/pixel_w,draw_h/pixel_h)
+    shown_w,shown_h=pixel_w*scale,pixel_h*scale
+    return left+(draw_w-shown_w)/2,bottom+(draw_h-shown_h)/2,shown_w,shown_h,scale
+
+
+def _merge_vector_background(overlay_page, source: Path, left: float, bottom: float, shown_w: float, shown_h: float):
+    from pypdf import PdfReader, PdfWriter, Transformation
+    src=PdfReader(str(source)).pages[0]
+    if src.get("/Rotate",0): src.transfer_rotation_to_content()
+    width,height=float(overlay_page.mediabox.width),float(overlay_page.mediabox.height)
+    holder=PdfWriter(); result=holder.add_blank_page(width=width,height=height)
+    transform=Transformation().scale(shown_w/float(src.mediabox.width),shown_h/float(src.mediabox.height)).translate(left,bottom)
+    result.merge_transformed_page(src,transform,over=False)
+    result.merge_page(overlay_page,over=True)
+    return result
+
+
+def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int, draw_source: bool = True) -> None:
     font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. Вариант {number}: расположение башенных кранов")
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm; transform=None
     source=Path(project.source_plan_pdf) if project.source_plan_pdf else None
     if source and source.exists() and project.plan_m_per_pixel>0:
-        image=render_page(source,0,project.plan_render_scale); scale=min(draw_w/image.width,draw_h/image.height)
-        shown_w,shown_h=image.width*scale,image.height*scale; left+=(draw_w-shown_w)/2; bottom+=(draw_h-shown_h)/2
-        canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
+        left,bottom,shown_w,shown_h,scale=_pdf_layout(source,project.plan_render_scale,left,bottom,draw_w,draw_h)
+        if draw_source:
+            image=render_page(source,0,project.plan_render_scale)
+            canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
         def transform(point):
             px=project.plan_origin_x_px+point[0]/project.plan_m_per_pixel
             py=project.plan_origin_y_px-point[1]/project.plan_m_per_pixel
-            return left+px*scale,bottom+(image.height-py)*scale
+            return left+px*scale,bottom+(shown_h/scale-py)*scale
     else:
         polygons=[project.site.boundary,project.site.building]+project.site.restricted_zones
         min_x=min(polygon_bounds(p)[0] for p in polygons if p); min_y=min(polygon_bounds(p)[1] for p in polygons if p)
@@ -195,10 +218,9 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
     _draw_polygon(canvas,project.site.unloading_zone,transform,colors.HexColor("#E67E00"),colors.HexColor("#FDEBD0"),1.5)
     for zone in project.site.storage_zones: _draw_polygon(canvas,zone,transform,colors.HexColor("#7A1FA2"),colors.HexColor("#E8DAEF"),1.5)
     try:
-        offsets=[danger_zone_offset_from_outer_edge(wp.level_m,load.largest_dimension_m) for wp in project.work_points for load in project.loads]
+        offsets=[danger_zone_offset_from_outer_edge(wp.level_m,project.loads[wp.load_index].largest_dimension_m) for wp in project.work_points if 0<=wp.load_index<len(project.loads)]
         if offsets:
-            bx0,by0,bx1,by1=polygon_bounds(project.site.building); d=max(offsets)
-            canvas.setDash(5,3); _draw_polygon(canvas,[(bx0-d,by0-d),(bx1+d,by0-d),(bx1+d,by1+d),(bx0-d,by1+d)],transform,colors.HexColor("#D00000"),None,1.0); canvas.setDash()
+            canvas.setDash(5,3); _draw_polygon(canvas,offset_polygon(project.site.building,max(offsets)),transform,colors.HexColor("#D00000"),None,1.0); canvas.setDash()
     except NormativeInputError:
         pass
     for index,wp in enumerate(project.work_points,1):
@@ -218,7 +240,10 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
         color=crane_colors[(index-1)%len(crane_colors)]; canvas.setStrokeColor(color); canvas.setLineWidth(.9); canvas.setDash(6,3); canvas.circle(x,y,radius,stroke=1,fill=0); canvas.setDash()
         if scenario.joint_plan:
             tower_edge,_=transform((placement.x+scenario.joint_plan.tower_protection_radius_m,placement.y)); _draw_tower_protection(canvas,(x,y),abs(tower_edge-x),color)
-        _draw_sector_overlay(canvas,(x,y),radius,placement,color)
+        inner=0.0
+        if scenario.joint_plan and physical_radius>0:
+            inner=radius*max(0.0,min(1.0,(scenario.joint_plan.axis_distance_m-(scenario.joint_plan.working_horizontal_clearance_m+scenario.joint_plan.tower_protection_radius_m))/physical_radius))
+        _draw_sector_overlay(canvas,(x,y),radius,placement,color,inner)
         _draw_tower_crane_plan(canvas,(x,y),building_target,radius,color,f"К{index} {placement.model}; L={physical_radius:.1f} м")
     canvas.restoreState()
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
@@ -228,20 +253,21 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
     _sheet_frame(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number)); canvas.restoreState(); canvas.showPage()
 
 
-def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int) -> None:
+def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int, draw_source: bool = True) -> None:
     font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     canvas.drawString(22*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. Вариант {number}")
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm
     source=Path(project.source_section_pdf) if project.source_section_pdf else None
     calibrated=bool(source and source.exists() and project.section_m_per_pixel>0)
     if calibrated:
-        image=render_page(source,0,project.section_render_scale); scale=min(draw_w/image.width,draw_h/image.height)
-        shown_w,shown_h=image.width*scale,image.height*scale; left+=(draw_w-shown_w)/2; bottom+=(draw_h-shown_h)/2
-        canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
+        left,bottom,shown_w,shown_h,scale=_pdf_layout(source,project.section_render_scale,left,bottom,draw_w,draw_h)
+        if draw_source:
+            image=render_page(source,0,project.section_render_scale)
+            canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
         def cv_height(value):
             px=project.section_origin_x_px+project.section_axis_dx*(value/project.section_m_per_pixel)
             py=project.section_origin_y_px+project.section_axis_dy*(value/project.section_m_per_pixel)
-            return left+px*scale,bottom+(image.height-py)*scale
+            return left+px*scale,bottom+(shown_h/scale-py)*scale
     else:
         origin=(70*mm,35*mm); available=height-65*mm; max_height=max([(p.jib_level_m or p.required_hook_height_m) for p in scenario.placements]+[project.parapet_m-project.pit_bottom_m,1])
         cv_height=lambda value:(origin[0],origin[1]+value/max_height*available)
@@ -506,6 +532,22 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
     _sheet_frame(canvas,project,"График совместной работы К1 и К2",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
+def _restamp_page_numbers(path: Path) -> None:
+    """После отбора и перестановки листов поставить фактические Лист/Листов."""
+    from pypdf import PdfReader, PdfWriter
+    reader=PdfReader(str(path)); total=len(reader.pages); writer=PdfWriter(); font=_font()
+    for number,page in enumerate(reader.pages,1):
+        width,height=float(page.mediabox.width),float(page.mediabox.height); packet=io.BytesIO(); overlay=Canvas(packet,pagesize=(width,height))
+        x=width-190*mm; y=5*mm; overlay.setFillColor(colors.white)
+        overlay.rect(x+135.5*mm,y+24.5*mm,29*mm,7*mm,stroke=0,fill=1); overlay.rect(x+165.5*mm,y+24.5*mm,19*mm,7*mm,stroke=0,fill=1)
+        overlay.setFillColor(colors.black); overlay.setFont(font,8)
+        overlay.drawCentredString(x+150*mm,y+26.5*mm,str(number)); overlay.drawCentredString(x+175*mm,y+26.5*mm,str(total))
+        overlay.save(); packet.seek(0); writer.add_page(page); writer.pages[-1].merge_page(PdfReader(packet).pages[0])
+    temporary=path.with_suffix(".restamped.pdf")
+    with temporary.open("wb") as stream: writer.write(stream)
+    temporary.replace(path)
+
+
 def generate_report(path: str|Path, project: ProjectInput, scenarios: list[ScenarioResult], selected_pages: list[int] | None = None) -> Path:
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); font=_font(); styles=getSampleStyleSheet()
     for style in styles.byName.values(): style.fontName=font
@@ -524,9 +566,9 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
     story += [Paragraph("ВЕДОМОСТЬ СОСТАВА ППРк",h1),_table([["№","Наименование","Содержание"]]+[[str(i),a,b] for i,(a,b) in enumerate(sheets,1)],font,[10*mm,65*mm,95*mm]),PageBreak()]
     story += [Paragraph("1. ОБЩИЕ ДАННЫЕ И ОБЛАСТЬ ПРИМЕНЕНИЯ",h1),Paragraph(f"ППРк разработан для объекта «{project.name or 'наименование не заполнено'}» в городе {project.city or 'не указан'}. Несущая система - монолитный железобетон; перегородки - газобетонные блоки; наружная облицовка - вентилируемый фасад.",body),Paragraph("Документ определяет предварительное размещение башенных кранов, проверку охвата, грузовысотных параметров, опасных зон и организацию типовых подъёмов. Расчёт фундамента крана, монтаж и демонтаж крана, проект пристёжек, фасадные люльки и специальные подъёмы разрабатываются отдельно.",body),Paragraph("Исходные документы",h2),_table([["Документ","Статус"],["Векторный PDF-план",Path(project.source_plan_pdf).name if project.source_plan_pdf else "Не приложен"],["PDF-разрез",Path(project.source_section_pdf).name if project.source_section_pdf else "Не приложен"],["Паспорт конкретного крана","Подлежит приложению перед утверждением"],["ПОС / календарный график","Подлежит сверке"],["Геология и решение по основанию","Отдельный расчёт"]],font,[75*mm,95*mm]),Paragraph("Высотные исходные данные",h2),Paragraph(f"Отметка низа котлована: {project.pit_bottom_m:g} м. Отметка верха парапета: {project.parapet_m:g} м. Расчётная высота: {project.parapet_m-project.pit_bottom_m:g} м.",body),PageBreak()]
     story += [Paragraph("2. СРАВНЕНИЕ ВАРИАНТОВ И ПРИНЯТОЕ РЕШЕНИЕ",h1)]
-    rows=[["№","Статус","Краны","Модели","Срок, кал. дн.","Условия / ограничения"]]
-    for index,s in enumerate(scenarios,1): rows.append([str(index),s.status,str(len(s.placements)),", ".join(p.model for p in s.placements) or "-",f"{s.calendar_days:.2f}" if s.calendar_days is not None else "-","; ".join(s.warnings+s.reasons) or "Нет"])
-    story += [_table(rows,font,[9*mm,22*mm,13*mm,35*mm,22*mm,69*mm],7),Spacer(1,4*mm),Paragraph(f"Режим: {project.hours_per_day:g} ч/сут; коэффициент использования: {project.utilization:g}; приоритет - {'стоимость' if project.priority=='cost' else 'скорость'}. Стоимость {'учитывается по коммерческому предложению' if project.commercial_offer_present else 'не рассчитывается: коммерческое предложение не введено'}.",body)]
+    rows=[["№","Статус","Краны","Модели","Срок, кал. дн.","Стоимость, руб.","Условия / ограничения"]]
+    for index,s in enumerate(scenarios,1): rows.append([str(index),s.status,str(len(s.placements)),", ".join(p.model for p in s.placements) or "-",f"{s.calendar_days:.2f}" if s.calendar_days is not None else "-",f"{s.estimated_cost:,.0f}" if s.estimated_cost is not None else "не рассчитана","; ".join(s.warnings+s.reasons) or "Нет"])
+    story += [_table(rows,font,[8*mm,20*mm,11*mm,29*mm,19*mm,23*mm,60*mm],6.6),Spacer(1,4*mm),Paragraph(f"Режим: {project.hours_per_day:g} ч/сут; коэффициент использования: {project.utilization:g}; приоритет - {'стоимость/минимум кранов' if project.priority=='cost' else 'скорость'}. Стоимость {'рассчитана по введённой суточной ставке' if project.commercial_offer_present else 'не рассчитывается: коммерческое предложение не введено'}.",body)]
     for i,s in enumerate(scenarios,1):
         story.append(Paragraph(f"Вариант {i}",h2))
         for j,p in enumerate(s.placements,1):
@@ -540,7 +582,7 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         "Граница площадки покрывается регулярной сеткой с шагом 2 м. Каждая узловая точка рассматривается как возможная ось вращения крана.",
         "Исключаются точки вне площадки, внутри здания, в запретных зонах и за пределами введённого диапазона расстояний от здания.",
         "Контур здания дискретизируется контрольными точками с шагом не более 5 м. Вариант с одним краном допускается только при покрытии всех точек подачи грузов и всего контура здания.",
-        "Для каждой точки подачи и каждого груза проверяются вылет, паспортная грузоподъёмность Q(R), требуемая высота крюка Hкр = Hточки + 2,3 + Hгруза + 1,5 и опасная зона.",
+        "Для каждой точки подачи проверяется назначенный пользователем груз: вылет, паспортная грузоподъёмность Q(R), требуемая высота крюка Hкр = Hточки + 2,3 + Hгруза + 1,5 и опасная зона.",
         "Если один кран не покрывает весь контур, перебираются пары допустимых позиций. Пара принимается, когда объединение зон двух кранов покрывает весь контур и все точки подачи, а расстояние между осями не менее 5 м.",
         "Для принятой пары точки контура и подачи распределяются между кранами по минимальному вылету. По азимутам назначенных точек определяется минимальный разрешённый сектор поворота с технологическим запасом 10°.",
         "Общая противоколлизионная зона строится как геометрическое пересечение окружностей с радиусами, равными полной длине стрел. В направлении соседней башни назначается отдельный запрещённый коридор, соответствующий горизонтальному габариту 5 м.",
@@ -584,8 +626,18 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         base=PdfReader(str(path)); writer=PdfWriter()
         for page in base.pages: writer.add_page(page)
         for index,scenario in enumerate(scenarios,1):
-            packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _plan_page(canvas,project,scenario,index); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
-            packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _section_page(canvas,project,scenario,index); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
+            plan_source=Path(project.source_plan_pdf) if project.source_plan_pdf else None; plan_vector=bool(plan_source and plan_source.exists() and project.plan_m_per_pixel>0)
+            packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _plan_page(canvas,project,scenario,index,draw_source=not plan_vector); canvas.save(); packet.seek(0); plan_page=PdfReader(packet).pages[0]
+            if plan_vector:
+                pw,ph=landscape(A4); left,bottom,shown_w,shown_h,_=_pdf_layout(plan_source,project.plan_render_scale,22*mm,48*mm,pw-29*mm,ph-68*mm)
+                plan_page=_merge_vector_background(plan_page,plan_source,left,bottom,shown_w,shown_h)
+            writer.add_page(plan_page)
+            section_source=Path(project.source_section_pdf) if project.source_section_pdf else None; section_vector=bool(section_source and section_source.exists() and project.section_m_per_pixel>0)
+            packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _section_page(canvas,project,scenario,index,draw_source=not section_vector); canvas.save(); packet.seek(0); section_page=PdfReader(packet).pages[0]
+            if section_vector:
+                pw,ph=landscape(A4); left,bottom,shown_w,shown_h,_=_pdf_layout(section_source,project.section_render_scale,22*mm,48*mm,pw-29*mm,ph-68*mm)
+                section_page=_merge_vector_background(section_page,section_source,left,bottom,shown_w,shown_h)
+            writer.add_page(section_page)
         for page_index,start in enumerate(range(0,len(project.loads),6),1):
             packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A3)); _slinging_page(canvas,project,project.loads[start:start+6],page_index,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
         packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _logistics_page(canvas,project,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
@@ -609,4 +661,5 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         selected_path=path.with_name(path.stem+"_selected.pdf")
         with selected_path.open("wb") as stream: selected_writer.write(stream)
         selected_path.replace(path)
+    _restamp_page_numbers(path)
     return path

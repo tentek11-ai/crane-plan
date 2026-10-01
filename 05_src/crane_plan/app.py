@@ -12,14 +12,15 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
 
 from .catalog import load_catalog
+from .geometry import point_in_polygon, polygon_inside_polygon, validate_polygon
 from .models import Load, ProjectInput, SiteInput, WorkPoint
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds
-from .project_io import copy_source_pdf, create_project_folder, save_project
+from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 1.4.0 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 1.5.0 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -94,6 +95,7 @@ class CranePlanApp(tk.Tk):
         form = ttk.LabelFrame(frame, text="Карточка объекта")
         form.pack(fill="x", padx=12, pady=12)
         form.columnconfigure(1, weight=1)
+        ttk.Button(form, text="Открыть сохранённый проект", command=self.open_project).grid(row=0,column=2,rowspan=2,padx=8,pady=4,sticky="n")
         self.project_name = self._field(form, 0, "Название объекта")
         self.city = self._field(form, 1, "Город")
         self.year = self._field(form, 2, "Год", "2026")
@@ -170,6 +172,7 @@ class CranePlanApp(tk.Tk):
         buttons = ttk.Frame(frame); buttons.pack(fill="x", padx=10, pady=5)
         ttk.Button(buttons, text="Редактировать выбранный", command=self.edit_load).pack(side="left")
         ttk.Button(buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Удалить выбранный груз", command=self.delete_load).pack(side="left", padx=6)
 
     def _build_calculation_tab(self):
         frame = self.tabs["5. Расчёт"]
@@ -177,7 +180,7 @@ class CranePlanApp(tk.Tk):
         options.pack(fill="x", padx=10, pady=10)
         self.priority = tk.StringVar(value="cost")
         ttk.Label(options, text="Что важнее?").grid(row=0, column=0, padx=5, pady=5)
-        ttk.Radiobutton(options, text="Цена (приоритет одному крану)", variable=self.priority, value="cost").grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(options, text="Минимум кранов / стоимость при наличии КП", variable=self.priority, value="cost").grid(row=0, column=1, sticky="w")
         ttk.Radiobutton(options, text="Скорость (показывать два крана)", variable=self.priority, value="speed").grid(row=0, column=2, sticky="w")
         self.hours = self._field(options, 1, "Рабочих часов в сутки", "24", 10)
         self.utilization = self._field(options, 2, "Коэффициент использования", "0.7", 10)
@@ -186,6 +189,9 @@ class CranePlanApp(tk.Tk):
         self.screen_possible = tk.BooleanVar(value=False)
         ttk.Checkbutton(options, text="Возможно защитное ограждение на монтажном горизонте", variable=self.screen_possible).grid(row=5, column=1, columnspan=2, sticky="w", pady=4)
         ttk.Label(options, text="?  Положительный ответ не отменяет отдельный проект и повторную проверку опасной зоны.").grid(row=6, column=1, columnspan=2, sticky="w")
+        self.commercial_offer = tk.BooleanVar(value=False)
+        ttk.Checkbutton(options, text="Есть коммерческое предложение", variable=self.commercial_offer).grid(row=7,column=1,columnspan=2,sticky="w",pady=4)
+        self.daily_cost = self._field(options, 8, "Стоимость одного крана в сутки, руб.", "0", 14)
         ttk.Button(frame, text="РАССЧИТАТЬ ДО 3 ВАРИАНТОВ", command=self.run_calculation).pack(pady=8)
         self.results = tk.Text(frame, height=24, wrap="word")
         self.results.pack(fill="both", expand=True, padx=10, pady=8)
@@ -200,6 +206,68 @@ class CranePlanApp(tk.Tk):
         ttk.Label(frame,textvariable=self.report_selection_var).pack(anchor="w",padx=12,pady=4)
         self.report_path_var = tk.StringVar(value="")
         ttk.Label(frame, textvariable=self.report_path_var, wraplength=1000).pack(anchor="w", padx=12, pady=8)
+
+    def open_project(self):
+        path=filedialog.askopenfilename(title="Открыть проект КранПлан",filetypes=[("Проект КранПлан","project.json"),("JSON","*.json")])
+        if not path: return
+        try:
+            project=load_project(path)
+            for var,value in (
+                (self.project_name,project.name),(self.city,project.city),(self.year,project.year),(self.author,project.author),(self.email,project.email),
+                (self.pit_bottom,project.pit_bottom_m),(self.parapet,project.parapet_m),(self.organization,project.organization),(self.project_code,project.project_code),
+                (self.project_stage,project.project_stage),(self.checked_by,project.checked_by),(self.approved_by,project.approved_by),(self.hours,project.hours_per_day),
+                (self.utilization,project.utilization),(self.min_distance,project.site.min_crane_to_building_m),(self.max_distance,project.site.max_crane_to_building_m),
+                (self.daily_cost,project.commercial_offer_daily_cost),
+            ): var.set(str(value))
+            self.priority.set(project.priority); self.screen_possible.set(project.protective_screen_possible); self.commercial_offer.set(project.commercial_offer_present)
+            self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=[list(z) for z in project.site.restricted_zones]
+            self.unloading_points=list(project.site.unloading_zone); self.storage_zones=[list(z) for z in project.site.storage_zones]; self.work_points=list(project.work_points)
+            self.current_zone_points=[]; self.current_storage_points=[]; self.closed_contours={"site","building"}
+            if self.unloading_points: self.closed_contours.add("unloading")
+            self.m_per_pixel=project.plan_m_per_pixel or None; self.origin_px=(project.plan_origin_x_px,project.plan_origin_y_px) if self.m_per_pixel else None
+            self.section_m_per_pixel=project.section_m_per_pixel or None
+            self.section_origin_px=(project.section_origin_x_px,project.section_origin_y_px) if self.section_m_per_pixel else None
+            self.section_axis=(project.section_axis_dx,project.section_axis_dy)
+            self.plan_pdf=project.source_plan_pdf if project.source_plan_pdf and Path(project.source_plan_pdf).is_file() else ""
+            self.section_pdf=project.source_section_pdf if project.source_section_pdf and Path(project.source_section_pdf).is_file() else ""
+            self.load_tree.delete(*self.load_tree.get_children())
+            for load in project.loads: self.load_tree.insert("","end",values=(load.name,load.load_kg,load.rigging_kg,load.length_m,load.width_m,load.height_m,load.lifts))
+            if self.plan_pdf:
+                self.plan_label.config(text=Path(self.plan_pdf).name); self._show_plan(); self._redraw_loaded_markup()
+            else: self.plan_label.config(text="Исходный план не найден; выберите PDF повторно")
+            if self.section_pdf:
+                self.section_label.config(text=Path(self.section_pdf).name); self._show_section(); self._redraw_section_calibration()
+            else: self.section_label.config(text="Исходный разрез не найден; выберите PDF повторно")
+            self.scenarios=[]; self.report_page_order=None; self.report_excluded_pages.clear()
+            self.status.set(f"Проект открыт: {Path(path).parent}")
+        except Exception as exc: messagebox.showerror("Проект не открыт",str(exc))
+
+    def _world_to_canvas(self, point):
+        px=self.origin_px[0]+point[0]/self.m_per_pixel; py=self.origin_px[1]-point[1]/self.m_per_pixel
+        return px*self.image_scale,py*self.image_scale
+
+    def _redraw_loaded_markup(self):
+        if not self.origin_px or not self.m_per_pixel: return
+        self.contour_pixels={"site":[],"building":[],"restricted":[],"unloading":[],"storage":[]}
+        def draw_polygon(points,color,tag):
+            if not points: return
+            pixels=[self._world_to_canvas(p) for p in points]; coords=[v for p in pixels for v in p]
+            self.canvas.create_polygon(*coords,outline=color,fill="",width=2,tags=("markup",tag)); return pixels
+        self.contour_pixels["site"]=draw_polygon(self.site_points,"#111111","draw_site") or []
+        self.contour_pixels["building"]=draw_polygon(self.building_points,"#0066cc","draw_building") or []
+        self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,"#e67e00","draw_unloading") or []
+        for i,zone in enumerate(self.restricted_zones): draw_polygon(zone,"#cc0000",f"draw_restricted_{i}")
+        for i,zone in enumerate(self.storage_zones): draw_polygon(zone,"#7a1fa2",f"draw_storage_{i}")
+        for i,wp in enumerate(self.work_points,1):
+            x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill="#008800",tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill="#006600",tags="markup")
+
+    def _redraw_section_calibration(self):
+        if not self.section_origin_px or not self.section_m_per_pixel: return
+        p1=self.section_origin_px; distance=float(self.parapet.get())-float(self.pit_bottom.get())
+        p2=(p1[0]+self.section_axis[0]*distance/self.section_m_per_pixel,p1[1]+self.section_axis[1]*distance/self.section_m_per_pixel)
+        for p in (p1,p2):
+            x,y=p[0]*self.section_image_scale,p[1]*self.section_image_scale; self.section_canvas.create_oval(x-4,y-4,x+4,y+4,fill="#7A1FA2",tags="section_markup")
+        self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill="#7A1FA2",width=2,tags="section_markup")
 
     def choose_plan(self):
         path = filedialog.askopenfilename(title="Выберите векторный PDF-план", filetypes=[("PDF", "*.pdf")])
@@ -306,9 +374,7 @@ class CranePlanApp(tk.Tk):
         elif self.mode == "unloading": self.unloading_points.append(world); color="#e67e00"
         elif self.mode == "storage": self.current_storage_points.append(world); color="#7a1fa2"
         else:
-            level = float(self.parapet.get()) - float(self.pit_bottom.get())
-            self.work_points.append(WorkPoint(world[0], world[1], level, 0, f"Точка подачи {len(self.work_points)+1}"))
-            self.canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill="#008800",tags="markup")
+            self._add_work_point_dialog(world, (event.x, event.y))
             return
         pixels = self.contour_pixels[self.mode]
         draw_tag = self._current_contour_tag()
@@ -404,11 +470,53 @@ class CranePlanApp(tk.Tk):
         for row,(label,value) in enumerate(zip(("Название","Масса, кг","Оснастка, кг","Длина, м","Ширина, м","Высота, м","Подъёмов"),values)):
             ttk.Label(dialog,text=label).grid(row=row,column=0,padx=5,pady=3,sticky="w"); var=tk.StringVar(value=value); vars_.append(var); ttk.Entry(dialog,textvariable=var).grid(row=row,column=1,padx=5,pady=3)
         def apply():
-            row=(vars_[0].get(),)+tuple(float(v.get()) for v in vars_[1:6])+(int(float(vars_[6].get())),)
-            if new or not selected: self.load_tree.insert("","end",values=row)
-            else: self.load_tree.item(selected[0],values=row)
-            dialog.destroy()
+            try:
+                row=(vars_[0].get().strip(),)+tuple(float(v.get()) for v in vars_[1:6])+(int(float(vars_[6].get())),)
+                if not row[0] or row[1]<=0 or row[2]<0 or min(row[3:6])<=0 or row[6]<=0: raise ValueError("Проверьте название, массы, габариты и количество подъёмов")
+                if new or not selected: self.load_tree.insert("","end",values=row)
+                else: self.load_tree.item(selected[0],values=row)
+                dialog.destroy(); self.scenarios=[]
+            except Exception as exc: messagebox.showerror("Груз не сохранён",str(exc),parent=dialog)
         ttk.Button(dialog,text="Сохранить",command=apply).grid(row=7,column=0,columnspan=2,pady=8)
+
+    def delete_load(self):
+        selected=self.load_tree.selection()
+        if not selected:
+            messagebox.showinfo("Выберите груз","Выберите строку груза для удаления.")
+            return
+        index=self.load_tree.index(selected[0])
+        self.load_tree.delete(selected[0])
+        for wp in self.work_points:
+            if wp.load_index==index: wp.load_index=0
+            elif wp.load_index>index: wp.load_index-=1
+        self.scenarios=[]
+        self.status.set("Груз удалён. Точки, относившиеся к нему, переназначены на первый груз; проверьте их.")
+
+    def _add_work_point_dialog(self, world, canvas_point):
+        loads=self._collect_loads()
+        if not loads:
+            messagebox.showwarning("Нет грузов","Сначала добавьте хотя бы один груз.")
+            return
+        dialog=tk.Toplevel(self); dialog.title("Точка подачи груза"); dialog.transient(self); dialog.grab_set()
+        ttk.Label(dialog,text="Груз").grid(row=0,column=0,sticky="w",padx=8,pady=6)
+        load_var=tk.StringVar(value=loads[0].name)
+        combo=ttk.Combobox(dialog,textvariable=load_var,values=[x.name for x in loads],state="readonly",width=42)
+        combo.grid(row=0,column=1,padx=8,pady=6)
+        ttk.Label(dialog,text="Отметка точки подачи, м").grid(row=1,column=0,sticky="w",padx=8,pady=6)
+        level_var=tk.StringVar(value=str(float(self.parapet.get())-float(self.pit_bottom.get())))
+        ttk.Entry(dialog,textvariable=level_var,width=15).grid(row=1,column=1,sticky="w",padx=8,pady=6)
+        def apply():
+            try:
+                level=float(level_var.get())
+                if level<0: raise ValueError("Отметка не может быть отрицательной")
+                load_index=combo.current()
+                if load_index<0: raise ValueError("Выберите груз")
+                self.work_points.append(WorkPoint(world[0],world[1],level,load_index,f"Точка подачи {len(self.work_points)+1}"))
+                x,y=canvas_point; self.canvas.create_oval(x-4,y-4,x+4,y+4,fill="#008800",tags="markup")
+                self.canvas.create_text(x+7,y-7,text=str(len(self.work_points)),anchor="w",fill="#006600",tags="markup")
+                dialog.destroy(); self.status.set(f"Добавлена точка подачи для груза «{loads[load_index].name}».")
+            except Exception as exc: messagebox.showerror("Ошибка точки подачи",str(exc),parent=dialog)
+        ttk.Button(dialog,text="Добавить",command=apply).grid(row=2,column=0,columnspan=2,pady=8)
 
     def _collect_loads(self):
         result=[]
@@ -426,12 +534,23 @@ class CranePlanApp(tk.Tk):
         if self.current_zone_points: blockers.append("Завершите или отмените незамкнутую запретную зону.")
         if self.current_storage_points: blockers.append("Завершите или отмените незамкнутую зону складирования.")
         if not self.work_points: blockers.append("Укажите минимум одну точку подачи груза — место на здании, куда кран должен доставлять материалы.")
+        blockers += validate_polygon(self.site_points,"Граница площадки") if self.site_points else []
+        blockers += validate_polygon(self.building_points,"Контур здания") if self.building_points else []
+        for i,zone in enumerate(self.restricted_zones,1): blockers += validate_polygon(zone,f"Запретная зона {i}")
+        for i,zone in enumerate(self.storage_zones,1): blockers += validate_polygon(zone,f"Зона складирования {i}")
+        if self.unloading_points: blockers += validate_polygon(self.unloading_points,"Зона разгрузки")
+        if self.site_points and self.building_points and not polygon_inside_polygon(self.building_points,self.site_points): blockers.append("Контур здания должен полностью находиться внутри границы площадки.")
+        if self.building_points:
+            for wp in self.work_points:
+                if not point_in_polygon(wp.point,self.building_points): blockers.append(f"{wp.name}: точка подачи должна находиться внутри или на контуре здания.")
         try:
             loads=self._collect_loads()
             if not loads: blockers.append("Добавьте минимум один груз.")
             for load in loads:
                 if not load.name.strip() or load.load_kg<=0 or load.rigging_kg<0 or min(load.length_m,load.width_m,load.height_m)<=0 or load.lifts<=0:
                     blockers.append(f"Исправьте параметры груза «{load.name or 'без названия'}»: масса, габариты и количество подъёмов должны быть положительными.")
+            for wp in self.work_points:
+                if wp.load_index<0 or wp.load_index>=len(loads): blockers.append(f"{wp.name}: назначенный груз удалён; создайте точку подачи заново.")
         except Exception:
             blockers.append("Исправьте числовые значения в таблице грузов.")
         try:
@@ -447,6 +566,8 @@ class CranePlanApp(tk.Tk):
             if hours<=0 or hours>24: blockers.append("Рабочее время должно быть больше 0 и не более 24 часов в сутки.")
             if utilization<=0 or utilization>1: blockers.append("Коэффициент использования должен быть больше 0 и не более 1.")
             if minimum<0 or maximum<minimum: blockers.append("Максимальное расстояние от здания должно быть не меньше минимального; минимум не может быть отрицательным.")
+            daily=float(self.daily_cost.get())
+            if self.commercial_offer.get() and daily<=0: blockers.append("При наличии коммерческого предложения укажите положительную стоимость одного крана в сутки.")
         except ValueError: blockers.append("Исправьте числовые настройки расчёта: часы, коэффициент и расстояния от здания.")
         if not self.project_name.get().strip(): reminders.append("Заполните название объекта для титульного листа ППРк.")
         if not self.city.get().strip(): reminders.append("Заполните город для титульного листа ППРк.")
@@ -477,10 +598,11 @@ class CranePlanApp(tk.Tk):
         loads=self._collect_loads()
         for wp in self.work_points: wp.load_index=min(wp.load_index,len(loads)-1)
         project = ProjectInput(
-            self.project_name.get().strip(),self.city.get().strip(),int(self.year.get()),self.author.get().strip(),self.email.get().strip(),
-            float(self.pit_bottom.get()),float(self.parapet.get()),
-            SiteInput(self.site_points,self.building_points,self.restricted_zones,self.unloading_points,self.storage_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
-            loads,self.work_points,self.priority.get(),float(self.hours.get()),float(self.utilization.get()),self.screen_possible.get(),False,self.plan_pdf,self.section_pdf,
+            name=self.project_name.get().strip(),city=self.city.get().strip(),year=int(self.year.get()),author=self.author.get().strip(),email=self.email.get().strip(),
+            pit_bottom_m=float(self.pit_bottom.get()),parapet_m=float(self.parapet.get()),
+            site=SiteInput(self.site_points,self.building_points,self.restricted_zones,self.unloading_points,self.storage_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
+            loads=loads,work_points=self.work_points,priority=self.priority.get(),hours_per_day=float(self.hours.get()),utilization=float(self.utilization.get()),protective_screen_possible=self.screen_possible.get(),
+            commercial_offer_present=self.commercial_offer.get(),commercial_offer_daily_cost=float(self.daily_cost.get()),source_plan_pdf=self.plan_pdf,source_section_pdf=self.section_pdf,
         )
         if self.origin_px and self.m_per_pixel:
             project.plan_origin_x_px = self.origin_px[0]
@@ -533,6 +655,7 @@ class CranePlanApp(tk.Tk):
         except Exception as exc: messagebox.showerror("Расчёт не выполнен",str(exc))
 
     def preview_report_pages(self):
+        temp=None
         try:
             if not self.scenarios: self.run_calculation()
             if not self.scenarios: return
@@ -608,6 +731,7 @@ class CranePlanApp(tk.Tk):
             tree.bind("<<TreeviewSelect>>",show_selected); dialog.protocol("WM_DELETE_WINDOW",lambda:close(False))
             rebuild(order[0]); show_selected(); self.status.set("Предпросмотр готов. Настройте состав и порядок листов.")
         except Exception as exc:
+            if temp is not None: temp.cleanup()
             messagebox.showerror("Предпросмотр не выполнен",str(exc))
 
     def save_and_report(self):

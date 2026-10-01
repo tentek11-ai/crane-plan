@@ -46,7 +46,7 @@ project = ProjectInput(
 
 catalog = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")
 scenarios = optimize(project, catalog, max_variants=3, step_m=2.0)
-output = ROOT.parent / "outputs" / "CranePlan_demo_joint_cranes_1.4.0.pdf"
+output = ROOT.parent / "outputs" / "CranePlan_demo_joint_cranes_1.5.0.pdf"
 generate_report(output, project, scenarios)
 print(output)
 print([scenario.to_dict() for scenario in scenarios])

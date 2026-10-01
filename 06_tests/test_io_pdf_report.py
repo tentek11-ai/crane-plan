@@ -38,6 +38,12 @@ class ProjectIOTests(unittest.TestCase):
             self.assertEqual(loaded.site.building, project.site.building)
             self.assertEqual(loaded.project_code, "TEST-PPRK-01")
 
+    def test_two_immediate_saves_create_two_revisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project=sample_project(); folder=create_project_folder(tmp,project)
+            save_project(folder,project); save_project(folder,project)
+            self.assertEqual(len(list((folder/"revisions").glob("*.json"))),2)
+
 
 class PdfWorkspaceTests(unittest.TestCase):
     def test_calibration(self):
@@ -102,6 +108,8 @@ class ReportTests(unittest.TestCase):
             self.assertIn("Эскиз спроецирован",text)
             self.assertIn("Привязка выполнена",text)
             self.assertIn("____________________________",text)
+            self.assertIn("SOURCE PLAN",text)
+            self.assertIn("SOURCE SECTION",text)
 
     def test_joint_crane_sheet_contains_calculated_sectors(self):
         project=sample_project()

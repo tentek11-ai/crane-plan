@@ -69,6 +69,7 @@ class ProjectInput:
     utilization: float = 0.7
     protective_screen_possible: bool = False
     commercial_offer_present: bool = False
+    commercial_offer_daily_cost: float = 0.0
     source_plan_pdf: str = ""
     source_section_pdf: str = ""
     plan_origin_x_px: float = 0.0
@@ -148,6 +149,7 @@ class ScenarioResult:
     calendar_days: float | None = None
     score: float | None = None
     joint_plan: JointCranePlan | None = None
+    estimated_cost: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
