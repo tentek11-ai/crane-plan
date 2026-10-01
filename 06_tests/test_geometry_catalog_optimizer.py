@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.catalog import allowed_capacity_kg, load_catalog  # noqa: E402
 from crane_plan.geometry import distance_to_polygon, point_in_polygon  # noqa: E402
-from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.models import CraneConfiguration, Load, ProjectInput, SiteInput, WorkPoint  # noqa: E402
 from crane_plan.optimizer import optimize  # noqa: E402
 
 
@@ -89,6 +89,25 @@ class OptimizerTests(unittest.TestCase):
         result = optimize(project, catalog, step_m=2)
         self.assertEqual(result[0].status, "BLOCKED")
         self.assertTrue(any("ни одной допустимой точки установки" in reason for reason in result[0].reasons))
+
+    def test_uses_two_cranes_when_one_cannot_cover_building_contour(self):
+        project = ProjectInput(
+            name="Протяжённый корпус", city="Москва", year=2026, author="", email="",
+            pit_bottom_m=0, parapet_m=20,
+            site=SiteInput(
+                [(-65,-30),(65,-30),(65,30),(-65,30)],
+                [(-50,-5),(50,-5),(50,5),(-50,5)],
+                min_crane_to_building_m=1, max_crane_to_building_m=20,
+            ),
+            loads=[Load("Груз",500,50,1,1,1)],
+            work_points=[WorkPoint(-25,0,20,0),WorkPoint(25,0,20,0)],
+            protective_screen_possible=True,
+        )
+        crane = CraneConfiguration("test","Тестовый башенный кран",1,35,6000,60,((0,6000),(35,2000)),"test")
+        result = optimize(project,[crane],step_m=5)
+        self.assertIn(result[0].status,{"PASS","PASS_WITH_CONDITIONS"})
+        self.assertEqual(len(result[0].placements),2)
+        self.assertTrue(any("Совместная работа" in warning for warning in result[0].warnings))
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 1.1.0 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 1.2.0 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):

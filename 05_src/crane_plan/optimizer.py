@@ -68,15 +68,37 @@ def _coverage(point: Point, config: CraneConfiguration, project: ProjectInput) -
     return covered, max_radius, max_height, warnings
 
 
-def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguration], step_m: float) -> list[tuple[Placement, list[str]]]:
-    result: list[tuple[Placement, list[str]]] = []
+def _sample_building_contour(polygon: list[Point], spacing_m: float = 5.0) -> list[Point]:
+    """Разбить весь контур здания на контрольные точки с заданным шагом."""
+    if len(polygon) < 2:
+        return list(polygon)
+    samples: list[Point] = []
+    for start, end in zip(polygon, polygon[1:] + polygon[:1]):
+        edge_length = distance(start, end)
+        parts = max(1, ceil(edge_length / spacing_m))
+        for index in range(parts):
+            ratio = index / parts
+            samples.append((start[0] + (end[0] - start[0]) * ratio, start[1] + (end[1] - start[1]) * ratio))
+    return samples
+
+
+def _contour_coverage(point: Point, config: CraneConfiguration, contour: list[Point]) -> set[int]:
+    return {index for index, target in enumerate(contour) if distance(point, target) <= config.jib_length_m + 1e-6}
+
+
+def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguration], step_m: float) -> list[tuple[Placement, list[str], set[int]]]:
+    result: list[tuple[Placement, list[str], set[int]]] = []
+    contour = _sample_building_contour(project.site.building)
     for point in candidate_grid(project.site.boundary, step_m):
         if not _valid_base(point, project):
             continue
         for config in configs:
             covered, max_radius, max_height, warnings = _coverage(point, config, project)
-            if covered:
-                result.append((Placement(config.id, config.model, point[0], point[1], covered, max_radius, max_height), warnings))
+            contour_covered = _contour_coverage(point, config, contour)
+            if covered or contour_covered:
+                if contour_covered:
+                    max_radius = max(max_radius, max(distance(point, contour[index]) for index in contour_covered))
+                result.append((Placement(config.id, config.model, point[0], point[1], covered, max_radius, max_height), warnings, contour_covered))
     return result
 
 
@@ -133,7 +155,7 @@ def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration
             except NormativeInputError as exc:
                 reasons.append(f"{name}: нельзя определить опасную зону для груза «{load.name}»: {exc}")
     if not reasons:
-        reasons.append("Отдельные точки подачи достижимы, но одним или двумя кранами их нельзя покрыть одновременно при текущих границах, запретах и расстояниях установки.")
+        reasons.append("Отдельные точки подачи достижимы, но одним или двумя кранами нельзя одновременно покрыть все точки подачи и весь контур здания при текущих границах, запретах и расстояниях установки.")
         reasons.append("Попробуйте расширить допустимую зону установки, скорректировать запретные зоны или добавить другую проверенную конфигурацию крана.")
     return list(dict.fromkeys(reasons))
 
@@ -143,18 +165,22 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         return [ScenarioResult("BLOCKED", [], ["Не заданы точки подачи грузов на здание"], [])]
     candidates = _candidate_placements(project, configs, step_m)
     all_points = set(range(len(project.work_points)))
+    contour = _sample_building_contour(project.site.building)
+    all_contour = set(range(len(contour)))
     scenarios: list[ScenarioResult] = []
 
-    for placement, warnings in candidates:
-        if set(placement.assigned_work_points) == all_points:
+    for placement, warnings, contour_covered in candidates:
+        if set(placement.assigned_work_points) == all_points and contour_covered == all_contour:
             scenarios.append(ScenarioResult("PASS_WITH_CONDITIONS" if warnings else "PASS", [placement], [], sorted(set(warnings)), _duration(project, [placement])))
 
     if len(scenarios) < max_variants or project.priority == "speed":
-        best_candidates = sorted(candidates, key=lambda item: (-len(item[0].assigned_work_points), item[0].crane_id))[:120]
-        for (a, wa), (b, wb) in combinations(best_candidates, 2):
+        best_candidates = sorted(candidates, key=lambda item: (-(len(item[0].assigned_work_points) + len(item[2])), item[0].crane_id))[:240]
+        for (a, wa, ca), (b, wb, cb) in combinations(best_candidates, 2):
             if distance((a.x, a.y), (b.x, b.y)) < 5.0:
                 continue
             if set(a.assigned_work_points) | set(b.assigned_work_points) != all_points:
+                continue
+            if ca | cb != all_contour:
                 continue
             warnings = sorted(set(wa + wb + ["Совместная работа требует ППР, разных уровней стрел и системы ограничений"]))
             scenarios.append(ScenarioResult("PASS_WITH_CONDITIONS", [a, b], [], warnings, _duration(project, [a, b])))
@@ -182,7 +208,8 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             if len(scenario.placements) == 1 and scenario.placements[0].model == "130 EC-B 6":
                 placement = scenario.placements[0]
                 covered, _, _, _ = _coverage((placement.x, placement.y), reserve, project)
-                if set(covered) == all_points:
+                contour_covered = _contour_coverage((placement.x, placement.y), reserve, contour)
+                if set(covered) == all_points and contour_covered == all_contour:
                     scenario.warnings.append("130 EC-B 8 также подходит в этой позиции и может быть принят как резервная 8-тонная модель")
     if not unique:
         return [ScenarioResult("BLOCKED", [], diagnose_no_solution(project, configs, step_m), [])]
