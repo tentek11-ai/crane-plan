@@ -19,7 +19,7 @@ from .project_io import copy_source_pdf, create_project_folder, save_project
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 1.3.0 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 1.4.0 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -521,7 +521,7 @@ class CranePlanApp(tk.Tk):
                     self.results.insert("end",f"  К{j} {p.model}: X={p.x:.1f}, Y={p.y:.1f}; вылет до {p.max_radius_m:.1f} м; высота крюка {p.required_hook_height_m:.1f} м; уровень стрелы {(p.jib_level_m or p.required_hook_height_m):.1f} м{sector}\n")
                 if s.joint_plan:
                     jp=s.joint_plan
-                    self.results.insert("end",f"  СОВМЕСТНАЯ РАБОТА: оси {jp.axis_distance_m:.1f} м; общая зона {jp.overlap_area_m2:.1f} м²; горизонтальный разрыв ≥{jp.working_horizontal_clearance_m:.1f} м; уровни стрел разнесены на {jp.vertical_separation_m:.1f} м; приоритет К{jp.priority_crane_index}.\n")
+                    self.results.insert("end",f"  СОВМЕСТНАЯ РАБОТА: оси {jp.axis_distance_m:.1f} м; общая зона {jp.overlap_area_m2:.1f} м²; горизонтальный разрыв ≥{jp.working_horizontal_clearance_m:.1f} м; оси стрел разнесены на {jp.vertical_separation_m:.1f} м ({jp.jib_structural_height_m:.1f} м стрела + 1.0 м зазор); защитный габарит башен {jp.tower_protection_radius_m:.1f}+{jp.tower_protection_radius_m:.1f}={jp.combined_tower_envelope_m:.1f} м; приоритет К{jp.priority_crane_index}.\n")
                     self.results.insert("end","  В общей зоне допускается один груз; второй кран ожидает вне зоны. Параметры перед настройкой координатной защиты сверить с паспортами.\n")
                 if s.calendar_days is not None: self.results.insert("end",f"  Оценка: {s.calendar_days:.1f} календарных дней\n")
                 for text in s.warnings+s.reasons: self.results.insert("end",f"  • {text}\n")

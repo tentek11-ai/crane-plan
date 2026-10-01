@@ -12,6 +12,12 @@ from .models import CraneConfiguration, JointCranePlan, Placement, Point, Projec
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge, required_hook_height
 
 
+JIB_STRUCTURAL_HEIGHT_M = 2.0
+VERTICAL_FREE_CLEARANCE_M = 1.0
+TOWER_PROTECTION_RADIUS_M = 2.0
+COMBINED_TOWER_ENVELOPE_M = 2.0 + 2.0
+
+
 def _valid_base(point: Point, project: ProjectInput) -> bool:
     site = project.site
     if not point_in_polygon(point, site.boundary):
@@ -150,23 +156,30 @@ def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], 
         assigned_targets.append(targets)
     sectors=[_minimal_covering_sector(centers[index],assigned_targets[index]) for index in range(2)]
     axis_distance=distance(centers[0],centers[1]); tower_exclusions=[]
+    tower_approach_clearance=5.0+TOWER_PROTECTION_RADIUS_M
     for index,(placement,other) in enumerate(((a,b),(b,a))):
         angle=degrees(atan2(other.y-placement.y,other.x-placement.x))%360.0; jib=configs[placement.crane_id].jib_length_m
-        if jib+5.0>=axis_distance:
-            half=degrees(asin(min(1.0,5.0/max(axis_distance,5.0))))+3.0; start=(angle-half)%360.0; tower_exclusions.append((start,start+2*half))
+        if jib+tower_approach_clearance>=axis_distance:
+            half=degrees(asin(min(1.0,tower_approach_clearance/max(axis_distance,tower_approach_clearance))))+3.0; start=(angle-half)%360.0; tower_exclusions.append((start,start+2*half))
         else:
             tower_exclusions.append((None,None))
     base_level=max(a.required_hook_height_m,b.required_hook_height_m)+3.0
-    levels=[base_level,base_level+1.0]
+    vertical_centerline_separation=JIB_STRUCTURAL_HEIGHT_M+VERTICAL_FREE_CLEARANCE_M
+    levels=[base_level,base_level+vertical_centerline_separation]
     pa=replace(a,assigned_work_points=work_assignments[0],assigned_contour_points=contour_assignments[0],jib_level_m=levels[0],allowed_sector_start_deg=sectors[0][0],allowed_sector_end_deg=sectors[0][1],tower_exclusion_start_deg=tower_exclusions[0][0],tower_exclusion_end_deg=tower_exclusions[0][1])
     pb=replace(b,assigned_work_points=work_assignments[1],assigned_contour_points=contour_assignments[1],jib_level_m=levels[1],allowed_sector_start_deg=sectors[1][0],allowed_sector_end_deg=sectors[1][1],tower_exclusion_start_deg=tower_exclusions[1][0],tower_exclusion_end_deg=tower_exclusions[1][1])
     overlap_area,overlap_polygon=_circle_overlap(centers[0],configs[a.crane_id].jib_length_m,centers[1],configs[b.crane_id].jib_length_m)
     plan=JointCranePlan(axis_distance,5.0,2.0,levels[1]-levels[0],2,2,bool(overlap_polygon),overlap_area,overlap_polygon,[
         "К2 является высотным и операционным приоритетом в общей зоне.",
         "Одновременное нахождение двух грузов в общей противоколлизионной зоне запрещено.",
-        "Координатная защита блокирует запретные секторы и взаимное сближение менее 5 м.",
+        "Координатная защита блокирует запретные секторы и подход стрелы к защитному габариту соседней башни.",
         "В нерабочем положении обеспечить не менее 2 м по горизонтали и 1 м по вертикали.",
         "Предварительные отметки стрел уточняются по башенным комбинациям и паспортам выбранных кранов.",
+    ],JIB_STRUCTURAL_HEIGHT_M,TOWER_PROTECTION_RADIUS_M,COMBINED_TOWER_ENVELOPE_M,[
+        "К1 работает в своём секторе; К2 ожидает вне общей зоны.",
+        "К1 выходит из общей зоны и подтверждает её освобождение по радиосвязи.",
+        "К2 по приоритету входит в общую зону; движение К1 в неё заблокировано.",
+        "К2 выходит; ответственное лицо подтверждает освобождение и разрешает следующий цикл К1.",
     ])
     return pa,pb,plan
 

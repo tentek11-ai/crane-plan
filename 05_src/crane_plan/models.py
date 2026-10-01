@@ -133,6 +133,10 @@ class JointCranePlan:
     overlap_area_m2: float
     overlap_polygon: list[Point] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)
+    jib_structural_height_m: float = 2.0
+    tower_protection_radius_m: float = 2.0
+    combined_tower_envelope_m: float = 4.0
+    schedule_stages: list[str] = field(default_factory=list)
 
 
 @dataclass

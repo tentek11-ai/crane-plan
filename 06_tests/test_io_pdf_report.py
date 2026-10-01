@@ -107,16 +107,19 @@ class ReportTests(unittest.TestCase):
         project=sample_project()
         p1=Placement("c1","130 EC-B 6",-25,0,[0],25,55,60,[0,1],58,320,410,345,375)
         p2=Placement("c2","130 EC-B 6",25,0,[],25,55,60,[2,3],59,130,220,165,195)
-        joint=JointCranePlan(50,5,2,1,2,2,True,2200,[(-10,-20),(10,-20),(10,20),(-10,20)],[])
+        joint=JointCranePlan(50,5,2,3,2,2,True,2200,[(-10,-20),(10,-20),(10,20),(-10,20)],[],2,2,4,["Этап 1","Этап 2","Этап 3","Этап 4"])
         scenario=ScenarioResult("PASS_WITH_CONDITIONS",[p1,p2],[],[],3.5,1,joint)
         with tempfile.TemporaryDirectory() as tmp:
             path=generate_report(Path(tmp)/"joint.pdf",project,[scenario])
-            reader=PdfReader(path); coordination=reader.pages[-1]
-            text=coordination.extract_text() or ""
+            reader=PdfReader(path); coordination=reader.pages[-2]; schedule=reader.pages[-1]
+            text=(coordination.extract_text() or "")+(schedule.extract_text() or "")
             self.assertGreater(float(coordination.mediabox.width),1100)
+            self.assertGreater(float(schedule.mediabox.width),1100)
             self.assertIn("130 EC-B 6",text)
             self.assertIn("5.0",text)
             self.assertIn("320.0",text)
+            self.assertIn("3.0",text)
+            self.assertIn("4.0",text)
 
 
 if __name__ == "__main__":
