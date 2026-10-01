@@ -20,7 +20,7 @@ from .project_io import copy_source_pdf, create_project_folder, load_project, sa
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 1.5.0 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 1.5.1 - предварительная расстановка башенных кранов"
 
 
 class CranePlanApp(tk.Tk):
@@ -640,7 +640,7 @@ class CranePlanApp(tk.Tk):
                 self.results.insert("end",f"ВАРИАНТ {i}: {s.status}\n")
                 for j,p in enumerate(s.placements,1):
                     sector=(f"; разрешённый сектор {p.allowed_sector_start_deg:.1f}°…{p.allowed_sector_end_deg:.1f}°" if p.allowed_sector_start_deg is not None else "")
-                    self.results.insert("end",f"  К{j} {p.model}: X={p.x:.1f}, Y={p.y:.1f}; вылет до {p.max_radius_m:.1f} м; высота крюка {p.required_hook_height_m:.1f} м; уровень стрелы {(p.jib_level_m or p.required_hook_height_m):.1f} м{sector}\n")
+                    self.results.insert("end",f"  К{j} {p.model}: X={p.x:.1f}, Y={p.y:.1f}; рабочий вылет до {p.max_radius_m:.1f} м; монтажная стрела L={p.jib_length_m:.1f} м; высота крюка {p.required_hook_height_m:.1f} м; уровень стрелы {(p.jib_level_m or p.required_hook_height_m):.1f} м{sector}\n")
                 if s.joint_plan:
                     jp=s.joint_plan
                     self.results.insert("end",f"  СОВМЕСТНАЯ РАБОТА: оси {jp.axis_distance_m:.1f} м; общая зона {jp.overlap_area_m2:.1f} м²; горизонтальный разрыв ≥{jp.working_horizontal_clearance_m:.1f} м; оси стрел разнесены на {jp.vertical_separation_m:.1f} м ({jp.jib_structural_height_m:.1f} м стрела + 1.0 м зазор); защитный габарит башен {jp.tower_protection_radius_m:.1f}+{jp.tower_protection_radius_m:.1f}={jp.combined_tower_envelope_m:.1f} м; приоритет К{jp.priority_crane_index}.\n")

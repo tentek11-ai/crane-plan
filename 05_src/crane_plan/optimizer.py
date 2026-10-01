@@ -19,6 +19,7 @@ JIB_STRUCTURAL_HEIGHT_M = 2.0
 VERTICAL_FREE_CLEARANCE_M = 1.0
 TOWER_PROTECTION_RADIUS_M = 2.0
 COMBINED_TOWER_ENVELOPE_M = 2.0 + 2.0
+JIB_SECTION_STEP_M = 5.0
 
 
 def _valid_base(point: Point, project: ProjectInput) -> bool:
@@ -156,6 +157,23 @@ def _contour_coverage(point: Point, config: CraneConfiguration, contour: list[Po
     return {index for index, target in enumerate(contour) if distance(point, target) <= config.jib_length_m + 1e-6 and _ray_is_clear(point, target, project)}
 
 
+def _mounted_jib_length(required_radius_m: float, maximum_jib_m: float) -> float | None:
+    """Pick the shortest erectable jib, normally in 5 m increments."""
+    if required_radius_m < 0 or maximum_jib_m <= 0 or required_radius_m > maximum_jib_m + 1e-6:
+        return None
+    rounded = max(JIB_SECTION_STEP_M, ceil((required_radius_m - 1e-9) / JIB_SECTION_STEP_M) * JIB_SECTION_STEP_M)
+    if rounded <= maximum_jib_m + 1e-6:
+        return min(rounded, maximum_jib_m)
+    # Some catalogues have a non-multiple full-jib length (for example 62.5 m).
+    # It is retained as the passport terminal configuration.
+    return maximum_jib_m
+
+
+def _required_jib_length(origin: Point, targets: list[Point], config: CraneConfiguration) -> float | None:
+    required = max((distance(origin, target) for target in targets), default=0.0)
+    return _mounted_jib_length(required, config.jib_length_m)
+
+
 def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguration], step_m: float) -> list[tuple[Placement, list[str], set[int], set[int]]]:
     result: list[tuple[Placement, list[str], set[int], set[int]]] = []
     contour = _sample_building_contour(project.site.building)
@@ -231,23 +249,17 @@ def _circle_overlap(c1: Point, r1: float, c2: Point, r2: float, segments: int = 
     return area,first+second
 
 
-def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], project: ProjectInput, contour: list[Point], configs: dict[str,CraneConfiguration]) -> tuple[Placement,Placement,JointCranePlan] | None:
+def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], la: set[int], lb: set[int], project: ProjectInput, contour: list[Point], configs: dict[str,CraneConfiguration]) -> tuple[Placement,Placement,JointCranePlan] | None:
     """Разделить фронт работ и назначить предварительную противоколлизионную схему."""
     centers=[(a.x,a.y),(b.x,b.y)]
     axis_distance=distance(centers[0],centers[1]); tower_exclusions=[]
     tower_approach_clearance=5.0+TOWER_PROTECTION_RADIUS_M
-    for index,(placement,other) in enumerate(((a,b),(b,a))):
-        angle=degrees(atan2(other.y-placement.y,other.x-placement.x))%360.0; jib=configs[placement.crane_id].jib_length_m
-        if jib+tower_approach_clearance>=axis_distance:
-            half=degrees(asin(min(1.0,tower_approach_clearance/max(axis_distance,tower_approach_clearance))))+3.0; start=(angle-half)%360.0; tower_exclusions.append((start,start+2*half))
-        else:
-            tower_exclusions.append((None,None))
     def direction_allowed(crane: int, target: Point) -> bool:
         other=centers[1-crane]
         return distance_point_to_segment(other,centers[crane],target) >= tower_approach_clearance-1e-6
     # Переназначаем цели с учётом запрещённого коридора, а не только по
     # ближайшему вылету. Если оба крана заблокированы, пара недопустима.
-    work_assignments=[[],[]]; contour_assignments=[[],[]]
+    work_assignments=[[],[]]; contour_assignments=[[],[]]; logistics_assignments=[[],[]]
     for index,wp in enumerate(project.work_points):
         eligible=[crane for crane,placement in enumerate((a,b)) if index in placement.assigned_work_points and direction_allowed(crane,wp.point)]
         if not eligible: return None
@@ -256,33 +268,64 @@ def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], 
         eligible=[crane for crane,covered in enumerate((ca,cb)) if index in covered and direction_allowed(crane,target)]
         if not eligible: return None
         selected=min(eligible,key=lambda crane:distance(centers[crane],target)); contour_assignments[selected].append(index)
+    logistics_targets=[polygon_centroid(polygon) for _,polygon in _logistics_zones(project)]
+    for index,target in enumerate(logistics_targets):
+        eligible=[crane for crane,covered in enumerate((la,lb)) if index in covered and direction_allowed(crane,target)]
+        if not eligible: return None
+        selected=min(eligible,key=lambda crane:distance(centers[crane],target)); logistics_assignments[selected].append(index)
     assigned_targets=[]
     for crane in range(2):
-        assigned_targets.append([project.work_points[index].point for index in work_assignments[crane]]+[contour[index] for index in contour_assignments[crane]])
+        assigned_targets.append(
+            [project.work_points[index].point for index in work_assignments[crane]]
+            +[contour[index] for index in contour_assignments[crane]]
+            +[logistics_targets[index] for index in logistics_assignments[crane]]
+        )
+    required_radii=[max((distance(centers[index],target) for target in assigned_targets[index]),default=0.0) for index in range(2)]
+    mounted_jibs=[_mounted_jib_length(required_radii[index],configs[placement.crane_id].jib_length_m) for index,placement in enumerate((a,b))]
+    if any(length is None for length in mounted_jibs):
+        return None
+    # The lower jib must end before the 5 m working clearance around the
+    # neighbouring 2 m tower envelope. If only one crane satisfies this
+    # condition, that crane is assigned the lower level.
+    lower_limit=axis_distance-tower_approach_clearance
+    lower_candidates=[index for index,length in enumerate(mounted_jibs) if length <= lower_limit + 1e-6]
+    if not lower_candidates:
+        return None
+    lower_index=min(lower_candidates,key=lambda index:(mounted_jibs[index],index))
+    higher_index=1-lower_index
+    for index,(placement,other) in enumerate(((a,b),(b,a))):
+        angle=degrees(atan2(other.y-placement.y,other.x-placement.x))%360.0; jib=mounted_jibs[index]
+        if jib+tower_approach_clearance>=axis_distance:
+            half=degrees(asin(min(1.0,tower_approach_clearance/max(axis_distance,tower_approach_clearance))))+3.0; start=(angle-half)%360.0; tower_exclusions.append((start,start+2*half))
+        else:
+            tower_exclusions.append((None,None))
     sectors=[_minimal_covering_sector(centers[index],assigned_targets[index]) for index in range(2)]
     base_level=max(a.required_hook_height_m,b.required_hook_height_m)+3.0
     vertical_centerline_separation=JIB_STRUCTURAL_HEIGHT_M+VERTICAL_FREE_CLEARANCE_M
-    levels=[base_level,base_level+vertical_centerline_separation]
+    levels=[0.0,0.0]
+    levels[lower_index]=base_level
+    levels[higher_index]=base_level+vertical_centerline_separation
     # Свободностоящая конфигурация ограничена каталогом. Для перехода от
     # паспортной высоты крюка к оси стрелы консервативно допускаются только
     # конструктивные 2 м; произвольные башенные комбинации не синтезируются.
     for index, placement in enumerate((a, b)):
         if levels[index] > configs[placement.crane_id].max_free_standing_hook_height_m + JIB_STRUCTURAL_HEIGHT_M + 1e-6:
             return None
-    pa=replace(a,assigned_work_points=work_assignments[0],assigned_contour_points=contour_assignments[0],jib_level_m=levels[0],allowed_sector_start_deg=sectors[0][0],allowed_sector_end_deg=sectors[0][1],tower_exclusion_start_deg=tower_exclusions[0][0],tower_exclusion_end_deg=tower_exclusions[0][1])
-    pb=replace(b,assigned_work_points=work_assignments[1],assigned_contour_points=contour_assignments[1],jib_level_m=levels[1],allowed_sector_start_deg=sectors[1][0],allowed_sector_end_deg=sectors[1][1],tower_exclusion_start_deg=tower_exclusions[1][0],tower_exclusion_end_deg=tower_exclusions[1][1])
-    overlap_area,overlap_polygon=_circle_overlap(centers[0],configs[a.crane_id].jib_length_m,centers[1],configs[b.crane_id].jib_length_m)
-    plan=JointCranePlan(axis_distance,5.0,2.0,levels[1]-levels[0],2,2,bool(overlap_polygon),overlap_area,overlap_polygon,[
-        "К2 является высотным и операционным приоритетом в общей зоне.",
+    pa=replace(a,assigned_work_points=work_assignments[0],assigned_contour_points=contour_assignments[0],assigned_logistics_zones=logistics_assignments[0],max_radius_m=required_radii[0],jib_length_m=mounted_jibs[0],jib_level_m=levels[0],allowed_sector_start_deg=sectors[0][0],allowed_sector_end_deg=sectors[0][1],tower_exclusion_start_deg=tower_exclusions[0][0],tower_exclusion_end_deg=tower_exclusions[0][1])
+    pb=replace(b,assigned_work_points=work_assignments[1],assigned_contour_points=contour_assignments[1],assigned_logistics_zones=logistics_assignments[1],max_radius_m=required_radii[1],jib_length_m=mounted_jibs[1],jib_level_m=levels[1],allowed_sector_start_deg=sectors[1][0],allowed_sector_end_deg=sectors[1][1],tower_exclusion_start_deg=tower_exclusions[1][0],tower_exclusion_end_deg=tower_exclusions[1][1])
+    overlap_area,overlap_polygon=_circle_overlap(centers[0],mounted_jibs[0],centers[1],mounted_jibs[1])
+    plan=JointCranePlan(axis_distance,5.0,2.0,levels[higher_index]-levels[lower_index],higher_index+1,higher_index+1,bool(overlap_polygon),overlap_area,overlap_polygon,[
+        f"К{higher_index+1} является высотным и операционным приоритетом в общей зоне.",
+        f"Стрела нижнего К{lower_index+1} смонтирована длиной {mounted_jibs[lower_index]:.1f} м и не достигает защитного коридора башни К{higher_index+1}.",
         "Одновременное нахождение двух грузов в общей противоколлизионной зоне запрещено.",
         "Координатная защита блокирует запретные секторы и подход стрелы к защитному габариту соседней башни.",
         "В нерабочем положении обеспечить не менее 2 м по горизонтали и 1 м по вертикали.",
         "Предварительные отметки стрел уточняются по башенным комбинациям и паспортам выбранных кранов.",
     ],JIB_STRUCTURAL_HEIGHT_M,TOWER_PROTECTION_RADIUS_M,COMBINED_TOWER_ENVELOPE_M,[
-        "К1 работает в своём секторе; К2 ожидает вне общей зоны.",
-        "К1 выходит из общей зоны и подтверждает её освобождение по радиосвязи.",
-        "К2 по приоритету входит в общую зону; движение К1 в неё заблокировано.",
-        "К2 выходит; ответственное лицо подтверждает освобождение и разрешает следующий цикл К1.",
+        f"К{lower_index+1} работает в своём секторе; К{higher_index+1} ожидает вне общей зоны.",
+        f"К{lower_index+1} выходит из общей зоны и подтверждает её освобождение по радиосвязи.",
+        f"К{higher_index+1} по приоритету входит в общую зону; движение К{lower_index+1} в неё заблокировано.",
+        f"К{higher_index+1} выходит; ответственное лицо подтверждает освобождение и разрешает следующий цикл К{lower_index+1}.",
     ])
     return pa,pb,plan
 
@@ -402,7 +445,12 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
 
     for placement, warnings, contour_covered, logistics_covered in candidates:
         if set(placement.assigned_work_points) == all_points and contour_covered == all_contour and logistics_covered == all_logistics:
-            scenarios.append(ScenarioResult("PASS_WITH_CONDITIONS" if warnings else "PASS", [placement], [], sorted(set(warnings)), _duration(project, [placement])))
+            targets=[wp.point for wp in project.work_points]+contour+[polygon_centroid(polygon) for _,polygon in _logistics_zones(project)]
+            required_radius=max((distance((placement.x,placement.y),target) for target in targets),default=0.0)
+            mounted=_mounted_jib_length(required_radius,configs_by_id[placement.crane_id].jib_length_m)
+            if mounted is not None:
+                placement=replace(placement,assigned_contour_points=sorted(all_contour),assigned_logistics_zones=sorted(all_logistics),max_radius_m=required_radius,jib_length_m=mounted)
+                scenarios.append(ScenarioResult("PASS_WITH_CONDITIONS" if warnings else "PASS", [placement], [], sorted(set(warnings)), _duration(project, [placement])))
 
     if len(scenarios) < max_variants or project.priority == "speed":
         best_candidates = sorted(_compress_candidates(candidates), key=lambda item: (-(len(item[0].assigned_work_points) + len(item[2]) + len(item[3])), item[0].crane_id))
@@ -422,7 +470,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 continue
             if la | lb != all_logistics:
                 continue
-            prepared=_prepare_joint_plan(a,b,ca,cb,project,contour,configs_by_id)
+            prepared=_prepare_joint_plan(a,b,ca,cb,la,lb,project,contour,configs_by_id)
             if prepared is None:
                 continue
             pa,pb,joint_plan=prepared
@@ -438,6 +486,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             scenario.estimated_cost = len(scenario.placements) * (scenario.calendar_days or 0) * project.commercial_offer_daily_cost
         scenario.score = ((scenario.estimated_cost if scenario.estimated_cost is not None else len(scenario.placements) * crane_penalty) + (scenario.calendar_days or 0)
                           + sum(p.max_radius_m for p in scenario.placements) / 100.0
+                          + sum(p.jib_length_m for p in scenario.placements) / 1000.0
                           + sum(model_priority[p.crane_id] for p in scenario.placements) / 100.0
                           + ((scenario.joint_plan.overlap_area_m2 / 1000.0 + 20.0 / max(scenario.joint_plan.axis_distance_m,5.0)) if scenario.joint_plan else 0.0))
     scenarios.sort(key=lambda s: s.score if s.score is not None else float("inf"))

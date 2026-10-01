@@ -120,6 +120,7 @@ class Placement:
     allowed_sector_end_deg: float | None = None
     tower_exclusion_start_deg: float | None = None
     tower_exclusion_end_deg: float | None = None
+    assigned_logistics_zones: list[int] = field(default_factory=list)
 
 
 @dataclass

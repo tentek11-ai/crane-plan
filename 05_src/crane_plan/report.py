@@ -275,16 +275,25 @@ def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResul
     canvas.setStrokeColor(colors.HexColor("#0066CC")); canvas.setLineWidth(3); canvas.line(ox+25*mm,oy,px+25*mm,py)
     canvas.setFont(font,8); canvas.setFillColor(colors.HexColor("#0066CC")); canvas.drawString(px+28*mm,py,f"Верх парапета {project.parapet_m:g} м")
     canvas.setFillColor(colors.black); canvas.drawString(ox+28*mm,oy,f"Низ котлована {project.pit_bottom_m:g} м")
+    display_positions={index: ox for index in range(len(scenario.placements))}
+    jib_scale=1.0*mm
+    if scenario.joint_plan and len(scenario.placements)>=2:
+        higher=scenario.joint_plan.higher_crane_index-1; lower=1-higher
+        separation=max(36*mm,min(90*mm,scenario.joint_plan.axis_distance_m*jib_scale))
+        display_positions[lower]=ox-separation/2
+        display_positions[higher]=ox+separation/2
     for index,placement in enumerate(scenario.placements,1):
         jib_level=placement.jib_level_m or placement.required_hook_height_m
         _,ty=cv_height(jib_level); color=[colors.HexColor("#004C99"),colors.HexColor("#C05000")][(index-1)%2]
-        base_x=ox-(18*mm if len(scenario.placements)>1 and index==1 else 0)+(18*mm if len(scenario.placements)>1 and index==2 else 0)
-        _draw_tower_crane_elevation(canvas,base_x,oy,ty,42*mm,color,f"К{index} {placement.model}; Hстр={jib_level:.1f}; Hкр≥{placement.required_hook_height_m:.1f} м")
+        base_x=display_positions[index-1]
+        jib_visual=max(15*mm,min(70*mm,(placement.jib_length_m or placement.max_radius_m)*jib_scale))
+        _draw_tower_crane_elevation(canvas,base_x,oy,ty,jib_visual,color,f"К{index} {placement.model}; L={placement.jib_length_m:.1f}; Hстр={jib_level:.1f}; Hкр≥{placement.required_hook_height_m:.1f} м")
     if scenario.joint_plan:
         canvas.setFillColor(RED); canvas.setFont(font,7)
         joint=scenario.joint_plan; canvas.drawString(22*mm,53*mm,f"Разность осей стрел {joint.vertical_separation_m:.1f} м = высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор 1.0 м.")
         if len(scenario.placements)>=2:
-            low=scenario.placements[0].jib_level_m or scenario.placements[0].required_hook_height_m; high=scenario.placements[1].jib_level_m or scenario.placements[1].required_hook_height_m
+            higher_index=joint.higher_crane_index-1; lower_index=1-higher_index
+            low=scenario.placements[lower_index].jib_level_m or scenario.placements[lower_index].required_hook_height_m; high=scenario.placements[higher_index].jib_level_m or scenario.placements[higher_index].required_hook_height_m
             _,yl=cv_height(low+joint.jib_structural_height_m/2); _,yh=cv_height(high-joint.jib_structural_height_m/2); dim_x=px+88*mm
             canvas.setStrokeColor(RED); canvas.setLineWidth(.7); canvas.line(dim_x,yl,dim_x,yh); canvas.line(dim_x-2*mm,yl,dim_x+2*mm,yl); canvas.line(dim_x-2*mm,yh,dim_x+2*mm,yh)
             canvas.drawString(dim_x+3*mm,(yl+yh)/2,"чистый зазор 1.0 м")
@@ -452,12 +461,14 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
     rows=[["Параметр","Расчётное значение"],["Расстояние между осями",f"{joint.axis_distance_m:.1f} м"],["Рабочий горизонтальный разрыв",f"не менее {joint.working_horizontal_clearance_m:.1f} м"],["Разведение осей стрел",f"{joint.vertical_separation_m:.1f} м = {joint.jib_structural_height_m:.1f} + 1.0"],["Стоянка: горизонталь / вертикаль",f"{joint.parking_horizontal_clearance_m:.1f} / 1.0 м"],["Защитный габарит башен",f"{joint.tower_protection_radius_m:.1f} + {joint.tower_protection_radius_m:.1f} = {joint.combined_tower_envelope_m:.1f} м"],["Площадь общей зоны",f"{joint.overlap_area_m2:.1f} м²"],["Приоритет / верхний кран",f"К{joint.priority_crane_index} / К{joint.higher_crane_index}"]]
     for index,p in enumerate(placements,1):
         sector=(f"{p.allowed_sector_start_deg:.1f}°…{p.allowed_sector_end_deg:.1f}°" if p.allowed_sector_start_deg is not None else "не назначен")
-        rows.extend([[f"К{index}: уровень стрелы",f"{(p.jib_level_m or p.required_hook_height_m):.1f} м"],[f"К{index}: разрешённый сектор",sector],[f"К{index}: точек контура",str(len(p.assigned_contour_points))]])
+        rows.extend([[f"К{index}: длина стрелы",f"{p.jib_length_m:.1f} м (шаг 5 м)"],[f"К{index}: уровень стрелы",f"{(p.jib_level_m or p.required_hook_height_m):.1f} м"],[f"К{index}: разрешённый сектор",sector],[f"К{index}: точек контура",str(len(p.assigned_contour_points))]])
     table_h=_canvas_table(canvas,rows,table_x,table_y,[54*mm,63*mm],font,7)
     canvas.setFillColor(NAVY); canvas.setFont(font,9); canvas.drawString(table_x,table_y-table_h-8*mm,"ЛОГИКА БЛОКИРОВОК И ОЧЕРЁДНОСТИ")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
+    lower_index=2 if joint.higher_crane_index==1 else 1
     notes=[
-        "К2 имеет приоритет входа в общую зону; К1 ожидает вне общей зоны.",
+        f"К{joint.higher_crane_index} имеет приорит входа в общую зону; К{lower_index} ожидает вне общей зоны.",
+        f"Стрела нижнего К{lower_index} укорочена до расчётной монтажной длины с шагом 5 м.",
         "В общей зоне одновременно допускается только один перемещаемый груз.",
         "Координатная защита блокирует запрещённые секторы и сближение менее 5 м.",
         "После окончания работ стрелы ставятся в назначенные стояночные положения.",
@@ -490,26 +501,28 @@ def _draw_joint_phase_panel(canvas, project: ProjectInput, scenario: ScenarioRes
         canvas.saveState(); canvas.setFillColor(colors.HexColor("#F8CECC"));
         if hasattr(canvas,"setFillAlpha"): canvas.setFillAlpha(.25 if phase in (1,4) else .5)
         _draw_polygon(canvas,joint.overlap_polygon,transform,RED,colors.HexColor("#F8CECC"),.6); canvas.restoreState()
-    active={1:0,2:None,3:1,4:None}[phase]
+    higher=(joint.higher_crane_index-1) if joint else 1; lower=1-higher
+    active={1:lower,2:None,3:higher,4:None}[phase]
     for index,p in enumerate(placements):
         center=transform((p.x,p.y)); edge=transform((p.x+(p.jib_length_m or p.max_radius_m),p.y)); radius=abs(edge[0]-center[0]); color=colors_by_crane[index]
         canvas.setStrokeColor(color if active==index else colors.grey); canvas.setLineWidth(2 if active==index else .6); canvas.setDash(3,2); canvas.circle(*center,radius,stroke=1,fill=0); canvas.setDash()
         tower_edge=transform((p.x+joint.tower_protection_radius_m,p.y)); _draw_tower_protection(canvas,center,abs(tower_edge[0]-center[0]),color)
         canvas.setFillColor(color); canvas.setFont(_font(),6); canvas.drawString(center[0]+2*mm,center[1]+2*mm,f"К{index+1}")
     canvas.setFillColor(NAVY); canvas.setFont(_font(),7.5); canvas.drawString(x+3*mm,y+h-6*mm,f"ЭТАП {phase}")
-    label=["К1 работает; К2 ожидает","К1 освобождает общую зону","К2 работает; К1 заблокирован","Передача разрешения К2 → К1"][phase-1]
+    label=[f"К{lower+1} работает; К{higher+1} ожидает",f"К{lower+1} освобождает общую зону",f"К{higher+1} работает; К{lower+1} заблокирован",f"Передача разрешения К{higher+1} → К{lower+1}"][phase-1]
     canvas.setFillColor(colors.black); canvas.setFont(_font(),6.2); canvas.drawString(x+18*mm,y+h-6*mm,label)
 
 
 def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, variant_number: int, sheet_number: int):
     font=_font(); width,height=landscape(A3); joint=scenario.joint_plan; canvas.saveState(); canvas.setFillColor(NAVY); canvas.setFont(font,14)
+    higher=joint.higher_crane_index; lower=2 if higher==1 else 1
     canvas.drawString(22*mm,height-13*mm,f"ГРАФИК СОВМЕСТНОЙ РАБОТЫ К1 И К2. ВАРИАНТ {variant_number}")
     rows=[
         ["Участник / система","Этап 1","Этап 2","Этап 3","Этап 4"],
-        ["Кран К1","РАБОТА в секторе К1","ВЫХОД из общей зоны","СТОП / блокировка","ОЖИДАНИЕ разрешения"],
-        ["Кран К2","ОЖИДАНИЕ вне общей зоны","ОЖИДАНИЕ подтверждения","РАБОТА в общей зоне","ВЫХОД из общей зоны"],
-        ["Ответственный специалист","Контролирует радиоканал","Подтверждает «зона свободна»","Разрешает работу К2","Подтверждает и разрешает К1"],
-        ["Координатная защита","Сектор К1 открыт","Оба входа заблокированы","Сектор К2 открыт","Оба входа заблокированы"],
+        [f"Кран К{lower}",f"РАБОТА в секторе К{lower}","ВЫХОД из общей зоны","СТОП / блокировка","ОЖИДАНИЕ разрешения"],
+        [f"Кран К{higher}","ОЖИДАНИЕ вне общей зоны","ОЖИДАНИЕ подтверждения","РАБОТА в общей зоне","ВЫХОД из общей зоны"],
+        ["Ответственный специалист","Контролирует радиоканал","Подтверждает «зона свободна»",f"Разрешает работу К{higher}",f"Подтверждает и разрешает К{lower}"],
+        ["Координатная защита",f"Сектор К{lower} открыт","Оба входа заблокированы",f"Сектор К{higher} открыт","Оба входа заблокированы"],
     ]
     style=ParagraphStyle("ScheduleCell",fontName=font,fontSize=6.7,leading=8,alignment=TA_CENTER)
     data=[[Paragraph(str(value),style) for value in row] for row in rows]
@@ -517,7 +530,7 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
     table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),.55,colors.black),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("BACKGROUND",(0,0),(-1,0),colors.HexColor("#D9EAF7")),("BACKGROUND",(1,1),(1,1),colors.HexColor("#D9EAD3")),("BACKGROUND",(3,2),(3,2),colors.HexColor("#FCE5CD")),("BACKGROUND",(2,4),(2,4),colors.HexColor("#F4CCCC")),("BACKGROUND",(4,4),(4,4),colors.HexColor("#F4CCCC"))]))
     table.wrapOn(canvas,375*mm,80*mm); table.drawOn(canvas,22*mm,height-92*mm)
     canvas.setFillColor(colors.black); canvas.setFont(font,7); canvas.drawString(22*mm,height-97*mm,"t0");
-    for index,label in enumerate(("t1: команда на выход","t2: зона свободна","t3: К2 закончил","t4: новый цикл"),1): canvas.drawString((75+80*(index-1))*mm,height-97*mm,label)
+    for index,label in enumerate(("t1: команда на выход","t2: зона свободна",f"t3: К{higher} закончил","t4: новый цикл"),1): canvas.drawString((75+80*(index-1))*mm,height-97*mm,label)
     panel_y=87*mm; panel_w=91*mm; panel_h=93*mm
     for phase in range(1,5): _draw_joint_phase_panel(canvas,project,scenario,(22+(phase-1)*94)*mm,panel_y,panel_w,panel_h,phase)
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
@@ -585,20 +598,20 @@ def generate_report(path: str|Path, project: ProjectInput, scenarios: list[Scena
         "Для каждой точки подачи проверяется назначенный пользователем груз: вылет, паспортная грузоподъёмность Q(R), требуемая высота крюка Hкр = Hточки + 2,3 + Hгруза + 1,5 и опасная зона.",
         "Если один кран не покрывает весь контур, перебираются пары допустимых позиций. Пара принимается, когда объединение зон двух кранов покрывает весь контур и все точки подачи, а расстояние между осями не менее 5 м.",
         "Для принятой пары точки контура и подачи распределяются между кранами по минимальному вылету. По азимутам назначенных точек определяется минимальный разрешённый сектор поворота с технологическим запасом 10°.",
-        "Общая противоколлизионная зона строится как геометрическое пересечение окружностей с радиусами, равными полной длине стрел. В направлении соседней башни назначается отдельный запрещённый коридор, соответствующий горизонтальному габариту 5 м.",
-        "К2 назначается приоритетным и более высоким. Оси стрел разводятся на 3 м: 2 м конструктивной высоты стрелы плюс 1 м чистого вертикального зазора. У каждой оси башни учитывается защитный габарит 2 м, суммарно 2+2=4 м для пары.",
+        "Для каждого крана подбирается минимальная монтажная длина стрелы с шагом 5 м, покрывающая его точки, контур и логистические зоны. Общая противоколлизионная зона строится по этим фактическим длинам.",
+        "Нижним назначается кран, стрела которого заканчивается до защитного коридора соседней башни: расстояние между осями минус 5 м рабочего зазора и 2 м габарита башни. Верхний кран назначается приоритетным; оси стрел разводятся на 3 м.",
         "Рабочий цикл разделён на четыре стадии по образцу загруженного многокранового ППРк: работа К1, освобождение общей зоны, приоритетная работа К2 и передача разрешения обратно К1.",
         "Допустимые варианты ранжируются по числу кранов, календарной продолжительности, рабочему вылету и приоритету модели. При приоритете цены штраф за второй кран существенно выше; при приоритете скорости допускается преимущество параллельной работы.",
     ]
     for step_index,item in enumerate(algorithm_steps,1): story.append(Paragraph(f"{step_index}. {item}",small))
     story.append(PageBreak())
     story += [Paragraph("3. ХАРАКТЕРИСТИКИ КРАНОВ И ВЫСОТНАЯ ПРИВЯЗКА",h1)]
-    crane_rows=[["Вар.","Кран","Модель","X, м","Y, м","R, м","H крюка, м","H стрелы, м","Сектор"]]
+    crane_rows=[["Вар.","Кран","Модель","X, м","Y, м","R, м","L стрелы, м","H крюка, м","H стрелы, м","Сектор"]]
     for i,s in enumerate(scenarios,1):
         for j,p in enumerate(s.placements,1):
             sector=(f"{p.allowed_sector_start_deg:.0f}…{p.allowed_sector_end_deg:.0f}°" if p.allowed_sector_start_deg is not None else "—")
-            crane_rows.append([str(i),f"К{j}",p.model,f"{p.x:.1f}",f"{p.y:.1f}",f"{p.max_radius_m:.1f}",f"{p.required_hook_height_m:.1f}",f"{(p.jib_level_m or p.required_hook_height_m):.1f}",sector])
-    story += [_table(crane_rows,font,[9*mm,10*mm,32*mm,15*mm,15*mm,15*mm,21*mm,22*mm,30*mm],7),Spacer(1,4*mm),Paragraph("Требуемая высота крюка определяется по отметке точки подачи груза на здание, высоте груза, высоте строповки и безопасному зазору. Окончательная башенная комбинация, балласт, анкеровка и уровни пристёжек принимаются только по паспорту и руководству изготовителя конкретного крана.",body),Paragraph("Высотная схема на загруженном разрезе проверяется ответственным специалистом. Автоматическая численная привязка не заменяет проект пристёжек и расчёт башенной системы.",body),PageBreak()]
+            crane_rows.append([str(i),f"К{j}",p.model,f"{p.x:.1f}",f"{p.y:.1f}",f"{p.max_radius_m:.1f}",f"{p.jib_length_m:.1f}",f"{p.required_hook_height_m:.1f}",f"{(p.jib_level_m or p.required_hook_height_m):.1f}",sector])
+    story += [_table(crane_rows,font,[8*mm,9*mm,27*mm,13*mm,13*mm,13*mm,18*mm,20*mm,25*mm,25*mm],7),Spacer(1,4*mm),Paragraph("Требуемая высота крюка определяется по отметке точки подачи груза на здание, высоте груза, высоте строповки и безопасному зазору. Окончательная башенная комбинация, балласт, анкеровка и уровни пристёжек принимаются только по паспорту и руководству изготовителя конкретного крана.",body),Paragraph("Высотная схема на загруженном разрезе проверяется ответственным специалистом. Автоматическая численная привязка не заменяет проект пристёжек и расчёт башенной системы.",body),PageBreak()]
     story += [Paragraph("4. ГРУЗОВАЯ ВЕДОМОСТЬ И ТИПОВЫЕ ПОДЪЁМЫ",h1)]
     load_rows=[["№","Груз","Груз, кг","Оснастка, кг","Итого, кг","Габарит Д×Ш×В, м","Подъёмов"]]
     for i,load in enumerate(project.loads,1): load_rows.append([str(i),load.name,f"{load.load_kg:g}",f"{load.rigging_kg:g}",f"{load.total_kg:g}",f"{load.length_m:g}×{load.width_m:g}×{load.height_m:g}",str(load.lifts)])

@@ -145,6 +145,11 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(result[0].joint_plan.priority_crane_index,2)
         self.assertTrue(all(p.allowed_sector_end_deg>p.allowed_sector_start_deg for p in result[0].placements))
         self.assertEqual(sum(len(p.assigned_contour_points) for p in result[0].placements),44)
+        higher=result[0].joint_plan.higher_crane_index-1
+        lower=1-higher
+        self.assertLessEqual(result[0].placements[lower].jib_length_m,result[0].joint_plan.axis_distance_m-7.0+1e-6)
+        self.assertTrue(all(abs((p.jib_length_m/5)-round(p.jib_length_m/5))<1e-9 for p in result[0].placements))
+        self.assertTrue(all(p.max_radius_m<=p.jib_length_m+1e-6 for p in result[0].placements))
 
 
 if __name__ == "__main__":
