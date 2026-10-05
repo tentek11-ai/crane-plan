@@ -20,15 +20,43 @@ from .project_io import copy_source_pdf, create_project_folder, load_project, sa
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 1.5.1 - предварительная расстановка башенных кранов"
+APP_TITLE = "КранПлан 1.6.0 — BIM-среда предварительной расстановки башенных кранов"
+
+UI = {
+    "window": "#20252b",
+    "chrome": "#252b31",
+    "ribbon": "#3a4148",
+    "panel": "#2d333a",
+    "panel_alt": "#343b43",
+    "workspace": "#1e242a",
+    "field": "#242a30",
+    "border": "#505861",
+    "text": "#eef2f5",
+    "muted": "#aeb7c0",
+    "accent": "#2f80c9",
+    "accent_hover": "#4595dc",
+    "selection": "#28659a",
+    "cyan": "#4fc3f7",
+}
+
+DRAW_COLORS = {
+    "site": "#263238",
+    "building": "#008dd2",
+    "restricted": "#e53945",
+    "unloading": "#f59e0b",
+    "storage": "#8b5cf6",
+    "workpoint": "#00a878",
+    "section": "#8b5cf6",
+}
 
 
 class CranePlanApp(tk.Tk):
     def __init__(self, resource_root: Path | None = None):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1180x820")
-        self.minsize(1020, 700)
+        self.geometry("1480x900")
+        self.minsize(1260, 760)
+        self.configure(bg=UI["window"])
         self.resource_root = resource_root or Path(__file__).parents[2]
         self.catalog_path = self.resource_root / "02_processed_data/cranes/crane_configurations.json"
         self.loads_path = self.resource_root / "02_processed_data/loads/standard_monolithic_loads.json"
@@ -63,26 +91,195 @@ class CranePlanApp(tk.Tk):
         self.report_page_order: list[int] | None = None
         self.report_excluded_pages: set[int] = set()
         self.loads = self._default_loads()
+        self._configure_revit_theme()
         self._build_ui()
 
     def _default_loads(self) -> list[Load]:
         data = json.loads(self.loads_path.read_text(encoding="utf-8"))
         return [Load(name=x["name"], load_kg=x["load_kg"], rigging_kg=x["rigging_kg"], length_m=x["length_m"], width_m=x["width_m"], height_m=x["height_m"], lifts=10) for x in data["loads"]]
 
+    def _configure_revit_theme(self):
+        """Единая тёмная тема в логике интерфейса Autodesk Revit 2025."""
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        self.option_add("*Font", "{Segoe UI} 9")
+        self.option_add("*TCombobox*Listbox.font", "{Segoe UI} 9")
+        self.option_add("*TCombobox*Listbox.background", UI["field"])
+        self.option_add("*TCombobox*Listbox.foreground", UI["text"])
+        style.configure(".", background=UI["panel"], foreground=UI["text"], font=("Segoe UI", 9))
+        style.configure("TFrame", background=UI["panel"])
+        style.configure("Workspace.TFrame", background=UI["workspace"])
+        style.configure("TLabel", background=UI["panel"], foreground=UI["text"])
+        style.configure("Muted.TLabel", foreground=UI["muted"])
+        style.configure("TLabelFrame", background=UI["panel"], bordercolor=UI["border"], relief="solid")
+        style.configure("TLabelFrame.Label", background=UI["panel"], foreground=UI["text"], font=("Segoe UI Semibold", 9))
+        style.configure("TEntry", fieldbackground=UI["field"], foreground=UI["text"], bordercolor=UI["border"], insertcolor=UI["text"], padding=5)
+        style.map("TEntry", bordercolor=[("focus", UI["accent"])], fieldbackground=[("disabled", UI["chrome"])])
+        style.configure("TCombobox", fieldbackground=UI["field"], foreground=UI["text"], arrowcolor=UI["text"], bordercolor=UI["border"], padding=4)
+        style.configure("TCheckbutton", background=UI["panel"], foreground=UI["text"])
+        style.configure("TRadiobutton", background=UI["panel"], foreground=UI["text"])
+        style.map("TCheckbutton", background=[("active", UI["panel_alt"])], foreground=[("disabled", UI["muted"])])
+        style.map("TRadiobutton", background=[("active", UI["panel_alt"])])
+        style.configure("TButton", background=UI["panel_alt"], foreground=UI["text"], bordercolor=UI["border"], padding=(10, 6), relief="flat")
+        style.map("TButton", background=[("active", "#46505a"), ("pressed", UI["selection"])], bordercolor=[("focus", UI["accent"])])
+        style.configure("Accent.TButton", background=UI["accent"], foreground="#ffffff", font=("Segoe UI Semibold", 9), padding=(14, 8))
+        style.map("Accent.TButton", background=[("active", UI["accent_hover"]), ("pressed", "#23679f")])
+        style.configure("Ribbon.TButton", background=UI["ribbon"], foreground=UI["text"], bordercolor=UI["ribbon"], padding=(9, 5))
+        style.map("Ribbon.TButton", background=[("active", "#505963"), ("pressed", UI["selection"])])
+        style.configure("TNotebook", background=UI["workspace"], borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure("TNotebook.Tab", background=UI["chrome"], foreground=UI["muted"], padding=(14, 7), borderwidth=0)
+        style.map("TNotebook.Tab", background=[("selected", UI["panel_alt"]), ("active", "#3d464f")], foreground=[("selected", "#ffffff"), ("active", "#ffffff")])
+        style.configure("Treeview", background=UI["field"], fieldbackground=UI["field"], foreground=UI["text"], bordercolor=UI["border"], rowheight=24)
+        style.map("Treeview", background=[("selected", UI["selection"])], foreground=[("selected", "#ffffff")])
+        style.configure("Treeview.Heading", background=UI["panel_alt"], foreground=UI["text"], relief="flat", padding=(6, 6), font=("Segoe UI Semibold", 9))
+        style.map("Treeview.Heading", background=[("active", "#46505a")])
+        style.configure("TSeparator", background=UI["border"])
+
     def _build_ui(self):
-        notebook = ttk.Notebook(self)
-        notebook.pack(fill="both", expand=True, padx=8, pady=8)
-        self.tabs = {name: ttk.Frame(notebook) for name in ("1. Проект", "2. План", "3. Разрез", "4. Грузы", "5. Расчёт", "6. Отчёт")}
+        self._build_title_and_ribbon()
+        work = tk.PanedWindow(self, orient="horizontal", bg=UI["border"], sashwidth=4, bd=0, relief="flat")
+        work.pack(fill="both", expand=True)
+
+        left = tk.Frame(work, bg=UI["panel"], width=235, bd=0)
+        center = ttk.Frame(work, style="Workspace.TFrame")
+        right = tk.Frame(work, bg=UI["panel"], width=265, bd=0)
+        work.add(left, minsize=205, width=235)
+        work.add(center, minsize=720, stretch="always")
+        work.add(right, minsize=230, width=265)
+
+        self._build_project_browser(left)
+        self.notebook = ttk.Notebook(center)
+        self.notebook.pack(fill="both", expand=True)
+        self.tabs = {name: ttk.Frame(self.notebook) for name in ("1. Проект", "2. План", "3. Разрез", "4. Грузы", "5. Расчёт", "6. Отчёт")}
         for name, frame in self.tabs.items():
-            notebook.add(frame, text=name)
+            self.notebook.add(frame, text=name)
         self._build_project_tab()
         self._build_plan_tab()
         self._build_section_tab()
         self._build_loads_tab()
         self._build_calculation_tab()
         self._build_report_tab()
+        self._build_properties_panel(right)
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self.status = tk.StringVar(value="Создайте проект и загрузите векторный PDF-план.")
-        ttk.Label(self, textvariable=self.status, relief="sunken", anchor="w").pack(fill="x", side="bottom")
+        status_bar = tk.Frame(self, bg="#181c20", height=25)
+        status_bar.pack(fill="x", side="bottom")
+        status_bar.pack_propagate(False)
+        tk.Label(status_bar, text="КРАНПЛАН", bg=UI["accent"], fg="white", font=("Segoe UI Semibold", 8), padx=12).pack(side="left", fill="y")
+        tk.Label(status_bar, textvariable=self.status, bg="#181c20", fg=UI["muted"], anchor="w", padx=10).pack(side="left", fill="both", expand=True)
+        tk.Label(status_bar, text="Готов  |  локальный режим", bg="#181c20", fg=UI["muted"], padx=12).pack(side="right", fill="y")
+        self.after_idle(self._update_properties)
+
+    def _build_title_and_ribbon(self):
+        title_bar = tk.Frame(self, bg="#171b1f", height=32)
+        title_bar.pack(fill="x")
+        title_bar.pack_propagate(False)
+        tk.Label(title_bar, text="К", bg=UI["accent"], fg="white", width=3, font=("Segoe UI Semibold", 11)).pack(side="left", fill="y")
+        tk.Label(title_bar, text="КранПлан 1.6.0", bg="#171b1f", fg=UI["text"], font=("Segoe UI Semibold", 10), padx=10).pack(side="left")
+        tk.Label(title_bar, text="Предварительная расстановка башенных кранов", bg="#171b1f", fg=UI["muted"], font=("Segoe UI", 9)).pack(side="left", padx=8)
+        tk.Label(title_bar, text="BIM / ППРк", bg="#171b1f", fg=UI["muted"], font=("Segoe UI", 8), padx=12).pack(side="right")
+
+        menu_bar = tk.Frame(self, bg=UI["chrome"], height=29)
+        menu_bar.pack(fill="x")
+        menu_bar.pack_propagate(False)
+        for index, label in enumerate(("Файл", "Проект", "Разметка", "Краны", "Расчёт", "Документация", "Вид", "Управление")):
+            tk.Label(menu_bar, text=label, bg=UI["accent"] if index == 0 else UI["chrome"], fg="white" if index == 0 else UI["text"], padx=13, font=("Segoe UI", 9)).pack(side="left", fill="y")
+
+        ribbon = tk.Frame(self, bg=UI["ribbon"], height=91, highlightthickness=0)
+        ribbon.pack(fill="x")
+        ribbon.pack_propagate(False)
+
+        def group(title, commands):
+            box = tk.Frame(ribbon, bg=UI["ribbon"], padx=6, pady=5)
+            box.pack(side="left", fill="y")
+            body = tk.Frame(box, bg=UI["ribbon"])
+            body.pack(fill="both", expand=True)
+            for text, command in commands:
+                ttk.Button(body, text=text, command=command, style="Ribbon.TButton").pack(side="left", padx=2, fill="y")
+            tk.Label(box, text=title, bg=UI["ribbon"], fg=UI["muted"], font=("Segoe UI", 8)).pack(side="bottom")
+            tk.Frame(ribbon, bg=UI["border"], width=1).pack(side="left", fill="y", pady=7)
+
+        group("Проект", (("Открыть", self.open_project), ("План PDF", self.choose_plan), ("Разрез PDF", self.choose_section)))
+        group("Виды", (("Стройгенплан", lambda: self._show_tab(1)), ("Разрез", lambda: self._show_tab(2)), ("Грузы", lambda: self._show_tab(3))))
+        group("Модель", (("Граница", lambda: self._activate_plan_mode("site")), ("Здание", lambda: self._activate_plan_mode("building")), ("Запретная зона", lambda: self._activate_plan_mode("restricted"))))
+        group("Анализ", (("Рассчитать", self.run_calculation), ("Результаты", lambda: self._show_tab(4))))
+        group("Выпуск", (("Предпросмотр", self.preview_report_pages), ("Сформировать ППРк", self.save_and_report)))
+
+    def _build_project_browser(self, parent):
+        tk.Label(parent, text="ДИСПЕТЧЕР ПРОЕКТА", bg=UI["chrome"], fg=UI["text"], anchor="w", padx=10, pady=7, font=("Segoe UI Semibold", 9)).pack(fill="x")
+        search = tk.Entry(parent, bg=UI["field"], fg=UI["muted"], insertbackground=UI["text"], relief="flat", bd=0, font=("Segoe UI", 9))
+        search.insert(0, "  Поиск")
+        search.pack(fill="x", padx=7, pady=7, ipady=5)
+        self.nav_tree = ttk.Treeview(parent, show="tree", selectmode="browse")
+        self.nav_tree.pack(fill="both", expand=True, padx=5, pady=(0, 5))
+        root = self.nav_tree.insert("", "end", iid="project_root", text="▾ КранПлан — проект", open=True)
+        views = self.nav_tree.insert(root, "end", iid="views_root", text="▾ Рабочие виды", open=True)
+        for index, text in enumerate(("Карточка объекта", "Стройгенплан", "Высотная привязка", "Ведомость грузов", "Варианты кранов", "Комплект ППРк")):
+            self.nav_tree.insert(views, "end", iid=f"tab_{index}", text=f"   {text}")
+        data = self.nav_tree.insert(root, "end", text="▾ Данные проекта", open=True)
+        self.nav_tree.insert(data, "end", text="   Каталог Liebherr EC-B")
+        self.nav_tree.insert(data, "end", text="   Нормативные параметры")
+        self.nav_tree.insert(data, "end", text="   Сохранённые варианты")
+        self.nav_tree.selection_set("tab_0")
+        self.nav_tree.bind("<<TreeviewSelect>>", self._on_project_browser_select)
+
+    def _build_properties_panel(self, parent):
+        tk.Label(parent, text="СВОЙСТВА", bg=UI["chrome"], fg=UI["text"], anchor="w", padx=10, pady=7, font=("Segoe UI Semibold", 9)).pack(fill="x")
+        self.property_values = {}
+        sections = (
+            ("Вид", (("Активный вид", "view"), ("Режим", "mode"), ("Масштаб плана", "scale"))),
+            ("Объект", (("Название", "project"), ("Город", "city"), ("План", "plan"), ("Разрез", "section"))),
+            ("Расчёт", (("Варианты", "scenarios"), ("Приоритет", "priority"), ("Рабочее время", "hours"))),
+        )
+        for section, rows in sections:
+            tk.Label(parent, text=section, bg=UI["panel_alt"], fg=UI["text"], anchor="w", padx=9, pady=4, font=("Segoe UI Semibold", 8)).pack(fill="x", pady=(5, 0))
+            for label, key in rows:
+                row = tk.Frame(parent, bg=UI["panel"])
+                row.pack(fill="x", padx=8, pady=3)
+                tk.Label(row, text=label, bg=UI["panel"], fg=UI["muted"], anchor="w", width=14, font=("Segoe UI", 8)).pack(side="left")
+                value = tk.Label(row, text="—", bg=UI["field"], fg=UI["text"], anchor="w", padx=6, pady=3, font=("Segoe UI", 8))
+                value.pack(side="left", fill="x", expand=True)
+                self.property_values[key] = value
+
+    def _show_tab(self, index):
+        self.notebook.select(index)
+
+    def _activate_plan_mode(self, mode):
+        self._show_tab(1)
+        self.set_mode(mode)
+
+    def _on_project_browser_select(self, _event=None):
+        selected = self.nav_tree.selection()
+        if selected and selected[0].startswith("tab_"):
+            self._show_tab(int(selected[0].split("_", 1)[1]))
+
+    def _on_tab_changed(self, _event=None):
+        index = self.notebook.index(self.notebook.select())
+        iid = f"tab_{index}"
+        if self.nav_tree.exists(iid):
+            self.nav_tree.selection_set(iid)
+            self.nav_tree.see(iid)
+        self._update_properties()
+
+    def _update_properties(self):
+        if not hasattr(self, "property_values"):
+            return
+        index = self.notebook.index(self.notebook.select()) if hasattr(self, "notebook") else 0
+        names = ("Карточка объекта", "Стройгенплан", "Высотная привязка", "Ведомость грузов", "Варианты кранов", "Комплект ППРк")
+        values = {
+            "view": names[index],
+            "mode": getattr(self, "mode", "—"),
+            "scale": f"{self.m_per_pixel:.4f} м/пикс" if self.m_per_pixel else "не задан",
+            "project": self.project_name.get() if hasattr(self, "project_name") and self.project_name.get() else "не задано",
+            "city": self.city.get() if hasattr(self, "city") and self.city.get() else "не задан",
+            "plan": Path(self.plan_pdf).name if self.plan_pdf else "не загружен",
+            "section": Path(self.section_pdf).name if self.section_pdf else "не загружен",
+            "scenarios": str(len(self.scenarios)),
+            "priority": "стоимость" if hasattr(self, "priority") and self.priority.get() == "cost" else "скорость",
+            "hours": f"{self.hours.get()} ч/сут" if hasattr(self, "hours") else "—",
+        }
+        for key, value in values.items():
+            self.property_values[key].configure(text=value)
 
     def _field(self, parent, row, label, default="", width=45):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=6, pady=4)
@@ -141,7 +338,7 @@ class CranePlanApp(tk.Tk):
         ttk.Button(zones, text="6. Зона разгрузки", command=lambda: self.set_mode("unloading")).pack(side="left", padx=3)
         ttk.Button(zones, text="7. Зона складирования", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
         ttk.Label(zones, text="Точка подачи — место на здании, куда кран должен доставить груз. Для зон укажите вершины и замкните контур.").pack(side="left", padx=10)
-        self.canvas = tk.Canvas(frame, bg="#ececec", cursor="crosshair")
+        self.canvas = tk.Canvas(frame, bg=UI["workspace"], cursor="crosshair", highlightthickness=1, highlightbackground=UI["border"])
         self.canvas.pack(fill="both", expand=True, padx=6, pady=5)
         self.canvas.bind("<Button-1>", self.on_canvas_click)
 
@@ -153,7 +350,7 @@ class CranePlanApp(tk.Tk):
         ttk.Entry(toolbar, textvariable=self.section_distance_var, width=8).pack(side="left", padx=4)
         ttk.Button(toolbar, text="Выбрать низ и верх на разрезе", command=self.start_section_calibration).pack(side="left", padx=3)
         ttk.Label(toolbar, text="Сначала щёлкните нижнюю, затем верхнюю отметку.").pack(side="left", padx=10)
-        self.section_canvas = tk.Canvas(frame, bg="#ececec", cursor="crosshair")
+        self.section_canvas = tk.Canvas(frame, bg=UI["workspace"], cursor="crosshair", highlightthickness=1, highlightbackground=UI["border"])
         self.section_canvas.pack(fill="both", expand=True, padx=6, pady=5)
         self.section_canvas.bind("<Button-1>", self.on_section_click)
 
@@ -192,8 +389,8 @@ class CranePlanApp(tk.Tk):
         self.commercial_offer = tk.BooleanVar(value=False)
         ttk.Checkbutton(options, text="Есть коммерческое предложение", variable=self.commercial_offer).grid(row=7,column=1,columnspan=2,sticky="w",pady=4)
         self.daily_cost = self._field(options, 8, "Стоимость одного крана в сутки, руб.", "0", 14)
-        ttk.Button(frame, text="РАССЧИТАТЬ ДО 3 ВАРИАНТОВ", command=self.run_calculation).pack(pady=8)
-        self.results = tk.Text(frame, height=24, wrap="word")
+        ttk.Button(frame, text="РАССЧИТАТЬ ДО 3 ВАРИАНТОВ", command=self.run_calculation, style="Accent.TButton").pack(pady=8)
+        self.results = tk.Text(frame, height=24, wrap="word", bg=UI["field"], fg=UI["text"], insertbackground=UI["text"], selectbackground=UI["selection"], relief="flat", padx=10, pady=8)
         self.results.pack(fill="both", expand=True, padx=10, pady=8)
 
     def _build_report_tab(self):
@@ -253,21 +450,21 @@ class CranePlanApp(tk.Tk):
             if not points: return
             pixels=[self._world_to_canvas(p) for p in points]; coords=[v for p in pixels for v in p]
             self.canvas.create_polygon(*coords,outline=color,fill="",width=2,tags=("markup",tag)); return pixels
-        self.contour_pixels["site"]=draw_polygon(self.site_points,"#111111","draw_site") or []
-        self.contour_pixels["building"]=draw_polygon(self.building_points,"#0066cc","draw_building") or []
-        self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,"#e67e00","draw_unloading") or []
-        for i,zone in enumerate(self.restricted_zones): draw_polygon(zone,"#cc0000",f"draw_restricted_{i}")
-        for i,zone in enumerate(self.storage_zones): draw_polygon(zone,"#7a1fa2",f"draw_storage_{i}")
+        self.contour_pixels["site"]=draw_polygon(self.site_points,DRAW_COLORS["site"],"draw_site") or []
+        self.contour_pixels["building"]=draw_polygon(self.building_points,DRAW_COLORS["building"],"draw_building") or []
+        self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
+        for i,zone in enumerate(self.restricted_zones): draw_polygon(zone,DRAW_COLORS["restricted"],f"draw_restricted_{i}")
+        for i,zone in enumerate(self.storage_zones): draw_polygon(zone,DRAW_COLORS["storage"],f"draw_storage_{i}")
         for i,wp in enumerate(self.work_points,1):
-            x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill="#008800",tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill="#006600",tags="markup")
+            x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
 
     def _redraw_section_calibration(self):
         if not self.section_origin_px or not self.section_m_per_pixel: return
         p1=self.section_origin_px; distance=float(self.parapet.get())-float(self.pit_bottom.get())
         p2=(p1[0]+self.section_axis[0]*distance/self.section_m_per_pixel,p1[1]+self.section_axis[1]*distance/self.section_m_per_pixel)
         for p in (p1,p2):
-            x,y=p[0]*self.section_image_scale,p[1]*self.section_image_scale; self.section_canvas.create_oval(x-4,y-4,x+4,y+4,fill="#7A1FA2",tags="section_markup")
-        self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill="#7A1FA2",width=2,tags="section_markup")
+            x,y=p[0]*self.section_image_scale,p[1]*self.section_image_scale; self.section_canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["section"],tags="section_markup")
+        self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")
 
     def choose_plan(self):
         path = filedialog.askopenfilename(title="Выберите векторный PDF-план", filetypes=[("PDF", "*.pdf")])
@@ -281,6 +478,7 @@ class CranePlanApp(tk.Tk):
             self.plan_label.config(text=f"{Path(path).name}; страниц: {inspection.pages}; векторных элементов: {inspection.vector_lines + inspection.vector_rects}")
             self._show_plan()
             self.status.set("План загружен. Выберите две точки с известным расстоянием.")
+            self._update_properties()
         except Exception as exc:
             messagebox.showerror("Ошибка PDF", str(exc))
 
@@ -291,6 +489,7 @@ class CranePlanApp(tk.Tk):
             self.section_label.config(text=Path(path).name)
             self._show_section()
             self.status.set("Разрез загружен. На вкладке «3. Разрез» задайте нижнюю и верхнюю отметки.")
+            self._update_properties()
 
     def _show_plan(self):
         if not self.plan_pdf: return
@@ -328,13 +527,13 @@ class CranePlanApp(tk.Tk):
         point=(event.x/self.section_image_scale,event.y/self.section_image_scale)
         if len(self.section_calibration_points)>=2: self.start_section_calibration()
         self.section_calibration_points.append(point)
-        self.section_canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill="#7A1FA2",tags="section_markup")
+        self.section_canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill=DRAW_COLORS["section"],tags="section_markup")
         if len(self.section_calibration_points)==2:
             try:
                 p1,p2=self.section_calibration_points; distance=float(self.section_distance_var.get())
                 self.section_m_per_pixel=calibration_m_per_pixel(p1,p2,distance); self.section_origin_px=p1
                 length=math.hypot(p2[0]-p1[0],p2[1]-p1[1]); self.section_axis=((p2[0]-p1[0])/length,(p2[1]-p1[1])/length)
-                self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill="#7A1FA2",width=2,tags="section_markup")
+                self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")
                 self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.")
             except Exception as exc:
                 messagebox.showerror("Ошибка масштаба разреза",str(exc)); self.section_calibration_points.clear()
@@ -347,6 +546,7 @@ class CranePlanApp(tk.Tk):
         names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"точки подачи грузов на здание", "unloading":"зона разгрузки", "storage":"зона складирования"}
         instruction = " Щёлкайте вершины по порядку: линии строятся автоматически, затем нажмите «Замкнуть контур»." if mode in self.contour_pixels else " Щёлкните требуемые точки."
         self.status.set(f"Режим: {names[mode]}.{instruction}")
+        self._update_properties()
 
     def on_canvas_click(self, event):
         if not self.plan_pdf: return
@@ -368,11 +568,11 @@ class CranePlanApp(tk.Tk):
         if self.mode in self.contour_pixels and self.mode in self.closed_contours:
             messagebox.showinfo("Контур уже замкнут", "Очистите разметку, если требуется нарисовать этот контур заново.")
             return
-        if self.mode == "site": self.site_points.append(world); color="#111111"
-        elif self.mode == "building": self.building_points.append(world); color="#0066cc"
-        elif self.mode == "restricted": self.current_zone_points.append(world); color="#cc0000"
-        elif self.mode == "unloading": self.unloading_points.append(world); color="#e67e00"
-        elif self.mode == "storage": self.current_storage_points.append(world); color="#7a1fa2"
+        if self.mode == "site": self.site_points.append(world); color=DRAW_COLORS["site"]
+        elif self.mode == "building": self.building_points.append(world); color=DRAW_COLORS["building"]
+        elif self.mode == "restricted": self.current_zone_points.append(world); color=DRAW_COLORS["restricted"]
+        elif self.mode == "unloading": self.unloading_points.append(world); color=DRAW_COLORS["unloading"]
+        elif self.mode == "storage": self.current_storage_points.append(world); color=DRAW_COLORS["storage"]
         else:
             self._add_work_point_dialog(world, (event.x, event.y))
             return
@@ -399,8 +599,7 @@ class CranePlanApp(tk.Tk):
         if len(pixels) < 3:
             messagebox.showwarning("Недостаточно точек", "Для замкнутого контура требуется минимум три вершины.")
             return
-        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000", "unloading":"#e67e00", "storage":"#7a1fa2"}
-        self.canvas.create_line(*pixels[-1], *pixels[0], fill=colors[self.mode], width=2, tags=("markup", self._current_contour_tag()))
+        self.canvas.create_line(*pixels[-1], *pixels[0], fill=DRAW_COLORS[self.mode], width=2, tags=("markup", self._current_contour_tag()))
         if self.mode == "restricted":
             self.restricted_zones.append(self.current_zone_points[:])
             self.current_zone_points.clear()
@@ -427,8 +626,7 @@ class CranePlanApp(tk.Tk):
             points.pop()
         draw_tag = self._current_contour_tag()
         self.canvas.delete(draw_tag)
-        colors = {"site":"#111111", "building":"#0066cc", "restricted":"#cc0000", "unloading":"#e67e00", "storage":"#7a1fa2"}
-        color = colors[self.mode]
+        color = DRAW_COLORS[self.mode]
         for index, (x, y) in enumerate(pixels):
             if index:
                 self.canvas.create_line(*pixels[index-1], x, y, fill=color, width=2, tags=("markup", draw_tag))
@@ -457,7 +655,7 @@ class CranePlanApp(tk.Tk):
                 self.closed_contours.add("site")
                 coords=[]
                 for px,py in points_px: coords += [px*self.image_scale,py*self.image_scale]
-                self.canvas.create_polygon(*coords,outline="#111111",fill="",width=2,tags="markup")
+                self.canvas.create_polygon(*coords,outline=DRAW_COLORS["site"],fill="",width=2,tags="markup")
                 self.status.set("Автоматическая граница добавлена как черновик. Проверьте её; при ошибке очистите и нанесите вручную.")
         except Exception as exc:
             messagebox.showerror("Автоматическое предложение не выполнено",str(exc))
@@ -465,7 +663,7 @@ class CranePlanApp(tk.Tk):
     def edit_load(self, new=False):
         selected = self.load_tree.selection()
         values = ("Новый груз",1000,100,1,1,1,10) if new or not selected else self.load_tree.item(selected[0], "values")
-        dialog = tk.Toplevel(self); dialog.title("Параметры груза"); dialog.transient(self); dialog.grab_set()
+        dialog = tk.Toplevel(self); dialog.title("Параметры груза"); dialog.configure(bg=UI["panel"]); dialog.transient(self); dialog.grab_set()
         vars_=[]
         for row,(label,value) in enumerate(zip(("Название","Масса, кг","Оснастка, кг","Длина, м","Ширина, м","Высота, м","Подъёмов"),values)):
             ttk.Label(dialog,text=label).grid(row=row,column=0,padx=5,pady=3,sticky="w"); var=tk.StringVar(value=value); vars_.append(var); ttk.Entry(dialog,textvariable=var).grid(row=row,column=1,padx=5,pady=3)
@@ -497,7 +695,7 @@ class CranePlanApp(tk.Tk):
         if not loads:
             messagebox.showwarning("Нет грузов","Сначала добавьте хотя бы один груз.")
             return
-        dialog=tk.Toplevel(self); dialog.title("Точка подачи груза"); dialog.transient(self); dialog.grab_set()
+        dialog=tk.Toplevel(self); dialog.title("Точка подачи груза"); dialog.configure(bg=UI["panel"]); dialog.transient(self); dialog.grab_set()
         ttk.Label(dialog,text="Груз").grid(row=0,column=0,sticky="w",padx=8,pady=6)
         load_var=tk.StringVar(value=loads[0].name)
         combo=ttk.Combobox(dialog,textvariable=load_var,values=[x.name for x in loads],state="readonly",width=42)
@@ -512,8 +710,8 @@ class CranePlanApp(tk.Tk):
                 load_index=combo.current()
                 if load_index<0: raise ValueError("Выберите груз")
                 self.work_points.append(WorkPoint(world[0],world[1],level,load_index,f"Точка подачи {len(self.work_points)+1}"))
-                x,y=canvas_point; self.canvas.create_oval(x-4,y-4,x+4,y+4,fill="#008800",tags="markup")
-                self.canvas.create_text(x+7,y-7,text=str(len(self.work_points)),anchor="w",fill="#006600",tags="markup")
+                x,y=canvas_point; self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup")
+                self.canvas.create_text(x+7,y-7,text=str(len(self.work_points)),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
                 dialog.destroy(); self.status.set(f"Добавлена точка подачи для груза «{loads[load_index].name}».")
             except Exception as exc: messagebox.showerror("Ошибка точки подачи",str(exc),parent=dialog)
         ttk.Button(dialog,text="Добавить",command=apply).grid(row=2,column=0,columnspan=2,pady=8)
@@ -674,7 +872,7 @@ class CranePlanApp(tk.Tk):
                 order=list(range(page_count)); excluded=set()
             else:
                 order=list(self.report_page_order); excluded=set(self.report_excluded_pages)&set(order)
-            dialog=tk.Toplevel(self); dialog.title("Предпросмотр и состав листов ППРк"); dialog.geometry("1080x720"); dialog.transient(self); dialog.grab_set()
+            dialog=tk.Toplevel(self); dialog.title("Предпросмотр и состав листов ППРк"); dialog.geometry("1180x760"); dialog.configure(bg=UI["panel"]); dialog.transient(self); dialog.grab_set()
             left=ttk.Frame(dialog); left.pack(side="left",fill="y",padx=8,pady=8)
             tree=ttk.Treeview(left,columns=("included","number","title"),show="headings",height=27)
             tree.heading("included",text="Включён"); tree.heading("number",text="Исх. №"); tree.heading("title",text="Наименование листа")
