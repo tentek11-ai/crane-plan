@@ -40,6 +40,12 @@ from .operations import (
     load_standard_loads,
     validate_operations,
 )
+from .verification import (
+    VerificationCheck,
+    VerificationReport,
+    VerificationStatus,
+    verify_solution,
+)
 
 __all__ = [
     "CapacityPoint",
@@ -64,6 +70,9 @@ __all__ = [
     "SourceKind",
     "SourceLocator",
     "StageSolutionV3",
+    "VerificationCheck",
+    "VerificationReport",
+    "VerificationStatus",
     "build_operations",
     "conservative_capacity_kg",
     "evaluate_operation",
@@ -74,4 +83,5 @@ __all__ = [
     "validate_operations",
     "validate_project",
     "validate_solution_structure",
+    "verify_solution",
 ]
