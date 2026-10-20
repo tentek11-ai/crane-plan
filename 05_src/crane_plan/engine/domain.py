@@ -109,6 +109,74 @@ class InputIssue:
     blocking: bool = True
 
 
+@dataclass(frozen=True)
+class CranePlacementV3:
+    id: str
+    stage_id: str
+    configuration_id: str
+    x_m: float
+    y_m: float
+    protective_measures: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class OperationAssignment:
+    operation_id: str
+    placement_id: str
+
+
+@dataclass(frozen=True)
+class StageSolutionV3:
+    stage_id: str
+    placements: tuple[CranePlacementV3, ...]
+    assignments: tuple[OperationAssignment, ...]
+
+
+@dataclass(frozen=True)
+class ProjectSolutionV3:
+    project_id: str
+    stages: tuple[StageSolutionV3, ...]
+    schema_version: int = 3
+    engine_version: str = "2.1"
+
+    def to_dict(self) -> dict[str, object]:
+        """Return a canonical representation suitable for hashing and JSON."""
+
+        stage_rows: list[dict[str, object]] = []
+        for stage in sorted(self.stages, key=lambda item: item.stage_id):
+            placements = [
+                {
+                    "id": placement.id,
+                    "stage_id": placement.stage_id,
+                    "configuration_id": placement.configuration_id,
+                    "x_m": placement.x_m,
+                    "y_m": placement.y_m,
+                    "protective_measures": sorted(placement.protective_measures),
+                }
+                for placement in sorted(stage.placements, key=lambda item: item.id)
+            ]
+            assignments = [
+                {"operation_id": assignment.operation_id, "placement_id": assignment.placement_id}
+                for assignment in sorted(
+                    stage.assignments,
+                    key=lambda item: (item.operation_id, item.placement_id),
+                )
+            ]
+            stage_rows.append(
+                {
+                    "stage_id": stage.stage_id,
+                    "placements": placements,
+                    "assignments": assignments,
+                }
+            )
+        return {
+            "schema_version": self.schema_version,
+            "engine_version": self.engine_version,
+            "project_id": self.project_id,
+            "stages": stage_rows,
+        }
+
+
 def _is_finite(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -208,4 +276,85 @@ def validate_project(project: ProjectV3) -> tuple[InputIssue, ...]:
                     if issue:
                         issues.append(issue)
     issues.extend(_source_issues(site.sources, "site.sources"))
+    return tuple(issues)
+
+
+def validate_solution_structure(
+    project: ProjectV3,
+    solution: ProjectSolutionV3,
+) -> tuple[InputIssue, ...]:
+    """Check referential integrity without evaluating engineering constraints."""
+
+    issues: list[InputIssue] = []
+    if solution.project_id != project.project_id:
+        issues.append(InputIssue("PROJECT_MISMATCH", "project_id", "Solution belongs to a different project."))
+
+    operations = {operation.id: operation for operation in project.operations}
+    stage_ids = {stage.id for stage in project.stages}
+    placement_ids: set[str] = set()
+    assignment_counts = {operation_id: 0 for operation_id in operations}
+
+    seen_solution_stages: set[str] = set()
+    for stage_index, stage_solution in enumerate(solution.stages):
+        stage_path = f"stages[{stage_index}]"
+        if stage_solution.stage_id in seen_solution_stages:
+            issues.append(InputIssue("DUPLICATE_ID", f"{stage_path}.stage_id", f"Duplicate stage solution: {stage_solution.stage_id}"))
+        seen_solution_stages.add(stage_solution.stage_id)
+        if stage_solution.stage_id not in stage_ids:
+            issues.append(InputIssue("UNKNOWN_STAGE", f"{stage_path}.stage_id", f"Unknown stage: {stage_solution.stage_id}"))
+
+        local_placement_ids: set[str] = set()
+        for placement_index, placement in enumerate(stage_solution.placements):
+            placement_path = f"{stage_path}.placements[{placement_index}]"
+            if placement.id in placement_ids:
+                issues.append(InputIssue("DUPLICATE_ID", f"{placement_path}.id", f"Duplicate placement id: {placement.id}"))
+            placement_ids.add(placement.id)
+            local_placement_ids.add(placement.id)
+            if placement.stage_id != stage_solution.stage_id:
+                issues.append(
+                    InputIssue(
+                        "STAGE_MISMATCH",
+                        f"{placement_path}.stage_id",
+                        "Placement stage differs from its stage solution.",
+                    )
+                )
+
+        for assignment_index, assignment in enumerate(stage_solution.assignments):
+            assignment_path = f"{stage_path}.assignments[{assignment_index}]"
+            operation = operations.get(assignment.operation_id)
+            if operation is None:
+                issues.append(
+                    InputIssue(
+                        "UNKNOWN_OPERATION",
+                        f"{assignment_path}.operation_id",
+                        f"Unknown operation: {assignment.operation_id}",
+                    )
+                )
+            else:
+                assignment_counts[operation.id] += 1
+                if operation.stage_id != stage_solution.stage_id:
+                    issues.append(
+                        InputIssue(
+                            "STAGE_MISMATCH",
+                            f"{assignment_path}.operation_id",
+                            "Operation is assigned in a different stage.",
+                        )
+                    )
+            if assignment.placement_id not in local_placement_ids:
+                issues.append(
+                    InputIssue(
+                        "UNKNOWN_PLACEMENT",
+                        f"{assignment_path}.placement_id",
+                        f"Unknown placement in this stage: {assignment.placement_id}",
+                    )
+                )
+
+    for operation_id in sorted(assignment_counts):
+        count = assignment_counts[operation_id]
+        if count == 0:
+            issues.append(InputIssue("ASSIGNMENT_MISSING", f"operations[{operation_id}]", "Operation is not assigned."))
+        elif count > 1:
+            issues.append(
+                InputIssue("ASSIGNMENT_DUPLICATE", f"operations[{operation_id}]", "Operation is assigned more than once.")
+            )
     return tuple(issues)
