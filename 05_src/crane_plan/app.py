@@ -5,14 +5,26 @@ from __future__ import annotations
 import json
 import math
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from tkinter import filedialog, messagebox, ttk
+from uuid import uuid4
 
 from PIL import ImageTk
 
 from .catalog import load_catalog
 from .geometry import point_in_polygon, polygon_inside_polygon, validate_polygon
+from .engine import (
+    IntegrationStatus,
+    ScenarioVerificationV21,
+    default_release_index,
+    load_catalog_v3,
+    release_blockers,
+    save_protocol_atomic,
+    scenario_for_report,
+    verify_scenarios_v21,
+)
 from .library import load_library, open_local_path, resolve_local_file
 from .models import Load, ProjectInput, SiteInput, WorkPoint
 from .optimizer import optimize
@@ -72,6 +84,7 @@ class CranePlanApp(tk.Tk):
         self.configure(bg=UI["window"])
         self.resource_root = resource_root or Path(__file__).parents[2]
         self.catalog_path = self.resource_root / "02_processed_data/cranes/crane_configurations.json"
+        self.catalog_v3_path = self.resource_root / "02_processed_data/cranes/crane_configurations_v3.json"
         self.loads_path = self.resource_root / "02_processed_data/loads/standard_monolithic_loads.json"
         self.project_root = Path.home() / "Documents" / "КранПлан проекты"
         self.plan_pdf = ""
@@ -120,6 +133,7 @@ class CranePlanApp(tk.Tk):
         self.scenario_verifications = []
         self.selected_release_index: int | None = None
         self.loads_verified = tk.BooleanVar(value=False)
+        self.release_variant_var = tk.StringVar(value="")
         self.report_page_order: list[int] | None = None
         self.report_excluded_pages: set[int] = set()
         self.loads = self._default_loads()
@@ -691,6 +705,7 @@ class CranePlanApp(tk.Tk):
             frame,
             text="Массы грузов и оснастки сверены с проектными документами",
             variable=self.loads_verified,
+            command=self._reset_calculation_results,
         ).pack(anchor="w", padx=10, pady=(4, 10))
 
     def _build_calculation_tab(self):
@@ -712,6 +727,18 @@ class CranePlanApp(tk.Tk):
         ttk.Checkbutton(options, text="Есть коммерческое предложение", variable=self.commercial_offer).grid(row=7,column=1,columnspan=2,sticky="w",pady=4)
         self.daily_cost = self._field(options, 8, "Стоимость одного крана в сутки, руб.", "0", 14)
         ttk.Button(frame, text="РАССЧИТАТЬ ДО 3 ВАРИАНТОВ", command=self.run_calculation, style="Accent.TButton").pack(pady=8)
+        release_bar = ttk.Frame(frame)
+        release_bar.pack(fill="x", padx=10, pady=(0, 4))
+        ttk.Label(release_bar, text="Вариант для выпуска:").pack(side="left")
+        self.release_variant_combo = ttk.Combobox(
+            release_bar,
+            textvariable=self.release_variant_var,
+            values=(),
+            state="readonly",
+            width=52,
+        )
+        self.release_variant_combo.pack(side="left", padx=8)
+        self.release_variant_combo.bind("<<ComboboxSelected>>", lambda _event: self._selected_release_index())
         self.results = tk.Text(frame, height=24, wrap="word", bg=UI["field"], fg=UI["text"], insertbackground=UI["text"], selectbackground=UI["selection"], relief="flat", padx=10, pady=8)
         self.results.pack(fill="both", expand=True, padx=10, pady=8)
 
@@ -763,7 +790,7 @@ class CranePlanApp(tk.Tk):
             if self.section_pdf:
                 self.section_label.config(text=Path(self.section_pdf).name); self._show_section(); self._redraw_section_calibration()
             else: self.section_label.config(text="Исходный разрез не найден; выберите PDF повторно")
-            self.scenarios=[]; self.scenario_verifications=[]; self.selected_release_index=None; self.report_page_order=None; self.report_excluded_pages.clear()
+            self._reset_calculation_results(); self.report_page_order=None; self.report_excluded_pages.clear()
             self.status.set(f"Проект открыт: {Path(path).parent}")
         except Exception as exc: messagebox.showerror("Проект не открыт",str(exc))
 
@@ -1223,9 +1250,88 @@ class CranePlanApp(tk.Tk):
 
     def _invalidate_load_confirmation(self) -> None:
         self.loads_verified.set(False)
+        self._reset_calculation_results()
+
+    def _reset_calculation_results(self) -> None:
         self.scenarios = []
         self.scenario_verifications = []
         self.selected_release_index = None
+        if "release_variant_var" in self.__dict__:
+            self.release_variant_var.set("")
+        if "release_variant_combo" in self.__dict__:
+            self.release_variant_combo.configure(values=())
+
+    def _selected_release_index(self) -> int | None:
+        value = self.release_variant_var.get().strip() if "release_variant_var" in self.__dict__ else ""
+        if value.startswith("Вариант "):
+            token = value.split(" ", 2)[1]
+            try:
+                candidate = int(token) - 1
+            except ValueError:
+                candidate = -1
+            if 0 <= candidate < len(self.scenario_verifications):
+                self.selected_release_index = candidate
+        if self.selected_release_index is None or not 0 <= self.selected_release_index < len(self.scenario_verifications):
+            return None
+        return self.selected_release_index
+
+    def _refresh_release_variant_choices(self) -> None:
+        choices = tuple(
+            f"Вариант {index + 1} — {verification.status.value}"
+            for index, verification in enumerate(self.scenario_verifications)
+        )
+        self.release_variant_combo.configure(values=choices)
+        self.selected_release_index = default_release_index(self.scenario_verifications)
+        self.release_variant_var.set(
+            choices[self.selected_release_index] if self.selected_release_index is not None else ""
+        )
+
+    def _render_scenario_verification(self, verification: ScenarioVerificationV21) -> str:
+        labels = {
+            IntegrationStatus.VERIFIED: "ПРОВЕРЕН",
+            IntegrationStatus.VERIFIED_WITH_CONDITIONS: "ПРОВЕРЕН С УСЛОВИЯМИ",
+            IntegrationStatus.EXPERT_REVIEW_REQUIRED: "ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
+            IntegrationStatus.REJECTED: "ОТКЛОНЁН",
+        }
+        lines = [f"  НЕЗАВИСИМАЯ ПРОВЕРКА ЯДРОМ 2.1: {labels[verification.status]}"]
+        engine_result = verification.engine_result
+        checked = engine_result.accepted_solution if engine_result and engine_result.accepted_solution else (
+            engine_result.protocol.solution if engine_result and engine_result.protocol else None
+        )
+        if checked and checked.stages and checked.stages[0].placements:
+            lines.append(f"    Конфигурация: {checked.stages[0].placements[0].configuration_id}")
+        checks = engine_result.verification.checks if engine_result and engine_result.verification else ()
+        capacity_checks = [check for check in checks if check.code == "CAPACITY_INSUFFICIENT"]
+        if capacity_checks:
+            critical = min(capacity_checks, key=lambda check: float(check.limit) - float(check.measured_value))
+            margin = float(critical.limit) - float(critical.measured_value)
+            lines.append(
+                f"    Критическая операция: {critical.operation_id or '—'}; "
+                f"масса {float(critical.measured_value):g} кг; доступно {float(critical.limit):g} кг; запас {margin:g} кг"
+            )
+        reach_checks = [check for check in checks if check.code == "REACH"]
+        if reach_checks:
+            maximum = max(float(check.measured_value) for check in reach_checks)
+            lines.append(f"    Максимальный вылет: {maximum:g} м")
+        height_checks = [check for check in checks if check.code == "HEIGHT"]
+        if height_checks:
+            critical_height = min(height_checks, key=lambda check: float(check.limit) - float(check.measured_value))
+            margin = float(critical_height.limit) - float(critical_height.measured_value)
+            lines.append(
+                f"    Высота крюка: требуется {float(critical_height.measured_value):g} м; "
+                f"доступно {float(critical_height.limit):g} м; запас {margin:g} м"
+            )
+        for message in verification.messages:
+            lines.append(f"    • {message}")
+        if verification.protocol:
+            lines.extend(
+                (
+                    f"    Протокол: {verification.protocol.run_id}",
+                    f"    SHA-256 входа: {verification.protocol.input_sha256}",
+                    f"    SHA-256 результата: {verification.protocol.result_sha256}",
+                )
+            )
+        return "\n".join(lines) + "\n"
 
     def _add_work_point_dialog(self, world, canvas_point):
         loads=self._collect_loads()
@@ -1391,10 +1497,11 @@ class CranePlanApp(tk.Tk):
         try:
             blockers,reminders=self._input_issues()
             if blockers:
-                self.scenarios=[]; self._show_input_check(blockers,reminders)
+                self._reset_calculation_results(); self._show_input_check(blockers,reminders)
                 self.status.set("Расчёт не запущен: исправьте пункты проверки исходных данных.")
                 messagebox.showwarning("Нужно дополнить исходные данные",f"Обнаружено обязательных пунктов: {len(blockers)}. Подробности показаны на вкладке расчёта.")
                 return
+            self._reset_calculation_results()
             project=self._project(); catalog=load_catalog(self.catalog_path); self.scenarios=optimize(project,catalog,3,2.0)
             self.report_page_order=None; self.report_excluded_pages.clear(); self.report_selection_var.set("Состав листов: полный комплект по умолчанию")
             self.results.delete("1.0","end")
@@ -1407,6 +1514,32 @@ class CranePlanApp(tk.Tk):
                 self.status.set("Подходящий вариант не найден. Причины и рекомендации показаны в расчёте.")
                 messagebox.showwarning("Вариант не найден","Программа определила причины отказа. Они показаны на вкладке расчёта.")
                 return
+            run_id=f"GUI-{datetime.now().astimezone():%Y%m%dT%H%M%S}-{uuid4().hex[:8]}"
+            created_at=datetime.now().astimezone().isoformat(timespec="seconds")
+            try:
+                catalog_v3=load_catalog_v3(self.catalog_v3_path)
+                self.scenario_verifications=list(
+                    verify_scenarios_v21(
+                        project,
+                        self.scenarios,
+                        catalog_v3,
+                        run_id=run_id,
+                        created_at=created_at,
+                    )
+                )
+            except Exception as exc:
+                self.scenario_verifications=[
+                    ScenarioVerificationV21(
+                        index,
+                        IntegrationStatus.EXPERT_REVIEW_REQUIRED,
+                        False,
+                        (f"V3_CATALOG_UNAVAILABLE: каталог V3 не загружен: {exc}",),
+                        None,
+                        None,
+                    )
+                    for index,_scenario in enumerate(self.scenarios)
+                ]
+            self._refresh_release_variant_choices()
             for i,s in enumerate(self.scenarios,1):
                 self.results.insert("end",f"ВАРИАНТ {i}: {s.status}\n")
                 for j,p in enumerate(s.placements,1):
@@ -1424,6 +1557,8 @@ class CranePlanApp(tk.Tk):
                 if s.crane_work_hours:
                     self.results.insert("end","  Загрузка: "+", ".join(f"К{n+1} — {hours:.1f} ч" for n,hours in enumerate(s.crane_work_hours))+"\n")
                 for text in s.warnings+s.reasons: self.results.insert("end",f"  • {text}\n")
+                if i-1 < len(self.scenario_verifications):
+                    self.results.insert("end",self._render_scenario_verification(self.scenario_verifications[i-1]))
                 self.results.insert("end","\n")
             if reminders:
                 self.results.insert("end","ДОПОЛНИТЬ ДЛЯ ПОЛНОГО ППРк:\n")
@@ -1436,10 +1571,20 @@ class CranePlanApp(tk.Tk):
         try:
             if not self.scenarios: self.run_calculation()
             if not self.scenarios: return
+            selected_index=self._selected_release_index()
+            if selected_index is None or selected_index>=len(self.scenario_verifications):
+                messagebox.showwarning("Выберите вариант","Выберите рассчитанный вариант для предпросмотра.")
+                return
+            verification=self.scenario_verifications[selected_index]
+            report_scenario=scenario_for_report(self.scenarios[selected_index],verification)
+            document_status={
+                IntegrationStatus.EXPERT_REVIEW_REQUIRED:"НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
+                IntegrationStatus.REJECTED:"НЕ ДЛЯ ВЫПУСКА — ВАРИАНТ ОТКЛОНЁН",
+            }.get(verification.status)
             project=self._project(); temp=TemporaryDirectory(prefix="craneplan_preview_")
             preview_path=Path(temp.name)/"preview.pdf"
             self.status.set("Формируется предпросмотр листов..."); self.update_idletasks()
-            generate_report(preview_path,project,self.scenarios)
+            generate_report(preview_path,project,[report_scenario],document_status=document_status)
             from pypdf import PdfReader
             reader=PdfReader(str(preview_path)); page_count=len(reader.pages); titles=[]
             for number,page in enumerate(reader.pages,1):
@@ -1515,22 +1660,44 @@ class CranePlanApp(tk.Tk):
         try:
             if not self.scenarios: self.run_calculation()
             if not self.scenarios: return
+            selected_index=self._selected_release_index()
+            verification_issues=release_blockers(self.scenario_verifications,selected_index)
+            if verification_issues:
+                messagebox.showwarning(
+                    "Выпуск ППРк заблокирован",
+                    "\n".join("• "+item for item in verification_issues),
+                )
+                return
+            verification=self.scenario_verifications[selected_index]
+            selected_scenario=self.scenarios[selected_index]
+            project=self._project()
             release_issues=[]
-            if not self.project_name.get().strip(): release_issues.append("Не заполнено название объекта.")
-            if not self.city.get().strip(): release_issues.append("Не заполнен город.")
-            if not self.unloading_points: release_issues.append("Не нанесена зона разгрузки.")
-            if not self.storage_zones: release_issues.append("Не нанесена зона складирования.")
-            if not self.restricted_zones and not self.no_restricted_confirmed.get(): release_issues.append("Не подтверждено наличие или отсутствие запретных зон.")
-            if any(s.accounted_lifts!=s.total_active_lifts for s in self.scenarios): release_issues.append("Не все активные подъёмы учтены в расчёте.")
+            if not project.name.strip(): release_issues.append("Не заполнено название объекта.")
+            if not project.city.strip(): release_issues.append("Не заполнен город.")
+            if not project.site.unloading_zone: release_issues.append("Не нанесена зона разгрузки.")
+            if not project.site.storage_zones: release_issues.append("Не нанесена зона складирования.")
+            if not project.site.restricted_zones and not project.restricted_zones_confirmed: release_issues.append("Не подтверждено наличие или отсутствие запретных зон.")
+            if selected_scenario.accounted_lifts!=selected_scenario.total_active_lifts: release_issues.append("Не все активные подъёмы учтены в расчёте.")
             if release_issues:
                 messagebox.showwarning("Выпуск ППРк заблокирован","Дополните исходные данные:\n\n"+"\n".join("• "+item for item in release_issues)); return
-            project=self._project(); self.project_root.mkdir(parents=True,exist_ok=True)
+            if verification.protocol is None:
+                messagebox.showwarning("Выпуск ППРк заблокирован","Для выбранного варианта отсутствует расчётный протокол ядра 2.1.")
+                return
+            self.project_root.mkdir(parents=True,exist_ok=True)
             folder=create_project_folder(self.project_root,project)
             if self.plan_pdf: project.source_plan_pdf=str(copy_source_pdf(self.plan_pdf,folder,"план"))
             if self.section_pdf: project.source_section_pdf=str(copy_source_pdf(self.section_pdf,folder,"разрез"))
-            save_project(folder,project,[s.to_dict() for s in self.scenarios])
+            save_project(
+                folder,
+                project,
+                [s.to_dict() for s in self.scenarios],
+                selected_scenario_index=selected_index,
+                scenario_verifications=[item.to_dict() for item in self.scenario_verifications],
+            )
             selected_pages=None if self.report_page_order is None else [page for page in self.report_page_order if page not in self.report_excluded_pages]
-            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,self.scenarios,selected_pages=selected_pages)
+            report_scenario=scenario_for_report(selected_scenario,verification)
+            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,[report_scenario],selected_pages=selected_pages)
+            save_protocol_atomic(folder/"reports"/"calculation_protocol_v21.json",verification.protocol)
             self.report_path_var.set(f"Готово: {report}")
             self.status.set("Проект и PDF сохранены.")
             messagebox.showinfo("Готово",f"Проект сохранён:\n{folder}")

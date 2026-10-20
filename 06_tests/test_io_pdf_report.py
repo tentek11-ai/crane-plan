@@ -132,6 +132,42 @@ class PdfWorkspaceTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_unverified_preview_has_not_for_release_watermark(self):
+        project=sample_project()
+        scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",-20,0,[0],25,55)],[],[],3.5,1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=generate_report(
+                Path(tmp)/"expert.pdf",
+                project,
+                [scenario],
+                document_status="НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
+            )
+            texts=[page.extract_text() or "" for page in PdfReader(path).pages]
+            self.assertTrue(all("НЕ ДЛЯ ВЫПУСКА" in text for text in texts))
+            self.assertTrue(all("ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА" in text for text in texts))
+
+    def test_rejected_preview_has_rejection_watermark(self):
+        project=sample_project()
+        scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",-20,0,[0],25,55)],[],[],3.5,1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=generate_report(
+                Path(tmp)/"rejected.pdf",
+                project,
+                [scenario],
+                document_status="НЕ ДЛЯ ВЫПУСКА — ВАРИАНТ ОТКЛОНЁН",
+            )
+            text="\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
+            self.assertIn("НЕ ДЛЯ ВЫПУСКА",text)
+            self.assertIn("ВАРИАНТ ОТКЛОНЁН",text)
+
+    def test_verified_report_has_no_watermark(self):
+        project=sample_project()
+        scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",-20,0,[0],25,55)],[],[],3.5,1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=generate_report(Path(tmp)/"verified.pdf",project,[scenario])
+            text="\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
+            self.assertNotIn("НЕ ДЛЯ ВЫПУСКА",text)
+
     def test_report_is_readable_and_multipage(self):
         project=sample_project()
         scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",-20,0,[0],25,55)],[],[],3.5,1)
