@@ -16,7 +16,11 @@ from crane_plan.geometry import (
     point_in_polygon,
     segment_intersects_polygon,
 )
-from crane_plan.normative import danger_zone_offset_from_outer_edge, required_hook_height
+from crane_plan.normative import (
+    NormativeInputError,
+    danger_zone_offset_from_outer_edge,
+    required_hook_height,
+)
 
 from .catalog import EPS, CraneConfigurationV3, conservative_capacity_kg, validate_capacity_curve
 from .domain import (
@@ -252,22 +256,35 @@ def verify_solution(
                     placement.id,
                     operation_sources,
                 )
-                required_height_m = required_hook_height(
-                    operation.destination.z_m,
-                    operation.load.height_m,
-                    operation.load.rigging_height_m,
-                    people_may_be_below=False,
-                )
-                record(
-                    "HEIGHT",
-                    required_height_m <= config.max_free_standing_hook_height_m + EPS,
-                    required_height_m,
-                    config.max_free_standing_hook_height_m,
-                    "m",
-                    operation.id,
-                    placement.id,
-                    operation_sources,
-                )
+                try:
+                    required_height_m = required_hook_height(
+                        operation.destination.z_m,
+                        operation.load.height_m,
+                        operation.load.rigging_height_m,
+                        people_may_be_below=False,
+                    )
+                except NormativeInputError as exc:
+                    record(
+                        "NORMATIVE_INPUT_ERROR",
+                        False,
+                        str(exc),
+                        "valid normative input",
+                        "",
+                        operation.id,
+                        placement.id,
+                        operation_sources,
+                    )
+                else:
+                    record(
+                        "HEIGHT",
+                        required_height_m <= config.max_free_standing_hook_height_m + EPS,
+                        required_height_m,
+                        config.max_free_standing_hook_height_m,
+                        "m",
+                        operation.id,
+                        placement.id,
+                        operation_sources,
+                    )
                 route_conflict = any(
                     segment_intersects_polygon(source_point, destination_point, list(zone))
                     for zone in project.site.restricted_zones
@@ -282,10 +299,23 @@ def verify_solution(
                     placement.id,
                     operation_sources + project.site.sources,
                 )
-                danger_offset_m = danger_zone_offset_from_outer_edge(
-                    max(operation.source.z_m, operation.destination.z_m, EPS),
-                    operation.load.largest_dimension_m,
-                )
+                try:
+                    danger_offset_m = danger_zone_offset_from_outer_edge(
+                        max(operation.source.z_m, operation.destination.z_m, EPS),
+                        operation.load.largest_dimension_m,
+                    )
+                except NormativeInputError as exc:
+                    record(
+                        "NORMATIVE_INPUT_ERROR",
+                        False,
+                        str(exc),
+                        "height within normative table",
+                        "m",
+                        operation.id,
+                        placement.id,
+                        operation_sources + project.site.sources,
+                    )
+                    continue
                 danger_inside = circle_inside_polygon(
                     destination_point,
                     danger_offset_m,

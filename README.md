@@ -65,8 +65,8 @@ result = run_engine_v21(EngineRequestV21(
 
 ```powershell
 $env:PYTHONPATH=(Resolve-Path '.\05_src').Path
-python -m unittest discover -s 06_tests -p "test_engine_*.py" -v  # 40 тестов
-python -m unittest discover -s 06_tests -v                         # 107 тестов
+python -m unittest discover -s 06_tests -p "test_engine_*.py" -v  # 42 теста
+python -m unittest discover -s 06_tests -v                         # 109 тестов
 ```
 
 GUI в этой проверке не запускался; результат не является подтверждением работы Tk-интерфейса или переносимой сборки.

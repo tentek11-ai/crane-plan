@@ -12,7 +12,11 @@ from crane_plan.geometry import (
     point_in_polygon,
     segment_intersects_polygon,
 )
-from crane_plan.normative import danger_zone_offset_from_outer_edge, required_hook_height
+from crane_plan.normative import (
+    NormativeInputError,
+    danger_zone_offset_from_outer_edge,
+    required_hook_height,
+)
 
 from .catalog import (
     EPS,
@@ -124,10 +128,23 @@ def evaluate_operation(
         if segment_intersects_polygon(source_point, destination_point, list(zone)):
             _append_unique(reasons, ConstraintCode.ROUTE_CONFLICT)
             break
-    danger_offset_m = danger_zone_offset_from_outer_edge(
-        max(operation.source.z_m, operation.destination.z_m, EPS),
-        operation.load.largest_dimension_m,
-    )
+    try:
+        danger_offset_m = danger_zone_offset_from_outer_edge(
+            max(operation.source.z_m, operation.destination.z_m, EPS),
+            operation.load.largest_dimension_m,
+        )
+    except NormativeInputError:
+        return OperationEvaluation(
+            operation.id,
+            False,
+            radius_m,
+            available_capacity_kg,
+            capacity_margin_kg,
+            utilization,
+            required_height_m,
+            height_margin_m,
+            (ConstraintCode.INPUT_BLOCKED,),
+        )
     if not circle_inside_polygon(destination_point, danger_offset_m, list(project.site.boundary)):
         _append_unique(reasons, ConstraintCode.DANGER_ZONE_CONFLICT)
 

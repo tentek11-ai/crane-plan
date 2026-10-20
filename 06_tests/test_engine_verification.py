@@ -125,6 +125,13 @@ class IndependentVerifierTests(unittest.TestCase):
             report = verify_solution(changed_project, catalog, solution)
         self.assertEqual(report.status, VerificationStatus.INVALID)
 
+    def test_normative_range_error_is_reported_instead_of_raised(self):
+        project, catalog, solution = make_case()
+        operation = replace(project.operations[0], destination=LiftEndpoint(30, 0, 451.0))
+        report = verify_solution(replace(project, operations=(operation,)), catalog, solution)
+        self.assertEqual(report.status, VerificationStatus.INVALID)
+        self.assertIn("NORMATIVE_INPUT_ERROR", {check.code for check in report.checks if not check.passed})
+
 
 if __name__ == "__main__":
     unittest.main()

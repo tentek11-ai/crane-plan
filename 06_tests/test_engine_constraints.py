@@ -147,6 +147,12 @@ class EngineConstraintTests(unittest.TestCase):
         self.assertEqual(passing.critical_capacity_operation_id, "OP-1")
         self.assertEqual(passing.critical_height_operation_id, "OP-1")
 
+    def test_height_outside_normative_table_is_blocked_without_exception(self):
+        project = make_project()
+        operation = replace(project.operations[0], destination=LiftEndpoint(30, 0, 451.0))
+        result = evaluate_operation(operation, (0, 0), make_config(), project)
+        self.assertEqual(result.reason_codes, (ConstraintCode.INPUT_BLOCKED,))
+
 
 if __name__ == "__main__":
     unittest.main()
