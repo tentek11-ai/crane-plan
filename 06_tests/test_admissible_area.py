@@ -59,6 +59,16 @@ class CandidateEvaluationTests(unittest.TestCase):
         self.assertIn("CAPACITY_INSUFFICIENT", result.reason_codes)
         self.assertAlmostEqual(result.capacity_margin_kg, -1.0)
 
+    def test_unassigned_active_load_is_checked_at_existing_work_point(self):
+        project = make_project(load_kg=500.0, rigging_kg=50.0)
+        project.loads.append(Load("unassigned-heavy", 3001.0, 0.0, 1.0, 1.0, 1.0))
+
+        result = evaluate_candidate(project, make_config(), (0.0, 0.0))
+
+        self.assertFalse(result.passed)
+        self.assertIn("CAPACITY_INSUFFICIENT", result.reason_codes)
+        self.assertEqual(result.critical_operation_id, "WP-1:WP-1:unassigned-heavy")
+
     def test_missing_rigging_mass_blocks_input(self):
         project = make_project()
         project.loads[0].rigging_kg = None  # type: ignore[assignment]

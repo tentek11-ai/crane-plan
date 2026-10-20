@@ -22,10 +22,10 @@ from .normative import (
     danger_zone_offset_from_outer_edge,
     required_hook_height,
 )
-from .optimizer import TOWER_PROTECTION_RADIUS_M, _ray_is_clear
+from .optimizer import TOWER_PROTECTION_RADIUS_M, _loads_for_work_point, _ray_is_clear
 
 
-ALGORITHM_VERSION = "admissible-area/1.0"
+ALGORITHM_VERSION = "admissible-area/1.1"
 DEFAULT_RIGGING_HEIGHT_M = 1.5
 EPS = 1e-6
 
@@ -71,7 +71,9 @@ def _input_blocked(project: ProjectInput, config: CraneConfiguration, point: Poi
     for work_point in project.work_points:
         if work_point.load_index < 0 or work_point.load_index >= len(project.loads):
             return _blocked_result(project, config, point)
-        load = project.loads[work_point.load_index]
+        if not project.loads[work_point.load_index].active:
+            return _blocked_result(project, config, point)
+    for load in (load for load in project.loads if load.active):
         values = (load.load_kg, load.rigging_kg, load.length_m, load.width_m, load.height_m)
         if any(value is None or not isfinite(float(value)) for value in values):
             return _blocked_result(project, config, point)
@@ -143,48 +145,47 @@ def evaluate_candidate(
     critical_id: str | None = None
 
     for index, work_point in enumerate(project.work_points):
-        load = project.loads[work_point.load_index]
-        operation_id = f"WP-{index + 1}:{work_point.name}"
         radius = distance(point, work_point.point)
         required_radius = max(required_radius, radius)
         if radius > maximum_radius + EPS:
             reasons.append("REACH_EXCEEDED")
+        for load in _loads_for_work_point(project,index):
+            operation_id = f"WP-{index + 1}:{work_point.name}:{load.name}"
+            available_capacity = allowed_capacity_kg(config, radius)
+            margin = available_capacity - (float(load.load_kg) + float(load.rigging_kg))
+            if margin < capacity_margin:
+                capacity_margin = margin
+                critical_id = operation_id
+            if margin < -EPS:
+                reasons.append("CAPACITY_INSUFFICIENT")
 
-        available_capacity = allowed_capacity_kg(config, radius)
-        margin = available_capacity - (float(load.load_kg) + float(load.rigging_kg))
-        if margin < capacity_margin:
-            capacity_margin = margin
-            critical_id = operation_id
-        if margin < -EPS:
-            reasons.append("CAPACITY_INSUFFICIENT")
-
-        try:
-            hook_height = required_hook_height(
-                work_point.level_m,
-                load.height_m,
-                DEFAULT_RIGGING_HEIGHT_M,
-                True,
-            )
-        except NormativeInputError:
-            return _blocked_result(project, config, point)
-        current_height_margin = config.max_free_standing_hook_height_m - hook_height
-        height_margin = min(height_margin, current_height_margin)
-        if current_height_margin < -EPS and not project.tie_ins_possible:
-            reasons.append("HEIGHT_INSUFFICIENT")
-
-        if not _ray_is_clear(point, work_point.point, project):
-            reasons.append("ROUTE_CONFLICT")
-
-        if not project.protective_screen_possible:
             try:
-                danger_offset = danger_zone_offset_from_outer_edge(
+                hook_height = required_hook_height(
                     work_point.level_m,
-                    load.largest_dimension_m,
+                    load.height_m,
+                    DEFAULT_RIGGING_HEIGHT_M,
+                    True,
                 )
             except NormativeInputError:
                 return _blocked_result(project, config, point)
-            if distance_to_polygon(work_point.point, site.boundary) + EPS < danger_offset:
-                reasons.append("DANGER_ZONE_CONFLICT")
+            current_height_margin = config.max_free_standing_hook_height_m - hook_height
+            height_margin = min(height_margin, current_height_margin)
+            if current_height_margin < -EPS and not project.tie_ins_possible:
+                reasons.append("HEIGHT_INSUFFICIENT")
+
+            if not _ray_is_clear(point, work_point.point, project):
+                reasons.append("ROUTE_CONFLICT")
+
+            if not project.protective_screen_possible:
+                try:
+                    danger_offset = danger_zone_offset_from_outer_edge(
+                        work_point.level_m,
+                        load.largest_dimension_m,
+                    )
+                except NormativeInputError:
+                    return _blocked_result(project, config, point)
+                if distance_to_polygon(work_point.point, site.boundary) + EPS < danger_offset:
+                    reasons.append("DANGER_ZONE_CONFLICT")
 
     stable_reasons = tuple(dict.fromkeys(reasons))
     return CandidateEvaluation(
