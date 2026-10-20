@@ -1,5 +1,13 @@
 """Versioned, auditable calculation engine for CranePlan."""
 
+from .catalog import (
+    CapacityPoint,
+    CatalogIssue,
+    CraneConfigurationV3,
+    conservative_capacity_kg,
+    load_catalog_v3,
+    validate_capacity_curve,
+)
 from .domain import (
     ConstructionStage,
     InputIssue,
@@ -15,7 +23,10 @@ from .domain import (
 )
 
 __all__ = [
+    "CapacityPoint",
+    "CatalogIssue",
     "ConstructionStage",
+    "CraneConfigurationV3",
     "InputIssue",
     "LiftEndpoint",
     "LiftingOperation",
@@ -25,5 +36,8 @@ __all__ = [
     "SiteGeometry",
     "SourceKind",
     "SourceLocator",
+    "conservative_capacity_kg",
+    "load_catalog_v3",
+    "validate_capacity_curve",
     "validate_project",
 ]
