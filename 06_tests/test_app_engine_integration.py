@@ -45,6 +45,18 @@ class FakeText:
 
 
 class AppEngineIntegrationTests(unittest.TestCase):
+    def test_project_snapshot_detects_any_input_change_before_release(self):
+        first = ProjectInput(
+            "Дом", "Москва", 2026, "", "", -3, 27,
+            SiteInput([(-10,-10),(10,-10),(10,10),(-10,10)], [(1,-1),(3,-1),(3,1),(1,1)]),
+            [Load("Груз",1000,100,1,1,1)], [WorkPoint(2,0,20,0)], loads_verified=True,
+        )
+        changed = ProjectInput(**{**first.__dict__, "parapet_m": 28})
+        app = object.__new__(CranePlanApp)
+        app.calculation_input_snapshot = CranePlanApp._project_snapshot(first)
+        self.assertTrue(app._calculation_is_current(first))
+        self.assertFalse(app._calculation_is_current(changed))
+
     def test_preview_uses_selected_scenario_and_marks_expert_status(self):
         first = ScenarioResult("PASS", [], [], [])
         selected = ScenarioResult("PASS", [], [], [])
@@ -58,6 +70,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.selected_release_index = 1
         app.release_variant_var = FakeBooleanVar("Вариант 2 — EXPERT_REVIEW_REQUIRED")
         app._project = lambda: object()
+        app._calculation_is_current = lambda _project: True
         app.status = FakeBooleanVar("")
         app.update_idletasks = lambda: None
         calls = []
@@ -120,18 +133,20 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.selected_release_index = 1
         app.release_variant_var = FakeBooleanVar("Вариант 2 — VERIFIED")
         app._project = lambda: project
+        app.calculation_input_snapshot = CranePlanApp._project_snapshot(project)
         app.plan_pdf = ""
         app.section_pdf = ""
         app.report_page_order = None
         app.report_excluded_pages = set()
         app.report_path_var = FakeBooleanVar("")
         app.status = FakeBooleanVar("")
+        events = []
         with __import__("tempfile").TemporaryDirectory() as tmp:
             app.project_root = Path(tmp)
             with (
                 patch.object(app_module, "save_project") as save_project_mock,
-                patch.object(app_module, "generate_report", side_effect=lambda path, *_args, **_kwargs: path) as report_mock,
-                patch.object(app_module, "save_protocol_atomic") as protocol_mock,
+                patch.object(app_module, "generate_report", side_effect=lambda path, *_args, **_kwargs: events.append("report") or path) as report_mock,
+                patch.object(app_module, "save_protocol_atomic", side_effect=lambda *_args, **_kwargs: events.append("protocol")) as protocol_mock,
                 patch.object(app_module.messagebox, "showinfo"),
             ):
                 app.save_and_report()
@@ -141,6 +156,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(len(save_project_mock.call_args.kwargs["scenario_verifications"]), 2)
         self.assertEqual(report_mock.call_args.args[2], [selected])
         protocol_mock.assert_called_once()
+        self.assertLess(events.index("protocol"), events.index("report"))
 
     def test_run_calculation_verifies_every_legacy_scenario_and_selects_release_variant(self):
         app = object.__new__(CranePlanApp)
@@ -163,7 +179,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
             protocol=None,
         )
         app._input_issues = lambda: ([], [])
-        app._project = lambda: object()
+        app._project = lambda: SimpleNamespace(to_dict=lambda: {"project": "run"})
         app.catalog_path = Path("legacy.json")
         app.catalog_v3_path = Path("v3.json")
         app.scenarios = [object()]
@@ -197,7 +213,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
             accounted_lifts=0, total_active_lifts=0, crane_work_hours=[], warnings=[], reasons=[],
         )
         app._input_issues = lambda: ([], [])
-        app._project = lambda: object()
+        app._project = lambda: SimpleNamespace(to_dict=lambda: {"project": "missing-catalog"})
         app.catalog_path = Path("legacy.json")
         app.catalog_v3_path = Path("missing-v3.json")
         app.scenarios = []

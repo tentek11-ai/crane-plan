@@ -132,6 +132,7 @@ class CranePlanApp(tk.Tk):
         self.scenarios = []
         self.scenario_verifications = []
         self.selected_release_index: int | None = None
+        self.calculation_input_snapshot: str | None = None
         self.loads_verified = tk.BooleanVar(value=False)
         self.release_variant_var = tk.StringVar(value="")
         self.report_page_order: list[int] | None = None
@@ -1256,6 +1257,7 @@ class CranePlanApp(tk.Tk):
         self.scenarios = []
         self.scenario_verifications = []
         self.selected_release_index = None
+        self.calculation_input_snapshot = None
         if "release_variant_var" in self.__dict__:
             self.release_variant_var.set("")
         if "release_variant_combo" in self.__dict__:
@@ -1274,6 +1276,13 @@ class CranePlanApp(tk.Tk):
         if self.selected_release_index is None or not 0 <= self.selected_release_index < len(self.scenario_verifications):
             return None
         return self.selected_release_index
+
+    @staticmethod
+    def _project_snapshot(project: ProjectInput) -> str:
+        return json.dumps(project.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    def _calculation_is_current(self, project: ProjectInput) -> bool:
+        return self.calculation_input_snapshot == self._project_snapshot(project)
 
     def _refresh_release_variant_choices(self) -> None:
         choices = tuple(
@@ -1539,6 +1548,7 @@ class CranePlanApp(tk.Tk):
                     )
                     for index,_scenario in enumerate(self.scenarios)
                 ]
+            self.calculation_input_snapshot=self._project_snapshot(project)
             self._refresh_release_variant_choices()
             for i,s in enumerate(self.scenarios,1):
                 self.results.insert("end",f"ВАРИАНТ {i}: {s.status}\n")
@@ -1581,7 +1591,11 @@ class CranePlanApp(tk.Tk):
                 IntegrationStatus.EXPERT_REVIEW_REQUIRED:"НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
                 IntegrationStatus.REJECTED:"НЕ ДЛЯ ВЫПУСКА — ВАРИАНТ ОТКЛОНЁН",
             }.get(verification.status)
-            project=self._project(); temp=TemporaryDirectory(prefix="craneplan_preview_")
+            project=self._project()
+            if not self._calculation_is_current(project):
+                messagebox.showwarning("Расчёт устарел","Исходные данные изменены после расчёта. Выполните расчёт повторно.")
+                return
+            temp=TemporaryDirectory(prefix="craneplan_preview_")
             preview_path=Path(temp.name)/"preview.pdf"
             self.status.set("Формируется предпросмотр листов..."); self.update_idletasks()
             generate_report(preview_path,project,[report_scenario],document_status=document_status)
@@ -1671,6 +1685,9 @@ class CranePlanApp(tk.Tk):
             verification=self.scenario_verifications[selected_index]
             selected_scenario=self.scenarios[selected_index]
             project=self._project()
+            if not self._calculation_is_current(project):
+                messagebox.showwarning("Выпуск ППРк заблокирован","Исходные данные изменены после расчёта. Выполните расчёт повторно.")
+                return
             release_issues=[]
             if not project.name.strip(): release_issues.append("Не заполнено название объекта.")
             if not project.city.strip(): release_issues.append("Не заполнен город.")
@@ -1696,8 +1713,8 @@ class CranePlanApp(tk.Tk):
             )
             selected_pages=None if self.report_page_order is None else [page for page in self.report_page_order if page not in self.report_excluded_pages]
             report_scenario=scenario_for_report(selected_scenario,verification)
-            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,[report_scenario],selected_pages=selected_pages)
             save_protocol_atomic(folder/"reports"/"calculation_protocol_v21.json",verification.protocol)
+            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,[report_scenario],selected_pages=selected_pages)
             self.report_path_var.set(f"Готово: {report}")
             self.status.set("Проект и PDF сохранены.")
             messagebox.showinfo("Готово",f"Проект сохранён:\n{folder}")
