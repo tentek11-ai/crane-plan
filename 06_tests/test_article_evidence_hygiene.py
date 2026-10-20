@@ -100,6 +100,25 @@ class ArticleEvidenceHygieneTests(unittest.TestCase):
                 self.assertTrue(row["unit"].strip(), f"numeric value lacks unit: {case_id}/{row['parameter']}")
                 self.assertTrue(row["locator"].strip(), f"numeric value lacks locator: {case_id}/{row['parameter']}")
 
+    def test_author_reported_2026_implementation_is_identity_specific(self):
+        expected = {
+            "PPRK-005": "Малый Знаменский",
+            "PPRK-007": "Новаторов",
+        }
+        for case_id, address_fragment in expected.items():
+            path = ARTICLE_ROOT / "cases" / case_id / "case_manifest.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            self.assertIn(address_fragment, manifest["publication_address"])
+            self.assertEqual(manifest["implementation"]["year"], 2026)
+            self.assertEqual(
+                manifest["implementation"]["status"],
+                "AUTHOR_REPORTED_PENDING_DOCUMENTARY_CONFIRMATION",
+            )
+            self.assertRegex(
+                manifest["implementation"]["attestation_sha256"],
+                r"^[0-9a-f]{64}$",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
