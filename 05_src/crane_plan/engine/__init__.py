@@ -47,6 +47,7 @@ from .protocol import (
     save_protocol,
     sha256_hex,
 )
+from .service import EngineRequestV21, EngineResultV21, run_engine_v21
 from .verification import (
     VerificationCheck,
     VerificationReport,
@@ -66,6 +67,8 @@ __all__ = [
     "LiftEndpoint",
     "LiftingOperation",
     "LoadSpec",
+    "EngineRequestV21",
+    "EngineResultV21",
     "OperationBuildError",
     "OperationEvaluation",
     "OperationRequest",
@@ -91,6 +94,7 @@ __all__ = [
     "load_standard_loads",
     "save_protocol",
     "sha256_hex",
+    "run_engine_v21",
     "validate_capacity_curve",
     "validate_operations",
     "validate_project",

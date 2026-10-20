@@ -113,7 +113,11 @@ def build_protocol(
             key=lambda item: (item.stage_id, item.configuration_id, item.crane_point),
         )
     )
-    input_payload = {"project": project, "catalog": catalog}
+    candidate_identity = tuple(
+        (evaluation.stage_id, evaluation.configuration_id, evaluation.crane_point)
+        for evaluation in evaluations
+    )
+    input_payload = {"project": project, "catalog": catalog, "candidates": candidate_identity}
     result_payload = {
         "placement_evaluations": evaluations,
         "solution": solution,

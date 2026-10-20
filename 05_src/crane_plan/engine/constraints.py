@@ -45,7 +45,7 @@ class OperationEvaluation:
     radius_m: float
     available_capacity_kg: float
     capacity_margin_kg: float
-    utilization: float
+    utilization: float | None
     required_hook_height_m: float
     height_margin_m: float
     reason_codes: tuple[ConstraintCode, ...]
@@ -102,7 +102,7 @@ def evaluate_operation(
     radius_m = max(source_radius, destination_radius)
     available_capacity_kg = conservative_capacity_kg(config, radius_m)
     capacity_margin_kg = available_capacity_kg - operation.load.total_kg
-    utilization = operation.load.total_kg / available_capacity_kg if available_capacity_kg > 0 else float("inf")
+    utilization = operation.load.total_kg / available_capacity_kg if available_capacity_kg > 0 else None
     required_height_m = required_hook_height(
         operation.destination.z_m,
         operation.load.height_m,
