@@ -55,6 +55,7 @@ from .protocol import (
     build_protocol,
     canonical_json,
     save_protocol,
+    save_protocol_atomic,
     sha256_hex,
 )
 from .service import EngineRequestV21, EngineResultV21, run_engine_v21
@@ -110,6 +111,7 @@ __all__ = [
     "load_standard_loads",
     "release_blockers",
     "save_protocol",
+    "save_protocol_atomic",
     "sha256_hex",
     "run_engine_v21",
     "scenario_for_report",

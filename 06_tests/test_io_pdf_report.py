@@ -29,6 +29,28 @@ def sample_project():
 
 
 class ProjectIOTests(unittest.TestCase):
+    def test_project_json_persists_selected_scenario_and_verification_summaries(self):
+        project = sample_project()
+        scenarios = [{"status": "PASS"}, {"status": "BLOCKED"}]
+        verifications = [
+            {"scenario_index": 0, "status": "VERIFIED", "input_sha256": "a" * 64},
+            {"scenario_index": 1, "status": "REJECTED", "input_sha256": "b" * 64},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = create_project_folder(tmp, project)
+            path = save_project(
+                folder,
+                project,
+                scenarios,
+                selected_scenario_index=0,
+                scenario_verifications=verifications,
+            )
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["scenarios"], scenarios)
+            self.assertEqual(payload["selected_scenario_index"], 0)
+            self.assertEqual(payload["scenario_verifications"], verifications)
+            self.assertEqual(load_project(path).name, project.name)
+
     def test_load_confirmation_defaults_false_and_round_trips(self):
         project = sample_project()
         self.assertFalse(project.loads_verified)
