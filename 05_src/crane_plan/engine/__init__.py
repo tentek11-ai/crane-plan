@@ -40,6 +40,7 @@ from .operations import (
     load_standard_loads,
     validate_operations,
 )
+from .gui_adapter import AdaptedScenarioV21, AdapterIssue, adapt_scenario_v21
 from .protocol import (
     CalculationProtocolV3,
     build_protocol,
@@ -57,6 +58,8 @@ from .verification import (
 
 __all__ = [
     "CapacityPoint",
+    "AdaptedScenarioV21",
+    "AdapterIssue",
     "CalculationProtocolV3",
     "CatalogIssue",
     "ConstructionStage",
@@ -85,6 +88,7 @@ __all__ = [
     "VerificationReport",
     "VerificationStatus",
     "build_operations",
+    "adapt_scenario_v21",
     "build_protocol",
     "canonical_json",
     "conservative_capacity_kg",
