@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 import subprocess
 import unittest
+import csv
+import json
 from pathlib import Path
 
 
@@ -56,6 +58,47 @@ class ArticleEvidenceHygieneTests(unittest.TestCase):
         self.assertIn("аннотации", terminology_text.lower())
         self.assertIn("основном тексте", terminology_text.lower())
         self.assertIn("проект производства работ кранами (ППРк)", terminology_text)
+
+    def test_case_manifests_have_fixed_validation_statuses(self):
+        expected_statuses = {
+            "PPRK-005": "retrospective",
+            "PPRK-006": "retrospective",
+            "PPRK-007": "independent_pilot_accepted_for_implementation",
+        }
+        for case_id, expected_status in expected_statuses.items():
+            path = ARTICLE_ROOT / "cases" / case_id / "case_manifest.json"
+            self.assertTrue(path.is_file(), f"missing manifest for {case_id}")
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["case_id"], case_id)
+            self.assertEqual(manifest["validation_status"], expected_status)
+            for key in (
+                "address_publication_status",
+                "building",
+                "site",
+                "crane",
+                "critical_operations",
+                "source_files",
+            ):
+                self.assertIn(key, manifest)
+
+    def test_numeric_source_values_have_units_and_locators(self):
+        for case_id in ("PPRK-005", "PPRK-006", "PPRK-007"):
+            path = ARTICLE_ROOT / "cases" / case_id / "source_register.csv"
+            self.assertTrue(path.is_file(), f"missing source register for {case_id}")
+            with path.open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertGreater(len(rows), 0)
+            for row in rows:
+                self.assertIn(row["status"], {"CONFIRMED", "DIGITIZED", "USER_DEFINED", "UNKNOWN", "NOT_APPLICABLE"})
+                if row["status"] == "UNKNOWN":
+                    self.assertIn(row["value"], {"", "UNKNOWN"})
+                    continue
+                try:
+                    float(row["value"].replace(",", "."))
+                except ValueError:
+                    continue
+                self.assertTrue(row["unit"].strip(), f"numeric value lacks unit: {case_id}/{row['parameter']}")
+                self.assertTrue(row["locator"].strip(), f"numeric value lacks locator: {case_id}/{row['parameter']}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+parameter,value,unit,status,source_hash,locator,public_note
+project_code,10.04-20/00.000.ППРк,,CONFIRMED,,project_summary.md and pprk_registry.csv:PPRK-007,Проектный шифр совпадает
+publication_address,г. Москва,,USER_DEFINED,,case_manifest.json,Точный адрес заблокирован конфликтом источников и разрешением на публикацию
+source_identity,UNKNOWN,,UNKNOWN,,project_summary.md versus pprk_registry.csv:PPRK-007,Нужно сверить первичный комплект
+crane_count,UNKNOWN,count,UNKNOWN,,source conflict,Один кран в резюме и два в сводном реестре
+crane_model,UNKNOWN,,UNKNOWN,,source conflict,Liebherr 71 EC в резюме; Potain MD95 и Liebherr 71 EC в реестре
+jib_length,UNKNOWN,m,UNKNOWN,,source conflict,46.7 м на одном резюме; 35 и 45 м в реестре
+hook_height_from_foundation,UNKNOWN,m,UNKNOWN,,source conflict,Значение нельзя публиковать до идентификации комплекта
+maximum_documented_full_mass,UNKNOWN,t,UNKNOWN,,source conflict,5.2 т из реестра нельзя связать с кейсом до идентификации
+critical_radius,UNKNOWN,m,UNKNOWN,,source not yet localized,Расчет блокируется до подтверждения
+coordinate_system,UNKNOWN,m,UNKNOWN,,geometry requires digitization,Координаты не восстановлены

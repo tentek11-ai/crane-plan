@@ -1,0 +1,44 @@
+{
+  "case_id": "PPRK-007",
+  "project_code": "10.04-20/00.000.ППРк",
+  "validation_status": "independent_pilot_accepted_for_implementation",
+  "identity_status": "BLOCKED_SOURCE_CONFLICT",
+  "address_publication_status": "pending_permission_and_identity_resolution",
+  "publication_address": "г. Москва",
+  "building": {
+    "type": "UNKNOWN",
+    "floors": "UNKNOWN",
+    "height_m": "UNKNOWN",
+    "dimensions_m": "UNKNOWN"
+  },
+  "site": {
+    "coordinate_system": "REQUIRES_DIGITIZATION",
+    "known_constraints": [
+      "здания",
+      "границы",
+      "дороги",
+      "склады",
+      "опасные и пересекающиеся зоны"
+    ],
+    "source_conflict": "project_summary describes Nizhegorodskaya 74 and one Liebherr 71 EC; pprk_registry describes Novatorov 3 and two cranes"
+  },
+  "crane": {
+    "count": "UNKNOWN_DUE_TO_SOURCE_CONFLICT",
+    "manufacturer": "UNKNOWN_DUE_TO_SOURCE_CONFLICT",
+    "model": "UNKNOWN_DUE_TO_SOURCE_CONFLICT",
+    "jib": "UNKNOWN_DUE_TO_SOURCE_CONFLICT",
+    "hook_height": "UNKNOWN_DUE_TO_SOURCE_CONFLICT"
+  },
+  "critical_operations": [
+    {
+      "operation_id": "MAX_DOCUMENTED_FULL_MASS",
+      "mass": {"value": 5.2, "unit": "t", "status": "REQUIRES_IDENTITY_RESOLUTION"},
+      "critical_radius_m": "UNKNOWN"
+    }
+  ],
+  "source_files": [
+    "02_processed_data/pprk/PPRK-007/project_summary.md",
+    "02_processed_data/pprk/PPRK-007/source_traceability.md",
+    "02_processed_data/pprk/pprk_registry.csv"
+  ]
+}
