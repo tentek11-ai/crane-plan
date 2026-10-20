@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -28,6 +29,26 @@ def sample_project():
 
 
 class ProjectIOTests(unittest.TestCase):
+    def test_load_confirmation_defaults_false_and_round_trips(self):
+        project = sample_project()
+        self.assertFalse(project.loads_verified)
+        project.loads_verified = True
+        self.assertTrue(project.to_dict()["loads_verified"])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = create_project_folder(tmp, project)
+            save_project(folder, project)
+            self.assertTrue(load_project(folder).loads_verified)
+
+    def test_legacy_project_without_load_confirmation_defaults_false(self):
+        project = sample_project()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = create_project_folder(tmp, project)
+            path = save_project(folder, project)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload.pop("loads_verified", None)
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            self.assertFalse(load_project(path).loads_verified)
+
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = sample_project()

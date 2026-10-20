@@ -117,6 +117,9 @@ class CranePlanApp(tk.Tk):
         self.closed_contours: set[str] = set()
         self.work_points: list[WorkPoint] = []
         self.scenarios = []
+        self.scenario_verifications = []
+        self.selected_release_index: int | None = None
+        self.loads_verified = tk.BooleanVar(value=False)
         self.report_page_order: list[int] | None = None
         self.report_excluded_pages: set[int] = set()
         self.loads = self._default_loads()
@@ -684,6 +687,11 @@ class CranePlanApp(tk.Tk):
         ttk.Button(buttons, text="Редактировать выбранный", command=self.edit_load).pack(side="left")
         ttk.Button(buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
         ttk.Button(buttons, text="Удалить выбранный груз", command=self.delete_load).pack(side="left", padx=6)
+        ttk.Checkbutton(
+            frame,
+            text="Массы грузов и оснастки сверены с проектными документами",
+            variable=self.loads_verified,
+        ).pack(anchor="w", padx=10, pady=(4, 10))
 
     def _build_calculation_tab(self):
         frame = self.tabs["5. Расчёт"]
@@ -731,7 +739,7 @@ class CranePlanApp(tk.Tk):
                 (self.daily_cost,project.commercial_offer_daily_cost),
                 (self.floors,project.floors),(self.tie_length,project.tie_length_m),(self.tie_angle,project.tie_angle_deg),
             ): var.set(str(value))
-            self.priority.set(project.priority); self.screen_possible.set(project.protective_screen_possible); self.commercial_offer.set(project.commercial_offer_present); self.tie_ins_possible.set(project.tie_ins_possible)
+            self.priority.set(project.priority); self.screen_possible.set(project.protective_screen_possible); self.commercial_offer.set(project.commercial_offer_present); self.tie_ins_possible.set(project.tie_ins_possible); self.loads_verified.set(project.loads_verified)
             self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=[list(z) for z in project.site.restricted_zones]
             self.unloading_points=list(project.site.unloading_zone); self.storage_zones=[list(z) for z in project.site.storage_zones]; self.work_points=list(project.work_points)
             self.current_zone_points=[]; self.current_storage_points=[]; self.closed_contours={"site","building"}
@@ -755,7 +763,7 @@ class CranePlanApp(tk.Tk):
             if self.section_pdf:
                 self.section_label.config(text=Path(self.section_pdf).name); self._show_section(); self._redraw_section_calibration()
             else: self.section_label.config(text="Исходный разрез не найден; выберите PDF повторно")
-            self.scenarios=[]; self.report_page_order=None; self.report_excluded_pages.clear()
+            self.scenarios=[]; self.scenario_verifications=[]; self.selected_release_index=None; self.report_page_order=None; self.report_excluded_pages.clear()
             self.status.set(f"Проект открыт: {Path(path).parent}")
         except Exception as exc: messagebox.showerror("Проект не открыт",str(exc))
 
@@ -1196,7 +1204,7 @@ class CranePlanApp(tk.Tk):
                 if not row[0] or row[1]<=0 or row[2]<0 or min(row[3:6])<=0 or row[6]<=0: raise ValueError("Проверьте название, массы, габариты и количество подъёмов")
                 if new or not selected: self.load_tree.insert("","end",values=row)
                 else: self.load_tree.item(selected[0],values=row)
-                dialog.destroy(); self.scenarios=[]
+                dialog.destroy(); self._invalidate_load_confirmation()
             except Exception as exc: messagebox.showerror("Груз не сохранён",str(exc),parent=dialog)
         ttk.Button(dialog,text="Сохранить",command=apply).grid(row=8,column=0,columnspan=2,pady=8)
 
@@ -1210,8 +1218,14 @@ class CranePlanApp(tk.Tk):
         for wp in self.work_points:
             if wp.load_index==index: wp.load_index=0
             elif wp.load_index>index: wp.load_index-=1
-        self.scenarios=[]
+        self._invalidate_load_confirmation()
         self.status.set("Груз удалён. Точки, относившиеся к нему, переназначены на первый груз; проверьте их.")
+
+    def _invalidate_load_confirmation(self) -> None:
+        self.loads_verified.set(False)
+        self.scenarios = []
+        self.scenario_verifications = []
+        self.selected_release_index = None
 
     def _add_work_point_dialog(self, world, canvas_point):
         loads=self._collect_loads()
@@ -1359,6 +1373,7 @@ class CranePlanApp(tk.Tk):
             floors=int(self.floors.get()),tie_ins_possible=self.tie_ins_possible.get(),tie_length_m=float(self.tie_length.get()),tie_angle_deg=float(self.tie_angle.get()),
             section_building_contour=self.section_building_points,
             restricted_zones_confirmed=self.no_restricted_confirmed.get() or bool(self.restricted_zones),
+            loads_verified=self.loads_verified.get(),
         )
         if self.origin_px and self.m_per_pixel:
             project.plan_origin_x_px = self.origin_px[0]
