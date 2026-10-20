@@ -33,7 +33,8 @@ from .project_io import copy_source_pdf, create_project_folder, load_project, sa
 from .report import generate_report
 
 
-APP_TITLE = "КранПлан 2.0.3 — BIM-среда предварительной расстановки башенных кранов"
+APP_VERSION = "2.1.0"
+APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
 def _sector_text(start, end):
@@ -331,7 +332,7 @@ class CranePlanApp(tk.Tk):
         title_bar.pack(fill="x")
         title_bar.pack_propagate(False)
         tk.Label(title_bar, text="К", bg=UI["accent"], fg="white", width=3, font=("Segoe UI Semibold", 11)).pack(side="left", fill="y")
-        tk.Label(title_bar, text="КранПлан 2.0.3", bg="#171b1f", fg=UI["text"], font=("Segoe UI Semibold", 10), padx=10).pack(side="left")
+        tk.Label(title_bar, text=f"КранПлан {APP_VERSION}", bg="#171b1f", fg=UI["text"], font=("Segoe UI Semibold", 10), padx=10).pack(side="left")
         tk.Label(title_bar, text="Предварительная расстановка башенных кранов", bg="#171b1f", fg=UI["muted"], font=("Segoe UI", 9)).pack(side="left", padx=8)
         tk.Label(title_bar, text="BIM / ППРк", bg="#171b1f", fg=UI["muted"], font=("Segoe UI", 8), padx=12).pack(side="right")
 
