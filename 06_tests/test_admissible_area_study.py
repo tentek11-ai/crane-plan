@@ -119,6 +119,14 @@ class StudyProtocolTests(unittest.TestCase):
             ):
                 self.assertIn(key, payload)
 
+    def test_real_case_manifests_block_until_research_inputs_are_confirmed(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temporary:
+            for case_id in ("PPRK-005", "PPRK-006", "PPRK-007"):
+                manifest = ARTICLE_ROOT / "cases" / case_id / "case_manifest.json"
+                with self.assertRaisesRegex(ValueError, "research_input"):
+                    runner.run_study(manifest, Path(temporary), f"BLOCK-{case_id}", 2.0, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
