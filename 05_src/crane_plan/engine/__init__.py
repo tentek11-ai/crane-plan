@@ -40,6 +40,13 @@ from .operations import (
     load_standard_loads,
     validate_operations,
 )
+from .protocol import (
+    CalculationProtocolV3,
+    build_protocol,
+    canonical_json,
+    save_protocol,
+    sha256_hex,
+)
 from .verification import (
     VerificationCheck,
     VerificationReport,
@@ -49,6 +56,7 @@ from .verification import (
 
 __all__ = [
     "CapacityPoint",
+    "CalculationProtocolV3",
     "CatalogIssue",
     "ConstructionStage",
     "CranePlacementV3",
@@ -74,11 +82,15 @@ __all__ = [
     "VerificationReport",
     "VerificationStatus",
     "build_operations",
+    "build_protocol",
+    "canonical_json",
     "conservative_capacity_kg",
     "evaluate_operation",
     "evaluate_placement",
     "load_catalog_v3",
     "load_standard_loads",
+    "save_protocol",
+    "sha256_hex",
     "validate_capacity_curve",
     "validate_operations",
     "validate_project",
