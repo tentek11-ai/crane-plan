@@ -28,7 +28,7 @@ from .engine import (
 from .library import load_library, open_local_path, resolve_local_file
 from .models import Load, ProjectInput, SiteInput, WorkPoint
 from .optimizer import optimize
-from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
+from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
 from .report import generate_report
 
@@ -883,8 +883,8 @@ class CranePlanApp(tk.Tk):
         self.plan_fit_scale=min(max_w/image.width,max_h/image.height,1.0)
         factor=max(0.05,min(8.0,self.plan_fit_scale*self.plan_zoom))
         self.image_scale = factor
-        if factor < 1:
-            image = image.resize((int(image.width * factor), int(image.height * factor)))
+        if factor != 1:
+            image = image.resize(display_size(image.size, factor))
         self.plan_image = image
         self.plan_photo = ImageTk.PhotoImage(image)
         self.canvas.delete("all")
@@ -900,8 +900,8 @@ class CranePlanApp(tk.Tk):
         self.section_fit_scale=min(max_w/image.width,max_h/image.height,1.0)
         factor=max(0.05,min(8.0,self.section_fit_scale*self.section_zoom))
         self.section_image_scale = factor
-        if factor < 1:
-            image = image.resize((int(image.width * factor), int(image.height * factor)))
+        if factor != 1:
+            image = image.resize(display_size(image.size, factor))
         self.section_image = image; self.section_photo = ImageTk.PhotoImage(image)
         self.section_canvas.delete("all")
         self.section_canvas.create_image(0, 0, image=self.section_photo, anchor="nw", tags="pdf")
@@ -1067,7 +1067,7 @@ class CranePlanApp(tk.Tk):
             self.status.set(f"Контур здания на разрезе: {len(self.section_building_points)} точек. После последней нажмите «Замкнуть»."); return
         if len(self.section_calibration_points)>=2: self.start_section_calibration()
         self.section_calibration_points.append(point)
-        self.section_canvas.create_oval(event.x-4,event.y-4,event.x+4,event.y+4,fill=DRAW_COLORS["section"],tags="section_markup")
+        self.section_canvas.create_oval(vx-4,vy-4,vx+4,vy+4,fill=DRAW_COLORS["section"],tags="section_markup")
         if len(self.section_calibration_points)==2:
             try:
                 p1,p2=self.section_calibration_points; distance=float(self.section_distance_var.get())
