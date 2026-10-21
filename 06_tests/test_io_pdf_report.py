@@ -12,7 +12,7 @@ from pypdf import PdfReader  # noqa: E402
 from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 from crane_plan.models import JointCranePlan, Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
-from crane_plan.pdf_workspace import PdfViewportTransform, calibration_m_per_pixel, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds  # noqa: E402
+from crane_plan.pdf_workspace import PdfViewportTransform, calibration_m_per_pixel, display_size, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds  # noqa: E402
 from crane_plan.project_io import create_project_folder, load_project, save_project  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
 
@@ -95,6 +95,21 @@ class ProjectIOTests(unittest.TestCase):
 
 
 class PdfWorkspaceTests(unittest.TestCase):
+    def test_display_size_enlarges_source_above_one_hundred_percent(self):
+        self.assertEqual(display_size((800, 600), 1.5), (1200, 900))
+        self.assertEqual(display_size((801, 601), 0.5), (400, 300))
+
+    def test_display_size_rejects_non_positive_scale(self):
+        with self.assertRaisesRegex(ValueError, "положительным"):
+            display_size((800, 600), 0)
+
+    def test_scrolled_canvas_point_round_trips_through_document_coordinates(self):
+        viewport = PdfViewportTransform(scale=2.5)
+        canvas_point = (760.0, 540.0)
+        document_point = viewport.view_to_document(canvas_point)
+        self.assertEqual(document_point, (304.0, 216.0))
+        self.assertEqual(viewport.document_to_view(document_point), canvas_point)
+
     def test_viewport_zoom_keeps_document_point_under_cursor(self):
         viewport=PdfViewportTransform(scale=1.0,offset_x=15,offset_y=-8)
         cursor=(320,240); before=viewport.view_to_document(cursor)
