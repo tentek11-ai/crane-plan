@@ -34,7 +34,7 @@ from .report import generate_report
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
 
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -1025,8 +1025,11 @@ class CranePlanApp(tk.Tk):
 
     def _redraw_section_calibration(self):
         if not self.section_origin_px or not self.section_m_per_pixel: return
-        p1=self.section_origin_px; distance=float(self.parapet.get())-float(self.pit_bottom.get())
-        p2=(p1[0]+self.section_axis[0]*distance/self.section_m_per_pixel,p1[1]+self.section_axis[1]*distance/self.section_m_per_pixel)
+        if len(self.section_calibration_points) >= 2:
+            p1,p2=self.section_calibration_points[:2]
+        else:
+            p1=self.section_origin_px; distance=float(self.parapet.get())-float(self.pit_bottom.get())
+            p2=(p1[0]+self.section_axis[0]*distance/self.section_m_per_pixel,p1[1]+self.section_axis[1]*distance/self.section_m_per_pixel)
         for p in (p1,p2):
             x,y=p[0]*self.section_image_scale,p[1]*self.section_image_scale; self.section_canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["section"],tags="section_markup")
         self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")

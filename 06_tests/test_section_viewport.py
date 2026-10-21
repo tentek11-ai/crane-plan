@@ -86,6 +86,21 @@ def bare_app():
 
 
 class SectionViewportTests(unittest.TestCase):
+    def test_redraw_preserves_the_two_selected_calibration_points(self):
+        app = bare_app()
+        app.section_canvas = FakeCanvas()
+        app.section_image_scale = 2.0
+        app.section_calibration_points = [(10.0, 10.0), (40.0, 50.0)]
+        app.section_origin_px = (10.0, 10.0)
+        app.section_m_per_pixel = 0.5
+        app.section_axis = (0.6, 0.8)
+        app.pit_bottom = FakeVar("-5")
+        app.parapet = FakeVar("95")
+
+        app._redraw_section_calibration()
+
+        self.assertEqual(app.section_canvas.lines[0], (20.0, 20.0, 80.0, 100.0))
+
     def test_calibration_marker_uses_scrolled_canvas_coordinates(self):
         app = bare_app()
         app.section_canvas = FakeCanvas(scroll_x=100, scroll_y=200)
