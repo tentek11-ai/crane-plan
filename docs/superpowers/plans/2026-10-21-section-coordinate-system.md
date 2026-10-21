@@ -40,7 +40,6 @@
 - [ ] Implement the minimal pure helpers.
 - [ ] Run the focused tests and the PDF workspace test module.
 - [ ] Commit.
-
 ### Task 2: Vertical-section integration
 
 **Files:**

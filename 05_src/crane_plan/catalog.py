@@ -27,10 +27,18 @@ def load_catalog(
     result = [_configuration(item) for item in data["configurations"]]
     if user_catalog_path is not None:
         known_ids = {item.id for item in result}
-        for item in load_user_cranes(user_catalog_path):
+        for index, item in enumerate(load_user_cranes(user_catalog_path)):
             if item.get("id") in known_ids:
                 raise ValueError(f"Повтор идентификатора крана: {item.get('id')}")
-            result.append(_configuration(item))
+            protected = {
+                **item,
+                "priority": 1000 + index,
+                "source": (
+                    "USER_INPUT: характеристики введены пользователем; "
+                    "требуется экспертная проверка"
+                ),
+            }
+            result.append(_configuration(protected))
             known_ids.add(item["id"])
     return sorted(result, key=lambda c: c.priority)
 

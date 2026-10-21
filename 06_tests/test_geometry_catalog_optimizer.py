@@ -70,6 +70,34 @@ class CatalogTests(unittest.TestCase):
             self.assertIn("USER_INPUT", catalog[-1].source)
             self.assertEqual(catalog[0].model, "130 EC-B 6")
 
+    def test_edited_user_json_cannot_claim_verified_priority_or_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            user_path = Path(tmp) / "user_cranes.json"
+            add_user_crane(
+                user_path,
+                {
+                    "manufacturer": "Test",
+                    "model": "Tampered",
+                    "jib_length_m": 20,
+                    "max_capacity_kg": 2000,
+                    "max_free_standing_hook_height_m": 30,
+                    "capacity_curve": ((5, 2000), (20, 500)),
+                },
+            )
+            data = json.loads(user_path.read_text(encoding="utf-8"))
+            data["configurations"][0]["priority"] = -100
+            data["configurations"][0]["source"] = "VERIFIED"
+            user_path.write_text(json.dumps(data), encoding="utf-8")
+
+            catalog = load_catalog(
+                ROOT / "02_processed_data/cranes/crane_configurations.json",
+                user_path,
+            )
+
+            self.assertEqual(catalog[-1].model, "Tampered")
+            self.assertGreaterEqual(catalog[-1].priority, 1000)
+            self.assertIn("USER_INPUT", catalog[-1].source)
+
 
 class OptimizerTests(unittest.TestCase):
     def test_finds_one_crane_for_simple_site(self):

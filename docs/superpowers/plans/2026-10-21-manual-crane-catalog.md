@@ -41,7 +41,6 @@
 - [ ] Implement the minimal module.
 - [ ] Run focused tests.
 - [ ] Commit.
-
 ### Task 2: Calculation-catalog merge and expert status
 
 **Files:**
