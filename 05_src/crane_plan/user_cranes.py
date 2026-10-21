@@ -92,6 +92,23 @@ def validate_user_crane(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def build_user_crane_payload(fields: dict[str, Any]) -> dict[str, Any]:
+    """Convert editor fields into the normalized persistent representation."""
+    return validate_user_crane(
+        {
+            "manufacturer": fields.get("manufacturer", ""),
+            "model": fields.get("model", ""),
+            "jib_length_m": fields.get("jib_length_m", ""),
+            "max_capacity_kg": fields.get("max_capacity_kg", ""),
+            "max_free_standing_hook_height_m": fields.get(
+                "max_free_standing_hook_height_m", ""
+            ),
+            "capacity_curve": fields.get("capacity_curve", ""),
+            "notes": fields.get("notes", ""),
+        }
+    )
+
+
 def load_user_cranes(path: str | Path) -> list[dict[str, Any]]:
     path = Path(path)
     if not path.exists():

@@ -31,9 +31,10 @@ from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
 from .report import generate_report
+from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
 
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -514,6 +515,12 @@ class CranePlanApp(tk.Tk):
         actions = tk.Frame(right, bg=UI["panel"])
         actions.pack(fill="x")
         ttk.Button(actions, text="Открыть документ", command=open_selected, style="Accent.TButton").pack(side="left", padx=(0, 7))
+        if library_name == "cranes":
+            ttk.Button(
+                actions,
+                text="Добавить кран вручную",
+                command=lambda: self.show_user_crane_editor(dialog),
+            ).pack(side="left", padx=(0, 7))
         ttk.Button(actions, text="Открыть весь список", command=lambda: open_local_path(resolve_local_file(library_root, data.get("index_file", "index.html")))).pack(side="left")
         ttk.Button(actions, text="Открыть папку", command=lambda: open_local_path(library_root)).pack(side="right")
 
@@ -523,6 +530,205 @@ class CranePlanApp(tk.Tk):
             tree.selection_set("doc_0")
             show_selected()
         self.status.set(f"Открыта локальная библиотека: {data.get('title', '')}.")
+
+    def show_user_crane_editor(self, parent=None):
+        dialog = tk.Toplevel(self)
+        dialog.title("Пользовательский каталог башенных кранов")
+        dialog.geometry("1120x720")
+        dialog.minsize(940, 620)
+        dialog.configure(bg=UI["window"])
+        dialog.transient(parent or self)
+
+        head = tk.Frame(dialog, bg=UI["chrome"], padx=18, pady=12)
+        head.pack(fill="x")
+        tk.Label(
+            head,
+            text="Добавление башенного крана вручную",
+            bg=UI["chrome"], fg=UI["text"], font=("Segoe UI Semibold", 15),
+        ).pack(anchor="w")
+        tk.Label(
+            head,
+            text=("Введённые характеристики сразу участвуют в предварительном подборе, "
+                  "но результат всегда требует экспертной проверки по паспорту крана."),
+            bg=UI["chrome"], fg="#ffd166", font=("Segoe UI", 9),
+        ).pack(anchor="w", pady=(4, 0))
+
+        body = tk.PanedWindow(dialog, orient="horizontal", bg=UI["border"], sashwidth=4, bd=0)
+        body.pack(fill="both", expand=True, padx=12, pady=12)
+        list_frame = tk.Frame(body, bg=UI["panel"])
+        form = tk.Frame(body, bg=UI["panel"], padx=16, pady=12)
+        body.add(list_frame, minsize=430, stretch="always")
+        body.add(form, minsize=460, width=560)
+
+        tree = ttk.Treeview(
+            list_frame,
+            columns=("jib", "capacity", "height"),
+            show="tree headings",
+            selectmode="browse",
+        )
+        tree.heading("#0", text="Изготовитель / модель")
+        tree.heading("jib", text="Стрела, м")
+        tree.heading("capacity", text="Макс., кг")
+        tree.heading("height", text="Своб. высота, м")
+        tree.column("#0", width=245, minwidth=180)
+        tree.column("jib", width=75, anchor="center")
+        tree.column("capacity", width=90, anchor="e")
+        tree.column("height", width=100, anchor="center")
+        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        variables = {
+            "manufacturer": tk.StringVar(),
+            "model": tk.StringVar(),
+            "jib_length_m": tk.StringVar(),
+            "max_capacity_kg": tk.StringVar(),
+            "max_free_standing_hook_height_m": tk.StringVar(),
+        }
+        labels = (
+            ("Изготовитель", "manufacturer"),
+            ("Модель", "model"),
+            ("Длина стрелы, м", "jib_length_m"),
+            ("Максимальная грузоподъёмность, кг", "max_capacity_kg"),
+            ("Максимальная высота свободного стояния, м", "max_free_standing_hook_height_m"),
+        )
+        form.columnconfigure(1, weight=1)
+        for row, (label, key) in enumerate(labels):
+            tk.Label(form, text=label, bg=UI["panel"], fg=UI["text"], anchor="w").grid(
+                row=row, column=0, sticky="w", padx=(0, 12), pady=4
+            )
+            ttk.Entry(form, textvariable=variables[key]).grid(row=row, column=1, sticky="ew", pady=4)
+
+        curve_row = len(labels)
+        tk.Label(
+            form,
+            text="Грузовая характеристика: одна строка «вылет, м; груз, кг»",
+            bg=UI["panel"], fg=UI["text"], anchor="w",
+        ).grid(row=curve_row, column=0, columnspan=2, sticky="w", pady=(10, 4))
+        curve_text = tk.Text(
+            form, height=10, bg=UI["field"], fg=UI["text"], insertbackground=UI["text"],
+            relief="flat", font=("Consolas", 9), padx=8, pady=8,
+        )
+        curve_text.grid(row=curve_row + 1, column=0, columnspan=2, sticky="nsew")
+        form.rowconfigure(curve_row + 1, weight=1)
+
+        tk.Label(form, text="Примечание / источник", bg=UI["panel"], fg=UI["text"]).grid(
+            row=curve_row + 2, column=0, columnspan=2, sticky="w", pady=(10, 4)
+        )
+        notes_text = tk.Text(
+            form, height=4, bg=UI["field"], fg=UI["text"], insertbackground=UI["text"],
+            relief="flat", wrap="word", padx=8, pady=8,
+        )
+        notes_text.grid(row=curve_row + 3, column=0, columnspan=2, sticky="ew")
+
+        brochure_var = tk.StringVar()
+        brochure_line = tk.Frame(form, bg=UI["panel"])
+        brochure_line.grid(row=curve_row + 4, column=0, columnspan=2, sticky="ew", pady=(10, 4))
+        brochure_line.columnconfigure(0, weight=1)
+        ttk.Entry(brochure_line, textvariable=brochure_var, state="readonly").grid(row=0, column=0, sticky="ew")
+
+        def choose_brochure():
+            path = filedialog.askopenfilename(
+                title="Выберите PDF-брошюру крана", filetypes=[("PDF", "*.pdf")], parent=dialog
+            )
+            if path:
+                brochure_var.set(path)
+
+        ttk.Button(brochure_line, text="Выбрать PDF-брошюру", command=choose_brochure).grid(
+            row=0, column=1, padx=(8, 0)
+        )
+
+        entries_by_iid = {}
+
+        def reload_entries(select_id=None):
+            tree.delete(*tree.get_children())
+            entries_by_iid.clear()
+            try:
+                entries = load_user_cranes(self.user_catalog_path)
+            except Exception as exc:
+                messagebox.showerror("Каталог не открыт", str(exc), parent=dialog)
+                return
+            for index, entry in enumerate(entries):
+                iid = f"user_{index}"
+                entries_by_iid[iid] = entry
+                tree.insert(
+                    "", "end", iid=iid,
+                    text=f"{entry.get('manufacturer', '')} {entry.get('model', '')}".strip(),
+                    values=(
+                        f"{float(entry.get('jib_length_m', 0)):g}",
+                        f"{float(entry.get('max_capacity_kg', 0)):g}",
+                        f"{float(entry.get('max_free_standing_hook_height_m', 0)):g}",
+                    ),
+                )
+                if entry.get("id") == select_id:
+                    tree.selection_set(iid)
+                    tree.see(iid)
+
+        def save_entry():
+            fields = {key: variable.get() for key, variable in variables.items()}
+            fields["capacity_curve"] = curve_text.get("1.0", "end")
+            fields["notes"] = notes_text.get("1.0", "end")
+            try:
+                payload = build_user_crane_payload(fields)
+                entry = add_user_crane(
+                    self.user_catalog_path,
+                    payload,
+                    brochure_var.get().strip() or None,
+                )
+            except Exception as exc:
+                messagebox.showerror("Кран не добавлен", str(exc), parent=dialog)
+                return
+            reload_entries(entry["id"])
+            self._reset_calculation_results()
+            self.status.set(f"Добавлен пользовательский кран: {entry['model']}.")
+            messagebox.showinfo(
+                "Кран добавлен",
+                "Конфигурация включена в предварительный подбор. Перед выпуском ППРк "
+                "обязательно проверьте грузовую характеристику по паспорту изготовителя.",
+                parent=dialog,
+            )
+
+        def selected_entry():
+            selection = tree.selection()
+            return entries_by_iid.get(selection[0]) if selection else None
+
+        def remove_selected():
+            entry = selected_entry()
+            if not entry:
+                messagebox.showinfo("Удаление", "Выберите пользовательский кран.", parent=dialog)
+                return
+            if not messagebox.askyesno(
+                "Удалить конфигурацию",
+                f"Удалить {entry.get('manufacturer', '')} {entry.get('model', '')}?",
+                parent=dialog,
+            ):
+                return
+            try:
+                delete_user_crane(self.user_catalog_path, entry["id"])
+            except Exception as exc:
+                messagebox.showerror("Кран не удалён", str(exc), parent=dialog)
+                return
+            reload_entries()
+            self._reset_calculation_results()
+            self.status.set("Пользовательская конфигурация крана удалена.")
+
+        def open_brochure():
+            entry = selected_entry()
+            if not entry or not entry.get("brochure_file"):
+                messagebox.showinfo("Брошюра", "Для выбранного крана PDF-брошюра не приложена.", parent=dialog)
+                return
+            try:
+                open_local_path(resolve_local_file(self.user_crane_root, entry["brochure_file"]))
+            except Exception as exc:
+                messagebox.showerror("Брошюра не открыта", str(exc), parent=dialog)
+
+        buttons = tk.Frame(form, bg=UI["panel"])
+        buttons.grid(row=curve_row + 5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(buttons, text="Добавить в каталог", command=save_entry, style="Accent.TButton").pack(side="left")
+        ttk.Button(buttons, text="Открыть брошюру", command=open_brochure).pack(side="left", padx=8)
+        ttk.Button(buttons, text="Удалить выбранный", command=remove_selected).pack(side="right")
+        reload_entries()
 
     def _on_tab_changed(self, _event=None):
         index = self.notebook.index(self.notebook.select())

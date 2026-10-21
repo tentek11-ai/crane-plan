@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.user_cranes import (  # noqa: E402
     add_user_crane,
+    build_user_crane_payload,
     delete_user_crane,
     load_user_cranes,
     parse_capacity_curve,
@@ -32,6 +33,23 @@ def valid_payload(**overrides):
 
 
 class UserCraneCatalogTests(unittest.TestCase):
+    def test_form_payload_converts_decimal_commas_and_curve_text(self):
+        payload = build_user_crane_payload(
+            {
+                "manufacturer": " Liebherr ",
+                "model": " 130 EC-B manual ",
+                "jib_length_m": "60,0",
+                "max_capacity_kg": "6000",
+                "max_free_standing_hook_height_m": "44,4",
+                "capacity_curve": "20;6000\n60;1350",
+                "notes": "Проверить по паспорту",
+            }
+        )
+        self.assertEqual(payload["manufacturer"], "Liebherr")
+        self.assertEqual(payload["jib_length_m"], 60.0)
+        self.assertEqual(payload["capacity_curve"], [[20.0, 6000.0], [60.0, 1350.0]])
+        self.assertEqual(payload["status"], "USER_INPUT_EXPERT_REVIEW")
+
     def test_parse_capacity_curve_accepts_russian_decimal_separator(self):
         curve = parse_capacity_curve("15; 6000\n30,5; 3400\n50; 1500")
         self.assertEqual(curve, ((15.0, 6000.0), (30.5, 3400.0), (50.0, 1500.0)))
