@@ -12,6 +12,7 @@ from crane_plan.catalog import allowed_capacity_kg, load_catalog  # noqa: E402
 from crane_plan.geometry import distance_to_polygon, point_in_polygon  # noqa: E402
 from crane_plan.models import CraneConfiguration, Load, ProjectInput, SiteInput, WorkPoint  # noqa: E402
 from crane_plan.optimizer import optimize  # noqa: E402
+from crane_plan.user_cranes import add_user_crane  # noqa: E402
 
 
 class GeometryTests(unittest.TestCase):
@@ -43,6 +44,31 @@ class CatalogTests(unittest.TestCase):
 
     def test_outside_jib_is_zero(self):
         self.assertEqual(allowed_capacity_kg(self.catalog[0], 61), 0)
+
+    def test_user_catalog_is_merged_after_verified_configurations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            user_path = Path(tmp) / "user_cranes.json"
+            added = add_user_crane(
+                user_path,
+                {
+                    "manufacturer": "Test",
+                    "model": "Manual 10",
+                    "jib_length_m": 20,
+                    "max_capacity_kg": 2000,
+                    "max_free_standing_hook_height_m": 30,
+                    "capacity_curve": ((5, 2000), (20, 500)),
+                },
+            )
+
+            catalog = load_catalog(
+                ROOT / "02_processed_data/cranes/crane_configurations.json",
+                user_path,
+            )
+
+            self.assertEqual(catalog[-1].id, added["id"])
+            self.assertEqual(catalog[-1].model, "Manual 10")
+            self.assertIn("USER_INPUT", catalog[-1].source)
+            self.assertEqual(catalog[0].model, "130 EC-B 6")
 
 
 class OptimizerTests(unittest.TestCase):

@@ -88,6 +88,8 @@ class CranePlanApp(tk.Tk):
         self.catalog_v3_path = self.resource_root / "02_processed_data/cranes/crane_configurations_v3.json"
         self.loads_path = self.resource_root / "02_processed_data/loads/standard_monolithic_loads.json"
         self.project_root = Path.home() / "Documents" / "КранПлан проекты"
+        self.user_crane_root = self.project_root / "Библиотека пользователя" / "краны"
+        self.user_catalog_path = self.user_crane_root / "user_cranes.json"
         self.plan_pdf = ""
         self.section_pdf = ""
         self.plan_crop_box = (0.0, 0.0, 1.0, 1.0)
@@ -1512,7 +1514,7 @@ class CranePlanApp(tk.Tk):
                 messagebox.showwarning("Нужно дополнить исходные данные",f"Обнаружено обязательных пунктов: {len(blockers)}. Подробности показаны на вкладке расчёта.")
                 return
             self._reset_calculation_results()
-            project=self._project(); catalog=load_catalog(self.catalog_path); self.scenarios=optimize(project,catalog,3,2.0)
+            project=self._project(); catalog=load_catalog(self.catalog_path,self.user_catalog_path); self.scenarios=optimize(project,catalog,3,2.0)
             self.report_page_order=None; self.report_excluded_pages.clear(); self.report_selection_var.set("Состав листов: полный комплект по умолчанию")
             self.results.delete("1.0","end")
             if self.scenarios and self.scenarios[0].status=="BLOCKED":

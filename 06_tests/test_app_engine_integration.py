@@ -181,6 +181,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app._input_issues = lambda: ([], [])
         app._project = lambda: SimpleNamespace(to_dict=lambda: {"project": "run"})
         app.catalog_path = Path("legacy.json")
+        app.user_catalog_path = Path("user.json")
         app.catalog_v3_path = Path("v3.json")
         app.scenarios = [object()]
         app.scenario_verifications = [object()]
@@ -193,7 +194,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.results = FakeText()
         app.status = FakeBooleanVar("")
         with (
-            patch.object(app_module, "load_catalog", return_value=(object(),)),
+            patch.object(app_module, "load_catalog", return_value=(object(),)) as load_catalog_mock,
             patch.object(app_module, "optimize", return_value=[scenario]),
             patch.object(app_module, "load_catalog_v3", return_value=(object(),)),
             patch.object(app_module, "verify_scenarios_v21", return_value=(verification,)) as verify_all,
@@ -204,6 +205,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(app.scenario_verifications, [verification])
         self.assertEqual(app.selected_release_index, 0)
         self.assertIn("НЕЗАВИСИМАЯ ПРОВЕРКА", app.results.content)
+        load_catalog_mock.assert_called_once_with(app.catalog_path, app.user_catalog_path)
         verify_all.assert_called_once()
 
     def test_missing_v3_catalog_keeps_legacy_scenario_for_expert_review(self):
@@ -215,6 +217,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app._input_issues = lambda: ([], [])
         app._project = lambda: SimpleNamespace(to_dict=lambda: {"project": "missing-catalog"})
         app.catalog_path = Path("legacy.json")
+        app.user_catalog_path = Path("user.json")
         app.catalog_v3_path = Path("missing-v3.json")
         app.scenarios = []
         app.scenario_verifications = []
