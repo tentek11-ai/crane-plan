@@ -14,7 +14,7 @@ from uuid import uuid4
 from PIL import ImageTk
 
 from .catalog import load_catalog
-from .geometry import point_in_polygon, polygon_inside_polygon, validate_polygon
+from .geometry import point_in_polygon, polygon_inside_polygon, section_contour_height, validate_polygon
 from .engine import (
     IntegrationStatus,
     ScenarioVerificationV21,
@@ -34,7 +34,7 @@ from .report import generate_report
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
 
 
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.2.2"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -986,6 +986,7 @@ class CranePlanApp(tk.Tk):
             self.section_origin_px=(project.section_origin_x_px,project.section_origin_y_px) if self.section_m_per_pixel else None
             self.section_axis=(project.section_axis_dx,project.section_axis_dy)
             self.section_building_points=list(project.section_building_contour); self.section_contour_closed=bool(self.section_building_points)
+            self._normalize_section_building_reference()
             self.plan_crop_box=normalize_crop_box(project.plan_crop_box); self.section_crop_box=normalize_crop_box(project.section_crop_box)
             self.plan_background_intensity.set(str(round(project.plan_background_intensity*100)))
             self.section_background_intensity.set(str(round(project.section_background_intensity*100)))
@@ -1042,6 +1043,17 @@ class CranePlanApp(tk.Tk):
     def _section_world_to_pixel(self,point):
         horizontal,height=point; ux,uy=self.section_axis
         return (self.section_origin_px[0]+(height*ux+horizontal*uy)/self.section_m_per_pixel,self.section_origin_px[1]+(height*uy-horizontal*ux)/self.section_m_per_pixel)
+
+    def _normalize_section_building_reference(self):
+        """Use the contour bottom as height zero without moving its PDF overlay."""
+        if not self.section_building_points or not self.section_origin_px or not self.section_m_per_pixel:
+            return
+        bottom=min(height for _,height in self.section_building_points)
+        if abs(bottom)<=1e-9:
+            return
+        ux,uy=self.section_axis; shift=bottom/self.section_m_per_pixel
+        self.section_origin_px=(self.section_origin_px[0]+ux*shift,self.section_origin_px[1]+uy*shift)
+        self.section_building_points=[(horizontal,height-bottom) for horizontal,height in self.section_building_points]
 
     def _redraw_section_building_contour(self):
         self.section_canvas.delete("section_building")
@@ -1297,6 +1309,7 @@ class CranePlanApp(tk.Tk):
     def finish_section_building_contour(self):
         if self.section_mode!="building" or len(self.section_building_points)<3:
             messagebox.showwarning("Недостаточно точек","Для контура здания требуется минимум три точки."); return
+        self._normalize_section_building_reference()
         self.section_contour_closed=True; self._redraw_section_building_contour(); self.scenarios=[]; self.status.set("Контур здания на разрезе замкнут.")
 
     def undo_section_contour_point(self):
@@ -1637,8 +1650,8 @@ class CranePlanApp(tk.Tk):
             for wp in self.work_points:
                 if wp.level_m>height+.5 and not wp.special_roof_load: blockers.append(f"{wp.name}: отметка {wp.level_m:g} м выше парапета {height:g} м. Исправьте её или отметьте специальный подъём.")
             if self.section_building_points:
-                section_top=max(y for _,y in self.section_building_points)
-                if abs(section_top-height)>.5: blockers.append(f"Высота по контуру разреза {section_top:.2f} м не совпадает с ручной высотой {height:.2f} м (допуск 0,5 м).")
+                section_height=section_contour_height(self.section_building_points)
+                if abs(section_height-height)>.5: blockers.append(f"Высота по контуру разреза {section_height:.2f} м не совпадает с ручной высотой {height:.2f} м (допуск 0,5 м).")
         except ValueError: blockers.append("Заполните отметки низа котлована и верха парапета числами.")
         try:
             year=int(self.year.get())

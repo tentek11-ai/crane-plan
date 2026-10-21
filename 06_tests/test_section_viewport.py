@@ -86,6 +86,35 @@ def bare_app():
 
 
 class SectionViewportTests(unittest.TestCase):
+    def test_closing_contour_rebases_its_bottom_without_moving_pdf_overlay(self):
+        app = bare_app()
+        app.section_canvas = FakeCanvas()
+        app.section_mode = "building"
+        app.section_m_per_pixel = 0.1
+        app.section_origin_px = (100.0, 200.0)
+        app.section_axis = (0.0, -1.0)
+        app.section_building_points = [
+            (0.0, 2.95),
+            (12.0, 2.95),
+            (12.0, 33.95),
+            (0.0, 33.95),
+        ]
+        app.scenarios = [object()]
+        pixels_before = [app._section_world_to_pixel(point) for point in app.section_building_points]
+
+        app.finish_section_building_contour()
+
+        pixels_after = [app._section_world_to_pixel(point) for point in app.section_building_points]
+        for actual, expected in zip(
+            [height for _, height in app.section_building_points],
+            [0.0, 0.0, 31.0, 31.0],
+        ):
+            self.assertAlmostEqual(actual, expected)
+        self.assertEqual(app.section_origin_px, (100.0, 170.5))
+        for before, after in zip(pixels_before, pixels_after):
+            self.assertAlmostEqual(before[0], after[0])
+            self.assertAlmostEqual(before[1], after[1])
+
     def test_redraw_preserves_the_two_selected_calibration_points(self):
         app = bare_app()
         app.section_canvas = FakeCanvas()
