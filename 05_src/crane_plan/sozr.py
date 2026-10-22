@@ -168,4 +168,6 @@ def build_sozr_plan(
         points,
         tuple(routes),
         ALGORITHM_VERSION,
+        crane_point[0],
+        crane_point[1],
     )

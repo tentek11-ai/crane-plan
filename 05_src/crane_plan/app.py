@@ -36,6 +36,7 @@ from .project_io import copy_source_pdf, create_project_folder, load_project, sa
 from .recalculation import CalculationState, RecalculationCoordinator, accept_warning
 from .report import generate_report
 from .restricted_zones import validate_zone
+from .sozr_canvas import build_sozr_canvas_primitives, draw_sozr_canvas
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
 from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
 
@@ -987,7 +988,7 @@ class CranePlanApp(tk.Tk):
             width=52,
         )
         self.release_variant_combo.pack(side="left", padx=8)
-        self.release_variant_combo.bind("<<ComboboxSelected>>", lambda _event: self._selected_release_index())
+        self.release_variant_combo.bind("<<ComboboxSelected>>", self._on_release_variant_selected)
         self.results = tk.Text(frame, height=24, wrap="word", bg=UI["field"], fg=UI["text"], insertbackground=UI["text"], selectbackground=UI["selection"], relief="flat", padx=10, pady=8)
         self.results.pack(fill="both", expand=True, padx=10, pady=8)
 
@@ -1064,6 +1065,25 @@ class CranePlanApp(tk.Tk):
         for i,zone in enumerate(self.storage_zones): draw_polygon(zone,DRAW_COLORS["storage"],f"draw_storage_{i}")
         for i,wp in enumerate(self.work_points,1):
             x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
+        self._draw_selected_sozr()
+        self.canvas.tag_raise("markup")
+
+    def _on_release_variant_selected(self,_event=None) -> None:
+        self._selected_release_index()
+        self._draw_selected_sozr()
+
+    def _draw_selected_sozr(self) -> None:
+        if "canvas" not in self.__dict__:
+            return
+        self.canvas.delete("sozr")
+        index=self._selected_release_index()
+        if index is None or index>=len(self.scenarios) or not self.origin_px or not self.m_per_pixel:
+            return
+        primitives=[]
+        for placement in self.scenarios[index].placements:
+            if placement.sozr_plan is not None:
+                primitives.extend(build_sozr_canvas_primitives(placement.sozr_plan,self._world_to_canvas))
+        draw_sozr_canvas(self.canvas,primitives)
 
     def _draw_restricted_zone(self, zone: RestrictedZone, index: int) -> None:
         if not zone.polygon or not self.origin_px or not self.m_per_pixel:
@@ -1757,6 +1777,7 @@ class CranePlanApp(tk.Tk):
         self.release_variant_var.set(
             choices[self.selected_release_index] if self.selected_release_index is not None else ""
         )
+        self._draw_selected_sozr()
 
     def _render_scenario_verification(self, verification: ScenarioVerificationV21) -> str:
         labels = {

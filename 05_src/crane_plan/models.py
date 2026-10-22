@@ -317,6 +317,8 @@ class SOZRPlan:
     points: tuple[SOZRPoint, ...]
     critical_routes: tuple[LiftRoute, ...]
     algorithm_version: str
+    crane_x: float = 0.0
+    crane_y: float = 0.0
 
 
 @dataclass(frozen=True)
