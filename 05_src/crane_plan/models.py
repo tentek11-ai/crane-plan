@@ -76,6 +76,7 @@ class Load:
     lifts: int = 1
     active: bool = True
     exclusion_reason: str = ""
+    rigging_height_m: float = 1.5
 
     @property
     def total_kg(self) -> float:
@@ -165,6 +166,72 @@ class ProjectInput:
 
     def to_dict(self) -> dict[str, Any]:
         return _plain_value(asdict(self))
+
+
+class RouteFailureCode(str, Enum):
+    SOURCE_BLOCKED = "SOURCE_BLOCKED"
+    DESTINATION_BLOCKED = "DESTINATION_BLOCKED"
+    HEIGHT_EXCEEDED = "HEIGHT_EXCEEDED"
+    CAPACITY_EXCEEDED = "CAPACITY_EXCEEDED"
+    INNER_BYPASS_BLOCKED = "INNER_BYPASS_BLOCKED"
+    OUTER_BYPASS_BLOCKED = "OUTER_BYPASS_BLOCKED"
+    SITE_BOUNDARY = "SITE_BOUNDARY"
+    SECOND_CRANE_CONFLICT = "SECOND_CRANE_CONFLICT"
+    NO_PATH = "NO_PATH"
+    EXACT_RECHECK_FAILED = "EXACT_RECHECK_FAILED"
+
+
+@dataclass(frozen=True)
+class RouteEndpoint:
+    id: str
+    point: Point
+    level_m: float = 0.0
+    kind: str = ""
+
+
+@dataclass(frozen=True)
+class RouteFailure:
+    code: RouteFailureCode
+    message: str
+    zone_id: str = ""
+    required_m: float | None = None
+    actual_m: float | None = None
+
+
+@dataclass(frozen=True)
+class RouteWaypoint:
+    x: float
+    y: float
+    hook_height_m: float
+    movement: str
+
+    @property
+    def point(self) -> Point:
+        return (self.x, self.y)
+
+
+@dataclass(frozen=True)
+class RouteAlternative:
+    kind: str
+    accepted: bool
+    min_clearance_m: float
+    path_length_m: float
+    failures: tuple[RouteFailure, ...] = ()
+
+
+@dataclass(frozen=True)
+class LiftRoute:
+    operation_id: str
+    waypoints: tuple[RouteWaypoint, ...]
+    transport_hook_height_m: float
+    alternatives: tuple[RouteAlternative, ...]
+    input_sha256: str
+
+
+@dataclass
+class RoutePlanResult:
+    route: LiftRoute | None
+    failures: list[RouteFailure] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

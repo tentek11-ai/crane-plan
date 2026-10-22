@@ -196,6 +196,34 @@ def arc_intersects_polygon_exact(
     return False
 
 
+def sector_intersects_polygon_exact(
+    center: Point,
+    radius: float,
+    start_deg: float,
+    end_deg: float,
+    clockwise: bool,
+    polygon: list[Point],
+) -> bool:
+    """Check the closed area swept by a radial boom during rotation."""
+    from math import cos, radians, sin
+
+    start_angle, end_angle = radians(start_deg), radians(end_deg)
+    start_tip = (center[0] + radius * cos(start_angle), center[1] + radius * sin(start_angle))
+    end_tip = (center[0] + radius * cos(end_angle), center[1] + radius * sin(end_angle))
+    if segment_intersects_polygon_exact(center, start_tip, polygon):
+        return True
+    if segment_intersects_polygon_exact(center, end_tip, polygon):
+        return True
+    if arc_intersects_polygon_exact(center, radius, start_deg, end_deg, clockwise, polygon):
+        return True
+    for point in polygon:
+        if distance(center, point) <= radius + EPS:
+            angle = degrees(atan2(point[1] - center[1], point[0] - center[0])) % 360.0
+            if _angle_on_arc(angle, start_deg, end_deg, clockwise):
+                return True
+    return False
+
+
 def validate_polygon(polygon: list[Point], name: str) -> list[str]:
     issues: list[str] = []
     if len(polygon) < 3:
