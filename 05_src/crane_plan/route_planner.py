@@ -64,9 +64,10 @@ class OtherCraneConstraint:
     jib_height_m: float
     routes: tuple[LiftRoute, ...]
     permitted_sectors: tuple[tuple[float, float], ...]
+    jib_length_m: float = 0.0
 
     def __post_init__(self) -> None:
-        if self.tower_radius_m < 0 or self.jib_height_m <= 0:
+        if self.tower_radius_m < 0 or self.jib_height_m <= 0 or self.jib_length_m < 0:
             raise ValueError("Габариты соседнего крана должны быть положительными")
 
 
@@ -94,7 +95,12 @@ def _active_other_jibs(other: OtherCraneConstraint):
             point=waypoint.point
             _,angle=_polar(point,other.tower_center)
             if _angle_in_sectors(angle,other.permitted_sectors):
-                yield other.tower_center,point
+                jib_tip = (
+                    _point(other.tower_center, other.jib_length_m, angle)
+                    if other.jib_length_m > EPS
+                    else point
+                )
+                yield other.tower_center,jib_tip
 
 
 def _segment_buffer_polygon(start: Point, end: Point, radius: float = 1e-6) -> list[Point]:

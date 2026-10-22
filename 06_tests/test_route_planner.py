@@ -112,6 +112,25 @@ class PolarRoutePlannerTests(unittest.TestCase):
         self.assertIsNone(result.route)
         self.assertTrue(any("K2" in item.message and "стрел" in item.message.lower() for item in result.failures))
 
+    def test_other_crane_collision_uses_full_mounted_jib_beyond_trolley_radius(self):
+        upper = OtherCraneConstraint(
+            "K2", (10, 5), 0.01, 20.5, 2, (other_route((9, 5)),), ((170, 190),), 10.0
+        )
+        lower = OtherCraneConstraint(
+            "K3", (10, -5), 0.01, 20.5, 2, (other_route((9, -5)),), ((170, 190),), 10.0
+        )
+
+        result = plan(
+            polar(5, 89),
+            polar(5, 91),
+            jib=5.0,
+            other_cranes=(upper, lower),
+            settings=RoutePlannerSettings(angle_step_deg=1.0, radius_step_m=0.5, minimum_radius_m=5.0),
+        )
+
+        self.assertIsNone(result.route)
+        self.assertIn(RouteFailureCode.SECOND_CRANE_CONFLICT, {item.code for item in result.failures})
+
     def test_restricting_other_crane_sector_can_release_route(self):
         route=other_route((10,0),(0,0))
         blocked=OtherCraneConstraint("K2",(10,0),2,20.5,2,(route,),((170,190),))

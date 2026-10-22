@@ -1,4 +1,5 @@
 import sys
+import math
 import unittest
 from pathlib import Path
 
@@ -36,6 +37,29 @@ def project(zones):
 
 
 class SOZRGeometryTests(unittest.TestCase):
+    def test_full_turn_sector_keeps_the_whole_admissible_field(self):
+        plan = build_sozr_plan("K1", (0, 0), 5.0, [], [], project([]), (0.0, 360.0))
+
+        self.assertTrue(plan.admissible_contours)
+        centers = [
+            (sum(point[0] for point in cell) / len(cell), sum(point[1] for point in cell) / len(cell))
+            for cell in plan.admissible_contours
+        ]
+        self.assertTrue(any(x < 0 for x, _ in centers))
+        self.assertTrue(any(x > 0 for x, _ in centers))
+
+    def test_wrapped_sector_keeps_cells_on_both_sides_of_zero_degrees(self):
+        plan = build_sozr_plan("K1", (0, 0), 5.0, [], [], project([]), (350.0, 10.0))
+
+        centers = [
+            (sum(point[0] for point in cell) / len(cell), sum(point[1] for point in cell) / len(cell))
+            for cell in plan.admissible_contours
+        ]
+        angles = [math.degrees(math.atan2(y, x)) % 360.0 for x, y in centers]
+        self.assertTrue(any(angle >= 350.0 for angle in angles))
+        self.assertTrue(any(angle <= 10.0 for angle in angles))
+        self.assertTrue(all(angle >= 350.0 or angle <= 10.0 for angle in angles))
+
     def test_bearing_is_clockwise_from_plan_north(self):
         self.assertEqual(bearing_from_north_clockwise((0, 0), (0, 5)), 0.0)
         self.assertEqual(bearing_from_north_clockwise((0, 0), (5, 0)), 90.0)

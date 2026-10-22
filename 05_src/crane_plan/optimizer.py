@@ -378,6 +378,7 @@ def _other_crane_constraint(placement: Placement, routes=()) -> OtherCraneConstr
         JIB_STRUCTURAL_HEIGHT_M,
         tuple(routes),
         sectors,
+        placement.jib_length_m,
     )
 
 

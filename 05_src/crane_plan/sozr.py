@@ -69,6 +69,8 @@ def _prefix(crane_id: str) -> str:
 def _angle_allowed(angle: float, sector: tuple[float, float] | None) -> bool:
     if sector is None:
         return True
+    if abs(sector[1] - sector[0]) >= 360.0 - EPS:
+        return True
     start, end = sector[0] % 360.0, sector[1] % 360.0
     angle %= 360.0
     return start - EPS <= angle <= end + EPS if start <= end else angle >= start - EPS or angle <= end + EPS
