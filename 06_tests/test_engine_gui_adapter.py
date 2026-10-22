@@ -9,7 +9,7 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.engine import SourceKind, adapt_scenario_v21, load_catalog_v3  # noqa: E402
-from crane_plan.models import Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.models import LiftRoute, Load, Placement, ProjectInput, RouteWaypoint, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
 
 
 CATALOG = load_catalog_v3(ROOT / "02_processed_data/cranes/crane_configurations_v3.json")
@@ -88,12 +88,29 @@ class GuiAdapterTests(unittest.TestCase):
         source = adapted.project.operations[0].source
         self.assertEqual((source.x_m, source.y_m), (-15, 0))
 
-    def test_multiple_storage_zones_are_ambiguous(self):
+    def test_multiple_storage_zones_use_store_selected_by_planned_route(self):
+        project = make_project()
+        project.site.storage_zones.append([(1, 1), (2, 1), (2, 2), (1, 2)])
+        scenario = make_scenario()
+        scenario.routes = [
+            LiftRoute(
+                "WP1:storage-2->work-1",
+                (RouteWaypoint(1.5, 1.5, 25.0, "hoist"), RouteWaypoint(25, 0, 25.0, "slew")),
+                25.0,
+                (),
+                "a" * 64,
+            )
+        ]
+        adapted = adapt_scenario_v21(project, scenario, CATALOG, scenario_index=0)
+        self.assertNotIn("LOGISTICS_SOURCE_AMBIGUOUS", [issue.code for issue in adapted.issues])
+        source = adapted.project.operations[0].source
+        self.assertEqual((source.x_m, source.y_m), (1.5, 1.5))
+
+    def test_multiple_storage_zones_without_planned_route_require_selection(self):
         project = make_project()
         project.site.storage_zones.append([(1, 1), (2, 1), (2, 2), (1, 2)])
         adapted = adapt_scenario_v21(project, make_scenario(), CATALOG, scenario_index=0)
-        self.assertIn("LOGISTICS_SOURCE_AMBIGUOUS", [issue.code for issue in adapted.issues])
-        self.assertIsNone(adapted.project)
+        self.assertIn("LOGISTICS_ROUTE_NOT_SELECTED", [issue.code for issue in adapted.issues])
 
     def test_missing_logistics_zone_is_required(self):
         project = make_project()

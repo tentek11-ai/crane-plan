@@ -134,7 +134,7 @@ class EngineIntegrationTests(unittest.TestCase):
         project.site.storage_zones.append([(1, 1), (2, 1), (2, 2), (1, 2)])
         result = verify(project)
         self.assertEqual(result.status, IntegrationStatus.EXPERT_REVIEW_REQUIRED)
-        self.assertTrue(any("LOGISTICS_SOURCE_AMBIGUOUS" in message for message in result.messages))
+        self.assertTrue(any("LOGISTICS_ROUTE_NOT_SELECTED" in message for message in result.messages))
 
     def test_batch_isolates_exception_in_one_scenario(self):
         real = verify(make_project(), make_scenario())

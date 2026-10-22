@@ -54,11 +54,22 @@ def _project_source(project: ProjectInput, locator: str, note: str = "") -> Sour
     return SourceLocator(SourceKind.PROJECT, project.name or "PROJECT", locator, note=note)
 
 
-def _logistics_source(project: ProjectInput) -> tuple[tuple[float, float] | None, AdapterIssue | None]:
+def _logistics_source(
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    work_index: int,
+) -> tuple[tuple[float, float] | None, AdapterIssue | None]:
     if len(project.site.storage_zones) > 1:
+        marker = f"->work-{work_index + 1}"
+        for route in scenario.routes:
+            match = re.search(rf"WP{work_index + 1}:storage-(\d+){re.escape(marker)}$", route.operation_id)
+            if match:
+                storage_index = int(match.group(1)) - 1
+                if 0 <= storage_index < len(project.site.storage_zones):
+                    return polygon_centroid(project.site.storage_zones[storage_index]), None
         return None, AdapterIssue(
-            "LOGISTICS_SOURCE_AMBIGUOUS",
-            "Задано несколько зон складирования; источник перемещения груза необходимо назначить явно.",
+            "LOGISTICS_ROUTE_NOT_SELECTED",
+            f"Для точки подачи {work_index + 1} не выбран безопасный маршрут через одну из зон складирования.",
         )
     if len(project.site.storage_zones) == 1:
         return polygon_centroid(project.site.storage_zones[0]), None
@@ -113,9 +124,12 @@ def adapt_scenario_v21(
     """Convert one legacy scenario without importing or touching Tkinter."""
 
     issues: list[AdapterIssue] = []
-    source_point, logistics_issue = _logistics_source(project)
-    if logistics_issue:
-        issues.append(logistics_issue)
+    source_points: list[tuple[float, float] | None] = []
+    for work_index in range(len(project.work_points)):
+        source_point, logistics_issue = _logistics_source(project, scenario, work_index)
+        source_points.append(source_point)
+        if logistics_issue:
+            issues.append(logistics_issue)
     if len(scenario.placements) != 1:
         issues.append(
             AdapterIssue(
@@ -123,7 +137,7 @@ def adapt_scenario_v21(
                 "Ядро 2.1 первого этапа проверяет только однокрановые варианты.",
             )
         )
-    if source_point is None:
+    if any(source is None for source in source_points):
         return AdaptedScenarioV21(None, (), None, tuple(issues))
 
     project_source = _project_source(project, "Исходные данные проекта")
@@ -132,6 +146,7 @@ def adapt_scenario_v21(
     unassigned_indices = [index for index in active_indices if index not in assigned_indices]
     operations: list[LiftingOperation] = []
     for work_index, point in enumerate(project.work_points):
+        source_point = source_points[work_index]
         load_indices: list[int] = []
         if point.load_index in active_indices:
             load_indices.append(point.load_index)

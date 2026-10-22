@@ -13,6 +13,16 @@ from crane_plan.project_io import load_project, save_project  # noqa: E402
 
 
 class RestrictedZoneModelTests(unittest.TestCase):
+    def test_site_input_normalizes_legacy_polygon_for_runtime_compatibility(self):
+        site = models.SiteInput(
+            boundary=[(0, 0), (10, 0), (10, 10), (0, 10)],
+            building=[(3, 3), (7, 3), (7, 7), (3, 7)],
+            restricted_zones=[[(1, 1), (2, 1), (2, 2), (1, 2)]],
+        )
+        self.assertIsInstance(site.restricted_zones[0], models.RestrictedZone)
+        self.assertEqual(site.restricted_zones[0].kind, models.RestrictedZoneKind.FULL_EXCLUSION)
+        self.assertFalse(site.restricted_zones[0].verified)
+
     def test_zone_model_exposes_typed_validated_fields(self):
         self.assertTrue(hasattr(models, "RestrictedZoneKind"))
         self.assertTrue(hasattr(models, "RestrictedZone"))

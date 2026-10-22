@@ -111,6 +111,24 @@ class SiteInput:
     min_crane_to_building_m: float = 1.0
     max_crane_to_building_m: float = 25.0
 
+    def __post_init__(self) -> None:
+        normalized: list[RestrictedZone] = []
+        for index, zone in enumerate(self.restricted_zones, start=1):
+            if isinstance(zone, RestrictedZone):
+                normalized.append(zone)
+            else:
+                normalized.append(
+                    RestrictedZone(
+                        id=f"runtime-legacy-zone-{index}",
+                        name=f"Опасная зона {index}",
+                        kind=RestrictedZoneKind.FULL_EXCLUSION,
+                        polygon=[tuple(point) for point in zone],
+                        height_m=0.0,
+                        verified=False,
+                    )
+                )
+        self.restricted_zones = normalized
+
 
 @dataclass
 class ProjectInput:
@@ -235,6 +253,26 @@ class RoutePlanResult:
 
 
 @dataclass(frozen=True)
+class LogisticsLeg:
+    operation_id: str
+    source_kind: str
+    source_id: str
+    destination_kind: str
+    destination_id: str
+    source: RouteEndpoint
+    destination: RouteEndpoint
+    load_index: int
+
+
+@dataclass
+class ChainPlanResult:
+    safe: bool
+    routes: list[LiftRoute] = field(default_factory=list)
+    failures: list[RouteFailure] = field(default_factory=list)
+    failed_leg: LogisticsLeg | None = None
+
+
+@dataclass(frozen=True)
 class CraneConfiguration:
     id: str
     model: str
@@ -306,6 +344,8 @@ class ScenarioResult:
     accounted_lifts: int = 0
     crane_work_hours: list[float] = field(default_factory=list)
     selection_audit: list[str] = field(default_factory=list)
+    routes: list[LiftRoute] = field(default_factory=list)
+    route_failures: list[RouteFailure] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return _plain_value(asdict(self))
