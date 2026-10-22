@@ -183,7 +183,16 @@ class ProjectInput:
     warning_acceptances: list[WarningAcceptance] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return _plain_value(asdict(self))
+        result = _plain_value(asdict(self))
+        result["warning_acceptances"] = [
+            {
+                "warning_id": item.warning_id,
+                "input_sha256": item.input_sha256,
+                **({"comment": item.comment} if item.comment else {}),
+            }
+            for item in self.warning_acceptances
+        ]
+        return result
 
 
 class RouteFailureCode(str, Enum):
