@@ -41,7 +41,7 @@ from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_c
 from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
 
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.0.1"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -1429,10 +1429,27 @@ class CranePlanApp(tk.Tk):
         if len(self.section_calibration_points)==2:
             try:
                 p1,p2=self.section_calibration_points; distance=float(self.section_distance_var.get())
+                contour_pixels=(
+                    [self._section_world_to_pixel(point) for point in self.section_building_points]
+                    if self.section_building_points and self.section_origin_px and self.section_m_per_pixel
+                    else []
+                )
                 self.section_m_per_pixel=calibration_m_per_pixel(p1,p2,distance); self.section_origin_px=p1
                 length=math.hypot(p2[0]-p1[0],p2[1]-p1[1]); self.section_axis=((p2[0]-p1[0])/length,(p2[1]-p1[1])/length)
+                if contour_pixels:
+                    self.section_building_points=[self._section_pixel_to_world(point) for point in contour_pixels]
+                    self._normalize_section_building_reference()
+                    self._redraw_section_building_contour()
+                height_sync_note=""
+                try:
+                    pit=float(self.pit_bottom.get().replace(",",".")); parapet=float(self.parapet.get().replace(",","."))
+                    if abs((parapet-pit)-distance)>.5:
+                        self.parapet.set(f"{pit+distance:g}")
+                        height_sync_note=" Отметка верха парапета синхронизирована с выбранной высотой."
+                except (AttributeError,ValueError):
+                    pass
                 self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")
-                self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.")
+                self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.{height_sync_note}")
             except Exception as exc:
                 messagebox.showerror("Ошибка масштаба разреза",str(exc)); self.section_calibration_points.clear()
 

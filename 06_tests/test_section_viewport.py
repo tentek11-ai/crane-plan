@@ -86,6 +86,48 @@ def bare_app():
 
 
 class SectionViewportTests(unittest.TestCase):
+    def test_bottom_top_calibration_updates_manual_parapet_height(self):
+        app = bare_app()
+        app.section_canvas = FakeCanvas()
+        app.section_distance_var = FakeVar("31")
+        app.pit_bottom = FakeVar("0")
+        app.parapet = FakeVar("30")
+
+        app.start_section_calibration()
+        app.on_section_click(SimpleNamespace(x=100, y=600))
+        app.on_section_click(SimpleNamespace(x=100, y=500))
+
+        self.assertEqual(app.parapet.get(), "31")
+
+    def test_recalibration_reprojects_existing_contour_without_moving_it(self):
+        app = bare_app()
+        app.section_canvas = FakeCanvas()
+        app.section_origin_px = (100.0, 600.0)
+        app.section_m_per_pixel = 0.506
+        app.section_axis = (0.0, -1.0)
+        app.section_contour_closed = True
+        app.pit_bottom = FakeVar("0")
+        app.parapet = FakeVar("30")
+        app.section_building_points = [
+            (0.0, 0.0),
+            (-50.6, 0.0),
+            (-50.6, 50.6),
+            (0.0, 50.6),
+        ]
+        original_pixels = [app._section_world_to_pixel(point) for point in app.section_building_points]
+        app.section_distance_var = FakeVar("31")
+
+        app.start_section_calibration()
+        app.on_section_click(SimpleNamespace(x=100, y=600))
+        app.on_section_click(SimpleNamespace(x=100, y=500))
+
+        heights = [height for _, height in app.section_building_points]
+        self.assertAlmostEqual(max(heights) - min(heights), 31.0)
+        recalibrated_pixels = [app._section_world_to_pixel(point) for point in app.section_building_points]
+        for actual, expected in zip(recalibrated_pixels, original_pixels):
+            self.assertAlmostEqual(actual[0], expected[0])
+            self.assertAlmostEqual(actual[1], expected[1])
+
     def test_closing_contour_rebases_its_bottom_without_moving_pdf_overlay(self):
         app = bare_app()
         app.section_canvas = FakeCanvas()
