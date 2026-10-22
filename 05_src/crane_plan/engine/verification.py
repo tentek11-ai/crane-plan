@@ -7,13 +7,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from math import hypot
+from math import atan2, degrees, hypot
 from typing import Mapping
 
 from crane_plan.geometry import (
     circle_inside_polygon,
     distance_to_polygon,
+    arc_intersects_polygon_exact,
     point_in_polygon,
+    sector_intersects_polygon_exact,
+    segment_intersects_polygon_exact,
     segment_intersects_polygon,
 )
 from crane_plan.normative import (
@@ -26,6 +29,7 @@ from .catalog import EPS, CraneConfigurationV3, conservative_capacity_kg, valida
 from .domain import (
     ProjectSolutionV3,
     ProjectV3,
+    RestrictedZoneTypeV3,
     SourceKind,
     SourceLocator,
     validate_project,
@@ -130,6 +134,9 @@ def verify_solution(
     )
 
     operations = {operation.id: operation for operation in project.operations}
+    operation_routes = {
+        (route.operation_id, route.placement_id): route for route in solution.operation_routes
+    }
     for stage_solution in sorted(solution.stages, key=lambda item: item.stage_id):
         placements = {placement.id: placement for placement in stage_solution.placements}
         assignments_by_placement: dict[str, list[str]] = {identifier: [] for identifier in placements}
@@ -188,7 +195,7 @@ def verify_solution(
                 placement.id,
                 project.site.sources,
             )
-            zone_conflict = any(point_in_polygon(point, list(zone)) for zone in project.site.restricted_zones)
+            zone_conflict = any(point_in_polygon(point, list(zone.buffered_polygon)) for zone in project.site.restricted_zones)
             record(
                 "RESTRICTED_ZONE_CLEAR",
                 not zone_conflict,
@@ -285,20 +292,101 @@ def verify_solution(
                         placement.id,
                         operation_sources,
                     )
-                route_conflict = any(
-                    segment_intersects_polygon(source_point, destination_point, list(zone))
-                    for zone in project.site.restricted_zones
-                )
-                record(
-                    "ROUTE_CLEAR",
-                    not route_conflict,
-                    str((source_point, destination_point)),
-                    "outside restricted zones",
-                    "m",
-                    operation.id,
-                    placement.id,
-                    operation_sources + project.site.sources,
-                )
+                route = operation_routes.get((operation.id, placement.id))
+                if route is None:
+                    route_conflict = any(
+                        segment_intersects_polygon(source_point, destination_point, list(zone.buffered_polygon))
+                        for zone in project.site.restricted_zones
+                    )
+                    record(
+                        "ROUTE_CLEAR",
+                        not route_conflict,
+                        str((source_point, destination_point)),
+                        "outside restricted zones",
+                        "m",
+                        operation.id,
+                        placement.id,
+                        operation_sources + project.site.sources,
+                    )
+                else:
+                    route_clear = True
+                    measured = "verified"
+                    first = route.waypoints[0]
+                    last = route.waypoints[-1]
+                    endpoint_tolerance = max(project.route_settings.radius_step_m, 0.05) + EPS
+                    if hypot(first.x_m - source_point[0], first.y_m - source_point[1]) > endpoint_tolerance or hypot(
+                        last.x_m - destination_point[0], last.y_m - destination_point[1]
+                    ) > endpoint_tolerance:
+                        route_clear = False
+                        measured = "route endpoints differ from operation"
+                    for waypoint in route.waypoints:
+                        waypoint_radius = hypot(waypoint.x_m - point[0], waypoint.y_m - point[1])
+                        if (
+                            waypoint_radius > config.jib_length_m + EPS
+                            or conservative_capacity_kg(config, waypoint_radius) + EPS < operation.load.total_kg
+                            or waypoint.hook_height_m > config.max_free_standing_hook_height_m + EPS
+                            or not point_in_polygon((waypoint.x_m, waypoint.y_m), list(project.site.boundary))
+                        ):
+                            route_clear = False
+                            measured = "waypoint violates reach, capacity, height, or site boundary"
+                            break
+                    load_below_hook = operation.load.rigging_height_m + operation.load.height_m
+                    for start, end in zip(route.waypoints, route.waypoints[1:]):
+                        if not route_clear:
+                            break
+                        load_bottom = min(start.hook_height_m, end.hook_height_m) - load_below_hook
+                        start_point = (start.x_m, start.y_m)
+                        end_point = (end.x_m, end.y_m)
+                        start_angle = degrees(atan2(start.y_m - point[1], start.x_m - point[0])) % 360.0
+                        end_angle = degrees(atan2(end.y_m - point[1], end.x_m - point[0])) % 360.0
+                        clockwise = ((start_angle - end_angle) % 360.0) < ((end_angle - start_angle) % 360.0)
+                        for zone in project.site.restricted_zones:
+                            polygon = list(zone.buffered_polygon)
+                            load_active = zone.kind in {
+                                RestrictedZoneTypeV3.LOAD_PROHIBITED,
+                                RestrictedZoneTypeV3.FULL_EXCLUSION,
+                            } or load_bottom + EPS < zone.height_m + project.route_settings.vertical_clearance_m
+                            jib_active = zone.kind is RestrictedZoneTypeV3.FULL_EXCLUSION or (
+                                placement.jib_bottom_m is not None
+                                and placement.jib_bottom_m + EPS
+                                < zone.height_m + project.route_settings.vertical_clearance_m
+                            )
+                            if end.movement == "slew":
+                                load_collision = load_active and arc_intersects_polygon_exact(
+                                    point,
+                                    hypot(start.x_m - point[0], start.y_m - point[1]),
+                                    start_angle,
+                                    end_angle,
+                                    clockwise,
+                                    polygon,
+                                )
+                                jib_collision = jib_active and sector_intersects_polygon_exact(
+                                    point,
+                                    config.jib_length_m,
+                                    start_angle,
+                                    end_angle,
+                                    clockwise,
+                                    polygon,
+                                )
+                            else:
+                                load_collision = load_active and segment_intersects_polygon_exact(
+                                    start_point, end_point, polygon
+                                )
+                                jib_collision = False
+                            if load_collision or jib_collision:
+                                route_clear = False
+                                measured = f"conflict with zone {zone.id}"
+                                break
+                    record(
+                        "ROUTE_EXACT_CLEAR",
+                        route_clear,
+                        measured,
+                        "all route edges exactly verified",
+                        "",
+                        operation.id,
+                        placement.id,
+                        operation_sources + project.site.sources,
+                    )
                 try:
                     danger_offset_m = danger_zone_offset_from_outer_edge(
                         max(operation.source.z_m, operation.destination.z_m, EPS),

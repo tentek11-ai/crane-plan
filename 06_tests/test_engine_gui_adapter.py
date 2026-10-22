@@ -9,6 +9,7 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.engine import SourceKind, adapt_scenario_v21, load_catalog_v3  # noqa: E402
+from crane_plan.engine.domain import RestrictedZoneTypeV3  # noqa: E402
 from crane_plan.models import LiftRoute, Load, Placement, ProjectInput, RouteWaypoint, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
 
 
@@ -65,6 +66,7 @@ class GuiAdapterTests(unittest.TestCase):
         self.assertEqual(adapted.project.site.boundary, ((-80, -80), (80, -80), (80, 80), (-80, 80)))
         self.assertEqual(adapted.project.site.building, ((20, -10), (40, -10), (40, 10), (20, 10)))
         self.assertEqual(adapted.project.site.restricted_zones[0][0], (-60, 30))
+        self.assertEqual(adapted.project.site.restricted_zones[0].kind, RestrictedZoneTypeV3.FULL_EXCLUSION)
         self.assertEqual((adapted.project.site.min_crane_to_building_m, adapted.project.site.max_crane_to_building_m), (1, 25))
         operation = adapted.project.operations[0]
         self.assertEqual(operation.id, "OP-W1-L1")
@@ -105,6 +107,9 @@ class GuiAdapterTests(unittest.TestCase):
         self.assertNotIn("LOGISTICS_SOURCE_AMBIGUOUS", [issue.code for issue in adapted.issues])
         source = adapted.project.operations[0].source
         self.assertEqual((source.x_m, source.y_m), (1.5, 1.5))
+        self.assertEqual(len(adapted.solution.operation_routes), 1)
+        self.assertEqual(adapted.solution.operation_routes[0].operation_id, "OP-W1-L1")
+        self.assertEqual(adapted.solution.operation_routes[0].source_id, "storage-2")
 
     def test_multiple_storage_zones_without_planned_route_require_selection(self):
         project = make_project()

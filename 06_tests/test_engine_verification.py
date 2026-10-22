@@ -14,6 +14,10 @@ from crane_plan.engine.domain import (
     OperationAssignment,
     ProjectSolutionV3,
     ProjectV3,
+    OperationRouteV3,
+    RestrictedZoneTypeV3,
+    RestrictedZoneV3,
+    RouteWaypointV3,
     SiteGeometry,
     SourceKind,
     SourceLocator,
@@ -75,6 +79,40 @@ def make_case() -> tuple[ProjectV3, dict[str, CraneConfigurationV3], ProjectSolu
 
 
 class IndependentVerifierTests(unittest.TestCase):
+    def test_exact_route_verifier_catches_arc_crossing_between_safe_waypoints(self):
+        project, catalog, solution = make_case()
+        source = LiftEndpoint(20.0, -1.7431148549, 0)
+        destination = LiftEndpoint(20.0, 1.7431148549, 20)
+        operation = replace(project.operations[0], source=source, destination=destination)
+        thin_zone = RestrictedZoneV3(
+            "Z1",
+            "Тонкая зона",
+            RestrictedZoneTypeV3.FULL_EXCLUSION,
+            ((19.98, -0.05), (20.02, -0.05), (20.02, 0.05), (19.98, 0.05)),
+            5.0,
+            0.0,
+            ((19.98, -0.05), (20.02, -0.05), (20.02, 0.05), (19.98, 0.05)),
+        )
+        project = replace(project, operations=(operation,), site=replace(project.site, restricted_zones=(thin_zone,)))
+        route = OperationRouteV3(
+            "OP1",
+            "C1",
+            30.0,
+            (
+                RouteWaypointV3(source.x_m, source.y_m, 30.0, "hoist"),
+                RouteWaypointV3(destination.x_m, destination.y_m, 30.0, "slew"),
+            ),
+            "source",
+            "destination",
+        )
+        solution = replace(solution, operation_routes=(route,))
+
+        report = verify_solution(project, catalog, solution)
+
+        self.assertEqual(report.status, VerificationStatus.INVALID)
+        failed = {check.code for check in report.checks if not check.passed}
+        self.assertIn("ROUTE_EXACT_CLEAR", failed)
+
     def test_valid_solution_returns_valid(self):
         project, catalog, solution = make_case()
         report = verify_solution(project, catalog, solution)

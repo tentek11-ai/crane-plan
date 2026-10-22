@@ -8,6 +8,7 @@ import re
 
 from crane_plan.geometry import polygon_centroid
 from crane_plan.models import ProjectInput, ScenarioResult
+from crane_plan.restricted_zones import buffered_zone_polygon
 
 from .catalog import EPS, CraneConfigurationV3
 from .domain import (
@@ -17,8 +18,13 @@ from .domain import (
     LiftingOperation,
     LoadSpec,
     OperationAssignment,
+    OperationRouteV3,
     ProjectSolutionV3,
     ProjectV3,
+    RestrictedZoneTypeV3,
+    RestrictedZoneV3,
+    RoutePlanningSettingsV3,
+    RouteWaypointV3,
     SiteGeometry,
     SourceKind,
     SourceLocator,
@@ -212,7 +218,18 @@ def adapt_scenario_v21(
         site=SiteGeometry(
             boundary=tuple(project.site.boundary),
             building=tuple(project.site.building),
-            restricted_zones=tuple(tuple(zone) for zone in project.site.restricted_zones),
+            restricted_zones=tuple(
+                RestrictedZoneV3(
+                    zone.id,
+                    zone.name,
+                    RestrictedZoneTypeV3(zone.kind.value),
+                    tuple(zone.polygon),
+                    zone.height_m,
+                    zone.horizontal_clearance_m,
+                    tuple(buffered_zone_polygon(zone)),
+                )
+                for zone in project.site.restricted_zones
+            ),
             min_crane_to_building_m=project.site.min_crane_to_building_m,
             max_crane_to_building_m=project.site.max_crane_to_building_m,
             sources=(_project_source(project, "План: границы площадки, здания и запретных зон"),),
@@ -220,6 +237,12 @@ def adapt_scenario_v21(
         operations=tuple(operations),
         normative_profile_id="RF-2026",
         catalog_version="3.0.0-2026-10-20",
+        route_settings=RoutePlanningSettingsV3(
+            project.route_angle_step_deg,
+            project.route_radius_step_m,
+            project.vertical_clearance_m,
+            "SOZR-1.0",
+        ),
     )
 
     if len(scenario.placements) != 1:
@@ -252,11 +275,52 @@ def adapt_scenario_v21(
         legacy_placement.x,
         legacy_placement.y,
         protective_measures,
+        legacy_placement.jib_level_m
+        if legacy_placement.jib_level_m is not None
+        else (legacy_placement.accepted_crane_height_m or configuration.max_free_standing_hook_height_m) - 2.0,
     )
     assignments = tuple(OperationAssignment(operation.id, placement_id) for operation in operations)
+    operation_routes: list[OperationRouteV3] = []
+    for operation in operations:
+        match = re.match(r"OP-W(\d+)-L\d+", operation.id)
+        if not match:
+            continue
+        work_number = int(match.group(1))
+        selected = next(
+            (
+                route
+                for route in scenario.routes
+                if route.operation_id.startswith(f"WP{work_number}:")
+                and route.operation_id.endswith(f"->work-{work_number}")
+            ),
+            None,
+        )
+        if selected is None:
+            continue
+        route_name = selected.operation_id.split(":", 1)[1]
+        source_id, destination_id = route_name.split("->", 1)
+        operation_routes.append(
+            OperationRouteV3(
+                operation.id,
+                placement_id,
+                selected.transport_hook_height_m,
+                tuple(
+                    RouteWaypointV3(
+                        waypoint.x,
+                        waypoint.y,
+                        waypoint.hook_height_m,
+                        waypoint.movement,
+                    )
+                    for waypoint in selected.waypoints
+                ),
+                source_id,
+                destination_id,
+            )
+        )
     solution = ProjectSolutionV3(
         project_v3.project_id,
         (StageSolutionV3("MAIN_STAGE", (placement_v3,), assignments),),
+        tuple(operation_routes),
     )
     conditions = (conditional_message,) if conditional_message else ()
     return AdaptedScenarioV21(project_v3, (configuration,), solution, tuple(issues), conditions)

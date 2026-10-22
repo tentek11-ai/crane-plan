@@ -16,6 +16,9 @@ from crane_plan.engine.domain import (
     LoadSpec,
     ProjectSolutionV3,
     ProjectV3,
+    RestrictedZoneTypeV3,
+    RestrictedZoneV3,
+    RoutePlanningSettingsV3,
     SiteGeometry,
     SourceKind,
     SourceLocator,
@@ -97,6 +100,28 @@ class ProtocolTests(unittest.TestCase):
         changed_load = replace(project.operations[0].load, load_kg=1001)
         changed_project = replace(project, operations=(replace(project.operations[0], load=changed_load),))
         self.assertNotEqual(make_protocol().input_sha256, make_protocol(changed_project).input_sha256)
+
+    def test_zone_height_and_route_grid_settings_change_input_hash(self):
+        project, _, _ = make_inputs()
+        polygon = ((2.0, -1.0), (3.0, -1.0), (3.0, 1.0), (2.0, 1.0))
+        zone = RestrictedZoneV3(
+            "Z1",
+            "Высотное препятствие",
+            RestrictedZoneTypeV3.HEIGHT_OBSTACLE,
+            polygon,
+            5.0,
+            0.0,
+            polygon,
+        )
+        with_zone = replace(project, site=replace(project.site, restricted_zones=(zone,)))
+        higher = replace(with_zone, site=replace(with_zone.site, restricted_zones=(replace(zone, height_m=6.0),)))
+        finer = replace(
+            with_zone,
+            route_settings=RoutePlanningSettingsV3(0.5, 0.25, 3.0, "SOZR-1.0"),
+        )
+
+        self.assertNotEqual(make_protocol(with_zone).input_sha256, make_protocol(higher).input_sha256)
+        self.assertNotEqual(make_protocol(with_zone).input_sha256, make_protocol(finer).input_sha256)
 
     def test_algorithm_normative_and_catalog_versions_are_mandatory(self):
         project, catalog, evaluations = make_inputs()
