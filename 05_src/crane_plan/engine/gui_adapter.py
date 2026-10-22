@@ -141,13 +141,6 @@ def adapt_scenario_v21(
         source_points.append(source_point)
         if logistics_issue:
             issues.append(logistics_issue)
-    if len(scenario.placements) != 1:
-        issues.append(
-            AdapterIssue(
-                "MULTI_CRANE_NOT_SUPPORTED",
-                "Ядро 2.1 первого этапа проверяет только однокрановые варианты.",
-            )
-        )
     if any(source is None for source in source_points):
         return AdaptedScenarioV21(None, (), None, tuple(issues))
 
@@ -250,47 +243,71 @@ def adapt_scenario_v21(
         ),
     )
 
-    if len(scenario.placements) != 1:
-        return AdaptedScenarioV21(project_v3, (), None, tuple(issues))
-    legacy_placement = scenario.placements[0]
-    configuration, config_issue, conditional_message = _configuration_for_placement(
-        legacy_placement.crane_id,
-        legacy_placement.jib_length_m,
-        catalog,
-    )
-    if config_issue:
-        issues.append(config_issue)
-        return AdaptedScenarioV21(project_v3, (), None, tuple(issues))
-    if legacy_placement.tie_in_levels_m or (
-        legacy_placement.accepted_crane_height_m
-        and legacy_placement.accepted_crane_height_m > configuration.max_free_standing_hook_height_m + EPS
-    ):
-        issues.append(
-            AdapterIssue(
-                "TIE_INS_NOT_VERIFIED",
-                "Пристёжки и высота выше свободностоящей конфигурации требуют экспертной проверки.",
-            )
-        )
-    placement_id = f"SCENARIO-{scenario_index + 1}-CRANE-1"
     protective_measures = ("PROTECTIVE_SCREEN",) if project.protective_screen_possible else ()
-    placement_v3 = CranePlacementV3(
-        placement_id,
-        "MAIN_STAGE",
-        configuration.id,
-        legacy_placement.x,
-        legacy_placement.y,
-        protective_measures,
-        legacy_placement.jib_level_m
-        if legacy_placement.jib_level_m is not None
-        else (legacy_placement.accepted_crane_height_m or configuration.max_free_standing_hook_height_m) - 2.0,
-    )
-    assignments = tuple(OperationAssignment(operation.id, placement_id) for operation in operations)
+    placement_rows: list[CranePlacementV3] = []
+    configurations: dict[str, CraneConfigurationV3] = {}
+    work_to_placement: dict[int, str] = {}
+    conditional_messages: list[str] = []
+    for placement_index, legacy_placement in enumerate(scenario.placements, start=1):
+        configuration, config_issue, conditional_message = _configuration_for_placement(
+            legacy_placement.crane_id,
+            legacy_placement.jib_length_m,
+            catalog,
+        )
+        if config_issue:
+            issues.append(config_issue)
+            continue
+        configurations[configuration.id] = configuration
+        if conditional_message:
+            conditional_messages.append(conditional_message)
+        if legacy_placement.tie_in_levels_m or (
+            legacy_placement.accepted_crane_height_m
+            and legacy_placement.accepted_crane_height_m > configuration.max_free_standing_hook_height_m + EPS
+        ):
+            issues.append(
+                AdapterIssue(
+                    "TIE_INS_NOT_VERIFIED",
+                    f"Кран {placement_index}: пристёжки и высота выше свободностоящей конфигурации требуют экспертной проверки.",
+                )
+            )
+        placement_id = f"SCENARIO-{scenario_index + 1}-CRANE-{placement_index}"
+        placement_rows.append(CranePlacementV3(
+            placement_id,
+            "MAIN_STAGE",
+            configuration.id,
+            legacy_placement.x,
+            legacy_placement.y,
+            protective_measures,
+            legacy_placement.jib_level_m
+            if legacy_placement.jib_level_m is not None
+            else (legacy_placement.accepted_crane_height_m or configuration.max_free_standing_hook_height_m) - 2.0,
+        ))
+        for work_index in legacy_placement.assigned_work_points:
+            if work_index in work_to_placement:
+                issues.append(AdapterIssue("WORK_POINT_ASSIGNED_TWICE", f"Точка подачи {work_index + 1} назначена двум кранам."))
+            else:
+                work_to_placement[work_index] = placement_id
+    if not placement_rows:
+        return AdaptedScenarioV21(project_v3, tuple(configurations.values()), None, tuple(issues))
+    assignments_list: list[OperationAssignment] = []
+    for operation in operations:
+        match = re.match(r"OP-W(\d+)-L\d+", operation.id)
+        work_index = int(match.group(1)) - 1 if match else -1
+        placement_id = work_to_placement.get(work_index)
+        if placement_id is None:
+            issues.append(AdapterIssue("WORK_POINT_NOT_ASSIGNED", f"Точка подачи {work_index + 1} не назначена ни одному крану."))
+            continue
+        assignments_list.append(OperationAssignment(operation.id, placement_id))
+    assignments = tuple(assignments_list)
     operation_routes: list[OperationRouteV3] = []
     for operation in operations:
         match = re.match(r"OP-W(\d+)-L\d+", operation.id)
         if not match:
             continue
         work_number = int(match.group(1))
+        placement_id = work_to_placement.get(work_number - 1)
+        if placement_id is None:
+            continue
         selected = next(
             (
                 route
@@ -330,8 +347,13 @@ def adapt_scenario_v21(
         )
     solution = ProjectSolutionV3(
         project_v3.project_id,
-        (StageSolutionV3("MAIN_STAGE", (placement_v3,), assignments),),
+        (StageSolutionV3("MAIN_STAGE", tuple(placement_rows), assignments),),
         tuple(operation_routes),
     )
-    conditions = (conditional_message,) if conditional_message else ()
-    return AdaptedScenarioV21(project_v3, (configuration,), solution, tuple(issues), conditions)
+    return AdaptedScenarioV21(
+        project_v3,
+        tuple(configurations[key] for key in sorted(configurations)),
+        solution,
+        tuple(issues),
+        tuple(conditional_messages),
+    )

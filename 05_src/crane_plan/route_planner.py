@@ -12,11 +12,15 @@ from typing import Callable, Sequence
 from .geometry import (
     EPS,
     arc_intersects_polygon_exact,
+    arc_inside_polygon_with_clearance,
     distance_point_to_segment,
+    distance_arc_to_segment,
+    distance_segment_to_segment,
     distance_to_polygon,
     point_in_polygon,
     sector_intersects_polygon_exact,
     segment_intersects_polygon_exact,
+    segment_inside_polygon_with_clearance,
     segments_intersect,
 )
 from .models import (
@@ -31,6 +35,7 @@ from .models import (
     RoutePlanResult,
     RouteWaypoint,
 )
+from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 from .restricted_zones import buffered_zone_polygon, jib_may_overfly, load_may_overfly
 
 
@@ -90,6 +95,27 @@ def _active_other_jibs(other: OtherCraneConstraint):
             _,angle=_polar(point,other.tower_center)
             if _angle_in_sectors(angle,other.permitted_sectors):
                 yield other.tower_center,point
+
+
+def _segment_buffer_polygon(start: Point, end: Point, radius: float = 1e-6) -> list[Point]:
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length = hypot(dx, dy)
+    if length <= EPS:
+        return [
+            (start[0] - radius, start[1] - radius), (start[0] + radius, start[1] - radius),
+            (start[0] + radius, start[1] + radius), (start[0] - radius, start[1] + radius),
+        ]
+    nx, ny = -dy / length * radius, dx / length * radius
+    return [(start[0] + nx, start[1] + ny), (end[0] + nx, end[1] + ny),
+            (end[0] - nx, end[1] - ny), (start[0] - nx, start[1] - ny)]
+
+
+def _circle_polygon(center: Point, radius: float, sides: int = 48) -> list[Point]:
+    effective = max(radius, 1e-6)
+    return [
+        (center[0] + effective * cos(2 * pi * index / sides), center[1] + effective * sin(2 * pi * index / sides))
+        for index in range(sides)
+    ]
 
 
 def _polar(point: Point, origin: Point) -> tuple[float, float]:
@@ -174,7 +200,8 @@ def plan_lift_route(
         failure = RouteFailure(RouteFailureCode.DESTINATION_BLOCKED, "Точка подачи находится за максимальным вылетом")
         return RoutePlanResult(None, [failure])
 
-    angles = _axis(settings.angle_step_deg, 360.0 - settings.angle_step_deg, (source_angle, destination_angle))
+    angles = _axis(settings.angle_step_deg, 360.0 - settings.angle_step_deg, ())
+    angles = sorted(set(angles + [round(source_angle, 9), round(destination_angle, 9)]))
     radii = _axis(settings.radius_step_m, jib_length_m, (source_radius, destination_radius), settings.minimum_radius_m)
     heights = _transport_heights(load, source, destination, project, settings, max_hook_height_m)
     if not heights:
@@ -193,6 +220,12 @@ def plan_lift_route(
 
     for hook_height in heights:
         load_bottom = hook_height - load.rigging_height_m - load.height_m
+        try:
+            danger_offset = danger_zone_offset_from_outer_edge(
+                max(source.level_m, destination.level_m, EPS), load.largest_dimension_m
+            )
+        except NormativeInputError as error:
+            return RoutePlanResult(None, [RouteFailure(RouteFailureCode.SITE_BOUNDARY, str(error))])
         state_cache: dict[tuple[int, int], bool] = {}
         clearance_cache: dict[tuple[int, int], float] = {}
 
@@ -214,7 +247,10 @@ def plan_lift_route(
                 )
                 state_cache[node] = False
                 return False
-            if not point_in_polygon(load_point, project.site.boundary, include_boundary=True):
+            if not point_in_polygon(load_point, project.site.boundary, include_boundary=True) or (
+                not project.protective_screen_possible
+                and distance_to_polygon(load_point, project.site.boundary) + EPS < danger_offset
+            ):
                 failures_seen.setdefault(
                     RouteFailureCode.SITE_BOUNDARY,
                     RouteFailure(RouteFailureCode.SITE_BOUNDARY, "Траектория выходит за границу стройплощадки"),
@@ -305,12 +341,76 @@ def plan_lift_route(
             if ai == aj:
                 start_point = _point(crane_point, radii[ri], angles[ai])
                 end_point = _point(crane_point, radii[rj], angles[ai])
+                if not project.protective_screen_possible and not segment_inside_polygon_with_clearance(
+                    start_point, end_point, project.site.boundary, danger_offset
+                ):
+                    failures_seen.setdefault(
+                        RouteFailureCode.SITE_BOUNDARY,
+                        RouteFailure(RouteFailureCode.SITE_BOUNDARY, "Нормативная опасная зона груза выходит за границу стройплощадки", required_m=danger_offset),
+                    )
+                    exact_reject = True
+                    return False
+                load_radius = max(load.length_m, load.width_m) / 2.0
+                load_height = load.height_m
+                for other in other_cranes:
+                    if _vertical_conflict(load_bottom, load_height, other.jib_level_m, other.jib_height_m):
+                        for other_start, other_end in _active_other_jibs(other):
+                            if distance_segment_to_segment(start_point, end_point, other_start, other_end) <= load_radius + EPS:
+                                failures_seen.setdefault(
+                                    RouteFailureCode.SECOND_CRANE_CONFLICT,
+                                    RouteFailure(RouteFailureCode.SECOND_CRANE_CONFLICT, f"Конфликт груз–стрела с {other.crane_id} на участке маршрута", zone_id=other.crane_id),
+                                )
+                                exact_reject = True
+                                return False
                 for zone in project.site.restricted_zones:
                     if not load_may_overfly(zone, height_bottom, settings.vertical_clearance_m) and segment_intersects_polygon_exact(start_point, end_point, buffered_zone_polygon(zone)):
                         exact_reject = True
                         return False
                 return True
             clockwise = (angles[ai] - angles[aj]) % 360.0 < (angles[aj] - angles[ai]) % 360.0
+            if not project.protective_screen_possible and not arc_inside_polygon_with_clearance(
+                crane_point, radii[ri], angles[ai], angles[aj], clockwise,
+                project.site.boundary, danger_offset,
+            ):
+                failures_seen.setdefault(
+                    RouteFailureCode.SITE_BOUNDARY,
+                    RouteFailure(RouteFailureCode.SITE_BOUNDARY, "Нормативная опасная зона груза выходит за границу стройплощадки", required_m=danger_offset),
+                )
+                exact_reject = True
+                return False
+            load_radius = max(load.length_m, load.width_m) / 2.0
+            load_height = load.height_m
+            for other in other_cranes:
+                if sector_intersects_polygon_exact(
+                    crane_point, jib_length_m, angles[ai], angles[aj], clockwise,
+                    _circle_polygon(other.tower_center, other.tower_radius_m),
+                ):
+                    failures_seen.setdefault(
+                        RouteFailureCode.SECOND_CRANE_CONFLICT,
+                        RouteFailure(RouteFailureCode.SECOND_CRANE_CONFLICT, f"Конфликт башня–стрела с {other.crane_id} на секторе поворота", zone_id=other.crane_id),
+                    )
+                    exact_reject = True
+                    return False
+                for other_start, other_end in _active_other_jibs(other):
+                    if _vertical_conflict(jib_bottom_m, 2.0, other.jib_level_m, other.jib_height_m) and sector_intersects_polygon_exact(
+                        crane_point, jib_length_m, angles[ai], angles[aj], clockwise,
+                        _segment_buffer_polygon(other_start, other_end),
+                    ):
+                        failures_seen.setdefault(
+                            RouteFailureCode.SECOND_CRANE_CONFLICT,
+                            RouteFailure(RouteFailureCode.SECOND_CRANE_CONFLICT, f"Конфликт стрела–стрела с {other.crane_id} на секторе поворота", zone_id=other.crane_id),
+                        )
+                        exact_reject = True
+                        return False
+                    if _vertical_conflict(load_bottom, load_height, other.jib_level_m, other.jib_height_m) and distance_arc_to_segment(
+                        crane_point, radii[ri], angles[ai], angles[aj], clockwise, other_start, other_end
+                    ) <= load_radius + EPS:
+                        failures_seen.setdefault(
+                            RouteFailureCode.SECOND_CRANE_CONFLICT,
+                            RouteFailure(RouteFailureCode.SECOND_CRANE_CONFLICT, f"Конфликт груз–стрела с {other.crane_id} на дуге маршрута", zone_id=other.crane_id),
+                        )
+                        exact_reject = True
+                        return False
             for zone in project.site.restricted_zones:
                 polygon = buffered_zone_polygon(zone)
                 if not load_may_overfly(zone, height_bottom, settings.vertical_clearance_m) and arc_intersects_polygon_exact(

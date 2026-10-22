@@ -57,6 +57,27 @@ class ZoneEditorFormTests(unittest.TestCase):
         self.assertFalse(edited.verified)
         self.assertEqual(edited.source_refs, ["source.pdf"])
 
+    def test_migrated_zone_can_be_explicitly_confirmed(self):
+        initial = RestrictedZone(
+            id="zone-migrated",
+            name="Старая зона",
+            kind=RestrictedZoneKind.FULL_EXCLUSION,
+            polygon=POLYGON,
+            height_m=0.0,
+            verified=False,
+        )
+        confirmed = zone_from_form(
+            POLYGON,
+            name="Проверенная зона",
+            kind_value=RestrictedZoneKind.FULL_EXCLUSION.value,
+            height_text="6",
+            clearance_text="1",
+            note="",
+            initial=initial,
+            verified=True,
+        )
+        self.assertTrue(confirmed.verified)
+
     def test_required_and_numeric_fields_are_validated(self):
         cases = (
             ({"name": "", "kind_value": "FULL_EXCLUSION", "height_text": "0", "clearance_text": "0"}, "назван"),

@@ -71,6 +71,25 @@ def other_route(*points):
 
 
 class PolarRoutePlannerTests(unittest.TestCase):
+    def test_non_grid_bearing_near_360_is_inserted_into_cyclic_axis(self):
+        result = plan(polar(5, 359.5), polar(5, 0.5))
+        self.assertIsNotNone(result.route)
+
+    def test_normative_danger_envelope_must_remain_inside_site_along_route(self):
+        result = plan((-5, 19), (5, 19), jib=20.0)
+        self.assertIsNone(result.route)
+        self.assertIn(RouteFailureCode.SITE_BOUNDARY, {item.code for item in result.failures})
+
+    def test_other_tower_between_safe_angular_nodes_is_rejected_continuously(self):
+        other = OtherCraneConstraint("K2", polar(4, 0.5), 0.01, 30, 2, (), ())
+        opposite = OtherCraneConstraint("K3", polar(4, 180.5), 0.01, 30, 2, (), ())
+        result = plan(
+            polar(5, 0), polar(5, 1), jib=5.0, other_cranes=(other, opposite),
+            settings=RoutePlannerSettings(angle_step_deg=1.0, radius_step_m=0.5, minimum_radius_m=5.0),
+        )
+        self.assertIsNone(result.route)
+        self.assertIn(RouteFailureCode.SECOND_CRANE_CONFLICT, {item.code for item in result.failures})
+
     def test_tower_jib_conflict_is_reported_with_other_crane_id(self):
         other=OtherCraneConstraint("K2",(1,0),2,30,2,(),())
         result=plan((5,0),(0,5),other_cranes=(other,))

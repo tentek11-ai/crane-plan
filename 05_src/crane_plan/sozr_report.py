@@ -104,6 +104,8 @@ def draw_sozr_sheet(canvas, project: ProjectInput, placement: Placement, sozr_pl
     def transform(point):
         return (drawing[0]+(point[0]-min_x)*scale,drawing[1]+(point[1]-min_y)*scale)
     cx,cy=transform((sozr_plan.crane_x,sozr_plan.crane_y)); edge,_=transform((sozr_plan.crane_x+sozr_plan.technical_radius_m,sozr_plan.crane_y))
+    for contour in sozr_plan.admissible_contours:
+        _polygon(canvas,contour,transform,colors.HexColor("#7EC8E3"),True)
     canvas.setStrokeColor(colors.HexColor("#4F81BD")); canvas.setLineWidth(1); canvas.setDash(6,3); canvas.circle(cx,cy,abs(edge-cx),stroke=1,fill=0); canvas.setDash()
     canvas.setFillColor(colors.HexColor("#17365D")); canvas.circle(cx,cy,2*mm,stroke=1,fill=1); canvas.setFont(font,7); canvas.drawString(cx+3*mm,cy+3*mm,sozr_plan.crane_id)
     for contour in sozr_plan.permanent_contours: _polygon(canvas,contour.points,transform,colors.HexColor("#C00000"),True)

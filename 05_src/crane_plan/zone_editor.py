@@ -46,6 +46,7 @@ def zone_from_form(
     clearance_text: str,
     note: str,
     initial: RestrictedZone | None = None,
+    verified: bool | None = None,
 ) -> RestrictedZone:
     """Validate form strings and build a domain object without requiring Tk."""
     clean_name = name.strip()
@@ -65,7 +66,7 @@ def zone_from_form(
         height_m=height,
         horizontal_clearance_m=clearance,
         note=note.strip(),
-        verified=initial.verified if initial else True,
+        verified=(initial.verified if initial else True) if verified is None else bool(verified),
         source_refs=list(initial.source_refs) if initial else [],
     )
 
@@ -86,6 +87,7 @@ def edit_restricted_zone(
     kind_var = tk.StringVar(value=ZONE_KIND_LABELS[default_kind])
     height_var = tk.StringVar(value=f"{initial.height_m:g}" if initial else "0")
     clearance_var = tk.StringVar(value=f"{initial.horizontal_clearance_m:g}" if initial else "0")
+    verified_var = tk.BooleanVar(value=initial.verified if initial else True)
     result = ZoneEditorResult(None, True)
 
     fields = (
@@ -106,6 +108,11 @@ def edit_restricted_zone(
     note_widget.grid(row=4, column=1, sticky="ew", padx=10, pady=5)
     if initial:
         note_widget.insert("1.0", initial.note)
+    ttk.Checkbutton(
+        dialog,
+        text="Тип, границы и высота зоны проверены по исходным данным",
+        variable=verified_var,
+    ).grid(row=5, column=0, columnspan=2, sticky="w", padx=10, pady=5)
 
     def save() -> None:
         nonlocal result
@@ -115,6 +122,7 @@ def edit_restricted_zone(
                 name=name_var.get(), kind_value=kind_var.get(),
                 height_text=height_var.get(), clearance_text=clearance_var.get(),
                 note=note_widget.get("1.0", "end-1c"), initial=initial,
+                verified=verified_var.get(),
             )
         except ValueError as error:
             messagebox.showerror("Ошибка карточки зоны", str(error), parent=dialog)
@@ -123,7 +131,7 @@ def edit_restricted_zone(
         dialog.destroy()
 
     buttons = ttk.Frame(dialog)
-    buttons.grid(row=5, column=0, columnspan=2, sticky="e", padx=10, pady=10)
+    buttons.grid(row=6, column=0, columnspan=2, sticky="e", padx=10, pady=10)
     ttk.Button(buttons, text="Отмена", command=dialog.destroy).pack(side="right", padx=4)
     ttk.Button(buttons, text="Сохранить", command=save).pack(side="right", padx=4)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)

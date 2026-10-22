@@ -35,6 +35,13 @@ def zone(kind=RestrictedZoneKind.HEIGHT_OBSTACLE, **overrides):
 
 
 class RestrictedZoneRulesTests(unittest.TestCase):
+    def test_unverified_migrated_zone_is_a_blocking_validation_issue(self):
+        zone = RestrictedZone(
+            "legacy", "Непроверенная зона", RestrictedZoneKind.FULL_EXCLUSION,
+            [(0, 0), (4, 0), (4, 4), (0, 4)], 0.0, verified=False,
+        )
+        self.assertTrue(any("подтверд" in item.lower() for item in validate_zone(zone)))
+
     def test_height_threshold_is_inclusive_at_exactly_three_metres(self):
         obstacle = zone()
         for actual, allowed in ((12.999, False), (13.0, True), (13.001, True)):

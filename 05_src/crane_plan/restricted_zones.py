@@ -8,6 +8,8 @@ from .models import Point, RestrictedZone, RestrictedZoneKind
 
 def validate_zone(zone: RestrictedZone) -> list[str]:
     issues = validate_polygon(zone.polygon, zone.name or "Опасная зона")
+    if not zone.verified:
+        issues.append(f"{zone.name or 'Опасная зона'}: подтвердите тип, высоту и границы после миграции старого проекта")
     if zone.height_m < 0:
         issues.append(f"{zone.name}: высота не может быть отрицательной")
     if zone.horizontal_clearance_m < 0:

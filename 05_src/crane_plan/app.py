@@ -7,7 +7,7 @@ import hashlib
 import math
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,7 +33,7 @@ from .models import Load, ProjectInput, RestrictedZone, RestrictedZoneKind, Site
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
-from .recalculation import CalculationState, RecalculationCoordinator, accept_warning
+from .recalculation import CalculationState, RecalculationCoordinator, accept_warning, current_warning_acceptances
 from .report import generate_report
 from .restricted_zones import validate_zone
 from .sozr_canvas import build_sozr_canvas_primitives, draw_sozr_canvas
@@ -1097,7 +1097,7 @@ class CranePlanApp(tk.Tk):
             RestrictedZoneKind.LOAD_PROHIBITED:"gray25",
             RestrictedZoneKind.HEIGHT_OBSTACLE:"gray50",
         }[zone.kind]
-        fill=color if zone.kind is not RestrictedZoneKind.FULL_EXCLUSION else ""
+        fill=color
         tag=f"draw_restricted_{index}"
         self.canvas.create_polygon(
             *coords,outline=color,fill=fill,stipple=stipple,width=4 if selected else 2,
@@ -1105,8 +1105,7 @@ class CranePlanApp(tk.Tk):
         )
         cx=sum(point[0] for point in pixels)/len(pixels); cy=sum(point[1] for point in pixels)/len(pixels)
         label=zone.name
-        if zone.kind is RestrictedZoneKind.HEIGHT_OBSTACLE:
-            label+=f"\nH={zone.height_m:g} м"
+        label+=f"\nH={zone.height_m:g} м"
         self.canvas.create_text(cx,cy,text=label,fill=color,justify="center",tags=("markup",tag))
 
     def _refresh_zone_table(self) -> None:
@@ -1692,6 +1691,9 @@ class CranePlanApp(tk.Tk):
             self.results.delete("1.0","end")
             self.results.insert("end",f"Расчёт не выполнен: {result}")
             return
+        current_hash=hashlib.sha256(self._project_snapshot(result.project).encode("utf-8")).hexdigest()
+        self.warning_acceptances=current_warning_acceptances(self.warning_acceptances,current_hash)
+        result.project.warning_acceptances=list(self.warning_acceptances)
         self.scenarios=result.scenarios; self.scenario_verifications=result.verifications
         self.calculation_input_snapshot=self._project_snapshot(result.project)
         self.report_page_order=None; self.report_excluded_pages.clear()
@@ -1722,14 +1724,43 @@ class CranePlanApp(tk.Tk):
         if not warnings:
             messagebox.showinfo("Предупреждения","У выбранного варианта нет предупреждений, которые можно принять.")
             return
-        warning=warnings[0]
+        warning_index=0
+        if len(warnings)>1:
+            lines="\n".join(f"{number}. {text}" for number,text in enumerate(warnings,1))
+            selected=simpledialog.askinteger(
+                "Выбор предупреждения",f"Выберите предупреждение:\n\n{lines}",
+                parent=self,minvalue=1,maxvalue=len(warnings),
+            )
+            if selected is None:return
+            warning_index=selected-1
+        warning=warnings[warning_index]
         snapshot=self.calculation_input_snapshot or ""
         input_hash=hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
         warning_id=hashlib.sha256(warning.encode("utf-8")).hexdigest()[:16]
         comment=simpledialog.askstring("Принятие предупреждения",f"{warning}\n\nКомментарий (необязательно):",parent=self)
         if comment is None:return
         self.warning_acceptances=accept_warning(self.warning_acceptances,warning_id,input_hash,severity="warning",comment=comment)
-        self.status.set("Предупреждение принято для текущей ревизии исходных данных.")
+        acceptance_rows=tuple((item.warning_id,item.input_sha256,item.comment) for item in current_warning_acceptances(self.warning_acceptances,input_hash))
+        if index<len(self.scenario_verifications):
+            verification=self.scenario_verifications[index]
+            protocol=replace(verification.protocol,warning_acceptances=acceptance_rows) if verification.protocol else None
+            engine_result=replace(verification.engine_result,protocol=protocol) if verification.engine_result else None
+            self.scenario_verifications[index]=replace(
+                verification,status=IntegrationStatus.EXPERT_REVIEW_REQUIRED,release_allowed=True,
+                messages=verification.messages+(f"WARNING_ACCEPTED: {warning_id}",),
+                engine_result=engine_result,protocol=protocol,
+            )
+            choices=tuple(
+                f"Вариант {number + 1} — {item.status.value}"
+                for number,item in enumerate(self.scenario_verifications)
+            )
+            self.release_variant_combo.configure(values=choices)
+            self.selected_release_index=index
+            self.release_variant_var.set(choices[index])
+            self._draw_selected_sozr()
+            if "calculation_state_var" in self.__dict__:
+                self.calculation_state_var.set("Требуется экспертная проверка принятого предупреждения")
+        self.status.set("Предупреждение принято для текущей ревизии; выпуск требует экспертной проверки.")
 
     def _reset_calculation_results(self) -> None:
         self.scenarios = []
@@ -1985,6 +2016,8 @@ class CranePlanApp(tk.Tk):
             project.section_m_per_pixel=self.section_m_per_pixel
         project.organization=self.organization.get().strip(); project.project_code=self.project_code.get().strip()
         project.project_stage=self.project_stage.get().strip() or "ППРк"; project.checked_by=self.checked_by.get().strip(); project.approved_by=self.approved_by.get().strip()
+        input_hash=hashlib.sha256(self._project_snapshot(project).encode("utf-8")).hexdigest()
+        project.warning_acceptances=current_warning_acceptances(self.warning_acceptances,input_hash)
         return project
 
     def run_calculation(self):
@@ -2076,7 +2109,11 @@ class CranePlanApp(tk.Tk):
             verification=self.scenario_verifications[selected_index]
             report_scenario=scenario_for_report(self.scenarios[selected_index],verification)
             document_status={
-                IntegrationStatus.EXPERT_REVIEW_REQUIRED:"НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
+                IntegrationStatus.EXPERT_REVIEW_REQUIRED:(
+                    "ПРЕДУПРЕЖДЕНИЕ ПРИНЯТО — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
+                    if verification.release_allowed else
+                    "НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
+                ),
                 IntegrationStatus.REJECTED:"НЕ ДЛЯ ВЫПУСКА — ВАРИАНТ ОТКЛОНЁН",
             }.get(verification.status)
             project=self._project()

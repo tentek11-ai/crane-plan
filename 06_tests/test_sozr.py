@@ -66,6 +66,9 @@ class SOZRGeometryTests(unittest.TestCase):
         self.assertEqual({point.restriction_class for point in full_points}, {SOZRRestrictionClass.PERMANENT})
         self.assertEqual({point.restriction_class for point in height_points}, {SOZRRestrictionClass.CONDITIONAL})
         self.assertTrue(any(abs(point.radius_m - 5.0) < 1e-6 for point in height_points))
+        self.assertTrue(plan.admissible_contours)
+        self.assertTrue(all((x * x + y * y) ** 0.5 <= 5.0 + 1e-9 for cell in plan.admissible_contours for x, y in cell))
+        self.assertFalse(any(0 <= x <= 1 and 2 <= y <= 4 for cell in plan.admissible_contours for x, y in cell))
 
     def test_points_are_numbered_clockwise_with_stable_radius_tie_break(self):
         zone = RestrictedZone(

@@ -798,6 +798,8 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                     project.site.restricted_zones,
                     planned.routes,
                     project,
+                    (placement.allowed_sector_start_deg, placement.allowed_sector_end_deg)
+                    if placement.allowed_sector_start_deg is not None and placement.allowed_sector_end_deg is not None else None,
                 )
                 placement=replace(
                     placement,
@@ -847,13 +849,17 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             pa = replace(
                 pa,
                 sozr_plan=build_sozr_plan(
-                    "K1", (pa.x, pa.y), pa.jib_length_m, project.site.restricted_zones, planned_a.routes, project
+                    "K1", (pa.x, pa.y), pa.jib_length_m, project.site.restricted_zones, planned_a.routes, project,
+                    (pa.allowed_sector_start_deg, pa.allowed_sector_end_deg)
+                    if pa.allowed_sector_start_deg is not None and pa.allowed_sector_end_deg is not None else None,
                 ),
             )
             pb = replace(
                 pb,
                 sozr_plan=build_sozr_plan(
-                    "K2", (pb.x, pb.y), pb.jib_length_m, project.site.restricted_zones, planned_b.routes, project
+                    "K2", (pb.x, pb.y), pb.jib_length_m, project.site.restricted_zones, planned_b.routes, project,
+                    (pb.allowed_sector_start_deg, pb.allowed_sector_end_deg)
+                    if pb.allowed_sector_start_deg is not None and pb.allowed_sector_end_deg is not None else None,
                 ),
             )
             warnings = sorted(set(wa + wb + ["Совместная работа допускается только по рассчитанным секторам, с разными уровнями стрел, координатной защитой и запретом одновременного входа двух грузов в общую зону"]))

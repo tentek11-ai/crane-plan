@@ -50,8 +50,11 @@ def build_sozr_canvas_primitives(
     right_bottom = transform((center[0] + radius, center[1] + radius))
     bounds = (left_top[0], left_top[1], right_bottom[0], right_bottom[1])
     result = [
-        CanvasPrimitive("ellipse", "admissible", bounds, style.admissible_color, fill=style.admissible_color),
+        CanvasPrimitive("polygon", "admissible", _flat(contour, transform), style.admissible_color, fill=style.admissible_color)
+        for contour in plan.admissible_contours
     ]
+    if not result:
+        result.append(CanvasPrimitive("ellipse", "admissible", bounds, style.admissible_color))
     for contour in plan.permanent_contours:
         result.append(CanvasPrimitive(
             "polygon", "permanent", _flat(contour.points, transform), style.permanent_color,

@@ -319,6 +319,7 @@ class SOZRPlan:
     algorithm_version: str
     crane_x: float = 0.0
     crane_y: float = 0.0
+    admissible_contours: tuple[tuple[Point, ...], ...] = ()
 
 
 @dataclass(frozen=True)

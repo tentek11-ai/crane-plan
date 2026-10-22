@@ -47,6 +47,18 @@ def distance_point_to_segment(p: Point, a: Point, b: Point) -> float:
     return distance(p, (a[0] + t * dx, a[1] + t * dy))
 
 
+def distance_segment_to_segment(a: Point, b: Point, c: Point, d: Point) -> float:
+    """Exact minimum distance between two closed 2D segments."""
+    if segments_intersect(a, b, c, d):
+        return 0.0
+    return min(
+        distance_point_to_segment(a, c, d),
+        distance_point_to_segment(b, c, d),
+        distance_point_to_segment(c, a, b),
+        distance_point_to_segment(d, a, b),
+    )
+
+
 def distance_to_polygon(point: Point, polygon: list[Point]) -> float:
     if len(polygon) < 2:
         return float("inf")
@@ -194,6 +206,78 @@ def arc_intersects_polygon_exact(
             if _angle_on_arc(angle, start_deg, end_deg, clockwise):
                 return True
     return False
+
+
+def distance_arc_to_segment(
+    center: Point,
+    radius: float,
+    start_deg: float,
+    end_deg: float,
+    clockwise: bool,
+    a: Point,
+    b: Point,
+) -> float:
+    """Exact minimum distance between a circular arc and a segment."""
+    from math import cos, radians, sin
+
+    for point in segment_circle_intersections(a, b, center, radius):
+        angle = degrees(atan2(point[1] - center[1], point[0] - center[0])) % 360.0
+        if _angle_on_arc(angle, start_deg, end_deg, clockwise):
+            return 0.0
+    candidates: list[float] = []
+    for angle in (start_deg, end_deg):
+        value = radians(angle)
+        arc_point = (center[0] + radius * cos(value), center[1] + radius * sin(value))
+        candidates.append(distance_point_to_segment(arc_point, a, b))
+    for point in (a, b):
+        radial = distance(center, point)
+        if radial > EPS:
+            angle = degrees(atan2(point[1] - center[1], point[0] - center[0])) % 360.0
+            if _angle_on_arc(angle, start_deg, end_deg, clockwise):
+                candidates.append(abs(radial - radius))
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length_sq = dx * dx + dy * dy
+    if length_sq > EPS:
+        ratio = ((center[0] - a[0]) * dx + (center[1] - a[1]) * dy) / length_sq
+        if -EPS <= ratio <= 1.0 + EPS:
+            closest = (a[0] + max(0.0, min(1.0, ratio)) * dx, a[1] + max(0.0, min(1.0, ratio)) * dy)
+            radial = distance(center, closest)
+            if radial > EPS:
+                angle = degrees(atan2(closest[1] - center[1], closest[0] - center[0])) % 360.0
+                if _angle_on_arc(angle, start_deg, end_deg, clockwise):
+                    candidates.append(abs(radial - radius))
+    return min(candidates)
+
+
+def segment_inside_polygon_with_clearance(a: Point, b: Point, polygon: list[Point], clearance: float) -> bool:
+    if not point_in_polygon(a, polygon, include_boundary=False) or not point_in_polygon(b, polygon, include_boundary=False):
+        return False
+    edges = [(polygon[index], polygon[(index + 1) % len(polygon)]) for index in range(len(polygon))]
+    return all(distance_segment_to_segment(a, b, start, end) + EPS >= clearance for start, end in edges)
+
+
+def arc_inside_polygon_with_clearance(
+    center: Point,
+    radius: float,
+    start_deg: float,
+    end_deg: float,
+    clockwise: bool,
+    polygon: list[Point],
+    clearance: float,
+) -> bool:
+    from math import cos, radians, sin
+
+    span = (start_deg - end_deg) % 360.0 if clockwise else (end_deg - start_deg) % 360.0
+    middle = (start_deg - span / 2.0) % 360.0 if clockwise else (start_deg + span / 2.0) % 360.0
+    for angle in (start_deg, middle, end_deg):
+        value = radians(angle)
+        point = (center[0] + radius * cos(value), center[1] + radius * sin(value))
+        if not point_in_polygon(point, polygon, include_boundary=False):
+            return False
+    return all(
+        distance_arc_to_segment(center, radius, start_deg, end_deg, clockwise, polygon[index], polygon[(index + 1) % len(polygon)]) + EPS >= clearance
+        for index in range(len(polygon))
+    )
 
 
 def sector_intersects_polygon_exact(

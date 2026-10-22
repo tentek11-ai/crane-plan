@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
-from crane_plan.engine import SourceKind, adapt_scenario_v21, load_catalog_v3  # noqa: E402
+from crane_plan.engine import SourceKind, adapt_scenario_v21, load_catalog_v3, verify_scenario_v21  # noqa: E402
 from crane_plan.engine.domain import RestrictedZoneTypeV3  # noqa: E402
 from crane_plan.models import LiftRoute, Load, Placement, ProjectInput, RouteWaypoint, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
 
@@ -150,11 +150,38 @@ class GuiAdapterTests(unittest.TestCase):
         adapted = adapt_scenario_v21(make_project(), make_scenario(crane_id="OTHER"), CATALOG, scenario_index=0)
         self.assertIn("CONFIGURATION_NOT_IN_V3_CATALOG", [issue.code for issue in adapted.issues])
 
-    def test_multiple_cranes_are_not_supported(self):
+    def test_two_cranes_are_adapted_with_distinct_assignments(self):
+        project = make_project()
+        project.work_points.append(WorkPoint(35, 5, 20, 0, "Подача 2"))
         scenario = make_scenario()
-        scenario.placements.append(make_scenario().placements[0])
-        adapted = adapt_scenario_v21(make_project(), scenario, CATALOG, scenario_index=0)
-        self.assertIn("MULTI_CRANE_NOT_SUPPORTED", [issue.code for issue in adapted.issues])
+        scenario.placements[0].assigned_work_points = [0]
+        second = make_scenario().placements[0]
+        second.x = 10
+        second.y = 20
+        second.assigned_work_points = [1]
+        scenario.placements.append(second)
+        adapted = adapt_scenario_v21(project, scenario, CATALOG, scenario_index=0)
+        self.assertNotIn("MULTI_CRANE_NOT_SUPPORTED", [issue.code for issue in adapted.issues])
+        self.assertEqual(len(adapted.solution.stages[0].placements), 2)
+        assignments = {item.operation_id: item.placement_id for item in adapted.solution.stages[0].assignments}
+        self.assertEqual(assignments["OP-W1-L1"], "SCENARIO-1-CRANE-1")
+        self.assertEqual(assignments["OP-W2-L1"], "SCENARIO-1-CRANE-2")
+
+    def test_safe_two_crane_scenario_passes_release_adapter(self):
+        project = make_project()
+        project.work_points.append(WorkPoint(35, 5, 20, 0, "Подача 2"))
+        scenario = make_scenario()
+        scenario.placements[0].assigned_work_points = [0]
+        second = make_scenario().placements[0]
+        second.x = 10
+        second.y = 20
+        second.assigned_work_points = [1]
+        scenario.placements.append(second)
+        result = verify_scenario_v21(
+            project, scenario, CATALOG, scenario_index=0,
+            run_id="TWO-CRANE", created_at="2026-10-22T00:00:00+03:00",
+        )
+        self.assertTrue(result.release_allowed, result.messages)
 
     def test_tie_ins_are_marked_for_expert_review(self):
         scenario = make_scenario()

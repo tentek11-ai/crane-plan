@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from math import atan2, degrees, hypot
 
-from .geometry import EPS, distance, segment_circle_intersections
+from .geometry import (
+    EPS, distance, distance_to_polygon, point_in_polygon, segment_circle_intersections,
+    segment_intersects_polygon_exact,
+)
 from .models import (
     LiftRoute,
     Point,
@@ -17,6 +20,7 @@ from .models import (
     SOZRRestrictionClass,
 )
 from .restricted_zones import buffered_zone_polygon
+from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 
 
 ALGORITHM_VERSION = "SOZR-1.0"
@@ -62,6 +66,72 @@ def _prefix(crane_id: str) -> str:
     return f"К{digits}" if digits else f"К{crane_id}"
 
 
+def _angle_allowed(angle: float, sector: tuple[float, float] | None) -> bool:
+    if sector is None:
+        return True
+    start, end = sector[0] % 360.0, sector[1] % 360.0
+    angle %= 360.0
+    return start - EPS <= angle <= end + EPS if start <= end else angle >= start - EPS or angle <= end + EPS
+
+
+def _cell_intersects_polygon(cell: tuple[Point, ...], polygon: list[Point]) -> bool:
+    if any(point_in_polygon(point, polygon) for point in cell) or any(point_in_polygon(point, list(cell)) for point in polygon):
+        return True
+    return any(
+        segment_intersects_polygon_exact(cell[index], cell[(index + 1) % len(cell)], polygon)
+        for index in range(len(cell))
+    )
+
+
+def _admissible_cells(
+    crane_point: Point,
+    technical_radius_m: float,
+    zones: list[RestrictedZone],
+    routes: list[LiftRoute],
+    project: ProjectInput,
+    allowed_sector: tuple[float, float] | None,
+) -> tuple[tuple[Point, ...], ...]:
+    radius_limit = technical_radius_m
+    if routes:
+        per_route = [max((distance(crane_point, point.point) for point in route.waypoints), default=0.0) for route in routes]
+        positive = [value for value in per_route if value > EPS]
+        if positive:
+            radius_limit = min(radius_limit, min(positive))
+    danger_offset = 0.0
+    if not project.protective_screen_possible:
+        levels = [max(point.level_m, EPS) for point in project.work_points] or [EPS]
+        for load in (item for item in project.loads if item.active):
+            for level in levels:
+                try:
+                    danger_offset = max(danger_offset, danger_zone_offset_from_outer_edge(level, load.largest_dimension_m))
+                except NormativeInputError:
+                    return ()
+    step = max(1.0, min(2.0, radius_limit / 25.0 if radius_limit > EPS else 1.0))
+    buffered = [buffered_zone_polygon(zone) for zone in zones]
+    result: list[tuple[Point, ...]] = []
+    x = crane_point[0] - radius_limit
+    while x < crane_point[0] + radius_limit - EPS:
+        y = crane_point[1] - radius_limit
+        while y < crane_point[1] + radius_limit - EPS:
+            cell = ((x, y), (x + step, y), (x + step, y + step), (x, y + step))
+            center = (x + step / 2.0, y + step / 2.0)
+            corners_ok = all(
+                distance(crane_point, point) <= radius_limit + EPS
+                and point_in_polygon(point, project.site.boundary, include_boundary=False)
+                and distance_to_polygon(point, project.site.boundary) + EPS >= danger_offset
+                for point in cell
+            )
+            if (
+                corners_ok
+                and _angle_allowed(degrees(atan2(center[1] - crane_point[1], center[0] - crane_point[0])) % 360.0, allowed_sector)
+                and not any(_cell_intersects_polygon(cell, polygon) for polygon in buffered)
+            ):
+                result.append(cell)
+            y += step
+        x += step
+    return tuple(result)
+
+
 def build_sozr_plan(
     crane_id: str,
     crane_point: Point,
@@ -69,8 +139,8 @@ def build_sozr_plan(
     zones: list[RestrictedZone],
     routes: list[LiftRoute],
     project: ProjectInput,
+    allowed_sector: tuple[float, float] | None = None,
 ) -> SOZRPlan:
-    del project  # Reserved for site-boundary and joint-crane restrictions.
     contours: list[SOZRContour] = []
     candidates: list[tuple[Point, SOZRRestrictionClass, str, float, str]] = []
     by_class: dict[SOZRRestrictionClass, list[tuple[RestrictedZone, list[Point], str]]] = {
@@ -170,4 +240,5 @@ def build_sozr_plan(
         ALGORITHM_VERSION,
         crane_point[0],
         crane_point[1],
+        _admissible_cells(crane_point, technical_radius_m, zones, routes, project, allowed_sector),
     )

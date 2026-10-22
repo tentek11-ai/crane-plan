@@ -1,5 +1,6 @@
 import sys
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -45,7 +46,43 @@ class FakeText:
         self.content += text
 
 
+@dataclass(frozen=True)
+class DummyProtocol:
+    warning_acceptances: tuple = ()
+
+
+@dataclass(frozen=True)
+class DummyEngineResult:
+    protocol: DummyProtocol
+
+
 class AppEngineIntegrationTests(unittest.TestCase):
+    def test_user_can_select_warning_and_acceptance_enters_protocol(self):
+        app = object.__new__(CranePlanApp)
+        app.scenarios = [ScenarioResult("PASS_WITH_CONDITIONS", [], [], ["первое", "второе"])]
+        protocol = DummyProtocol()
+        app.scenario_verifications = [
+            app_module.ScenarioVerificationV21(
+                0, IntegrationStatus.VERIFIED_WITH_CONDITIONS, True, (),
+                DummyEngineResult(protocol), protocol,
+            )
+        ]
+        app.selected_release_index = 0
+        app.release_variant_var = FakeBooleanVar("Вариант 1 — VERIFIED_WITH_CONDITIONS")
+        app.release_variant_combo = FakeCombo()
+        app.calculation_input_snapshot = '{"project":"same"}'
+        app.warning_acceptances = []
+        app.status = FakeBooleanVar("")
+        app._draw_selected_sozr = lambda: None
+        with (
+            patch.object(app_module.simpledialog, "askinteger", return_value=2),
+            patch.object(app_module.simpledialog, "askstring", return_value=""),
+        ):
+            app.accept_selected_warning()
+        self.assertEqual(len(app.warning_acceptances), 1)
+        self.assertEqual(app.scenario_verifications[0].status, IntegrationStatus.EXPERT_REVIEW_REQUIRED)
+        self.assertTrue(app.scenario_verifications[0].release_allowed)
+        self.assertEqual(len(app.scenario_verifications[0].protocol.warning_acceptances), 1)
     def test_finishing_restricted_contour_adds_only_saved_typed_zone(self):
         class FakeCanvas:
             def create_line(self, *_args, **_kwargs):
