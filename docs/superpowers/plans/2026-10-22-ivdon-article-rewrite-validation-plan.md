@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Выпустить полностью переработанную статью для «Инженерного вестника Дона», проверочную PDF-копию и ответ редакции, опираясь на математическую модель, три именованных объекта и подтверждаемую апробацию CranePlan Portable 2.2.2.
+**Goal:** Выпустить полностью переработанную статью для «Инженерного вестника Дона», проверочную PDF-копию и ответ редакции о разработанной и верифицированной на трех реальных объектах математической модели CranePlan Portable 2.2.2.
 
 **Architecture:** Исследовательские доказательства хранятся отдельно от публичного текста статьи и нормализуются в машиночитаемые реестры. Рукопись собирается из проверенного Markdown-текста, таблиц результатов, матрицы литературы и локальных рисунков детерминированным Python-скриптом; DOCX затем компилируется в PDF и проходит автоматическую и визуальную проверку. Неподтвержденные сведения остаются качественными утверждениями и не превращаются в численные показатели.
 
@@ -16,6 +16,7 @@
 - `PASS_WITH_CONDITIONS` переводить как «решение допустимо при выполнении установленных условий безопасности».
 - Малый Знаменский переулок и Люберцы описывать как ретроспективные объекты, воспроизведенные сторонним проектировщиком в независимой пользовательской среде.
 - Объект на ул. Новаторов описывать как независимый расчет с последующей экспертной оценкой, а не как фактическую реализацию программной схемы.
+- Наличие файлов независимых пользовательских запусков, итоговых ППРк, датированной характеристики проектировщика и письменного заключения Гриценко В. Н. подтверждено автором; документы хранятся у автора и могут быть предоставлены редакции по запросу.
 - Не заявлять денежную экономию без коммерческого предложения; допустимо заявлять сокращение количества кранов и организационно-технологическое преимущество.
 - Продолжительность `1,774` дня относится только к заданному набору из 160 подъемов при 24 ч/сут и коэффициенте использования 0,7.
 - Численные значения публиковать только при наличии файла проекта, итогового ППРк, паспорта крана или явного локатора источника.
@@ -25,7 +26,7 @@
 
 ## Review Focus
 
-- **Нет файлов независимого запуска по одному из ретроспективных объектов:** генератор должен оставить численные поля пустыми/«не опубликовано» и сохранить только подтверждаемую качественную оценку; проверяется в Task 2.
+- **Доказательные документы хранятся у автора, но не переданы в текущую рабочую среду:** публичный реестр должен фиксировать статус `AUTHOR_CONFIRMED_HELD_BY_AUTHOR`, не утверждая, что оригиналы инспектированы исполнителем; проверяется в Task 2.
 - **Внутренние идентификаторы просочились в рукопись:** сборка должна завершаться ошибкой при `PPRK-005` - `PPRK-007`; проверяется в Task 4.
 - **Однокрановая схема на ул. Новаторов представлена как безусловная или реализованная:** проверка утверждений должна требовать русскую условную формулировку и запрещать заявление о внедрении; проверяется в Task 3.
 - **Расчетные 1,774 дня ошибочно названы сроком строительства:** проверка должна допускать число только рядом с описанием 160 подъемов; проверяется в Task 3.
@@ -150,10 +151,11 @@ self.assertEqual(novatorov["recommended_model"], "130 EC-B 6")
 self.assertEqual(novatorov["covered_points"], 16)
 self.assertEqual(novatorov["accounted_lifts"], 160)
 self.assertEqual(novatorov["status_ru"], "решение допустимо при выполнении установленных условий безопасности")
-self.assertEqual(retrospective["numeric_publication_status"], "NOT_AVAILABLE" if not artifacts else "CONFIRMED")
+self.assertEqual(novatorov["expert_evidence_status"], "AUTHOR_CONFIRMED_WRITTEN_SIGNED_STAMPED")
+self.assertEqual(retrospective["evidence_status"], "AUTHOR_CONFIRMED_HELD_BY_AUTHOR")
 ```
 
-Добавить fixture без файлов стороннего запуска и проверить, что importer не придумывает модель, вылет, высоту или продолжительность.
+Добавить fixture без локальных копий файлов стороннего запуска и проверить, что importer фиксирует подтвержденное автором наличие архива, но не придумывает не переданные в рабочую среду численные значения.
 
 - [ ] **Step 2: Run the tests and verify they fail**
 
@@ -169,8 +171,8 @@ Expected: FAIL because importer and normalized files do not exist.
 - выбирать основной вариант по порядку сохраненного ранжирования;
 - извлекать 16/16 точек, 160/160 подъемов, модель, координаты, стрелу, вылет, высоту, продолжительность и предупреждения;
 - записывать SHA-256 исходного `project.json` и итогового PDF без публикации абсолютного пользовательского пути;
-- формировать обезличенную запись о положительной оценке двух ретроспективных проектов;
-- оставлять численные поля ретроспективных объектов неопубликованными, если файлы стороннего запуска не переданы.
+- формировать обезличенную запись о подтвержденных двух ретроспективных проектах, датированной положительной характеристике и хранении доказательного комплекта у автора;
+- различать `AUTHOR_CONFIRMED_HELD_BY_AUTHOR` и `INSPECTED_IN_WORKSPACE`, чтобы не заявлять личную проверку недоступных оригиналов.
 
 - [ ] **Step 4: Preserve the original editorial sources without publishing them**
 
@@ -223,6 +225,7 @@ Tests must reject:
 - a blanket literature reference containing more than three sources.
 
 Tests must require all three full object names and the Russian conditional status.
+Также тест должен требовать центральную формулировку «разработана и верифицирована на трех реальных объектах математическая модель» и письменный статус экспертной оценки.
 
 - [ ] **Step 2: Run the tests and verify they fail**
 
@@ -279,9 +282,10 @@ Requirements:
 - describe candidate generation at 2 m and contour sampling up to 5 m;
 - state the implemented objective components and distinguish resource priority from monetary cost;
 - provide a separate passport and result subsection for each named object;
-- describe the two retrospective cases qualitatively unless their numeric artifacts are available;
+- describe the independent user reproduction of both retrospective cases as completed and document-backed, while publishing only numerical fields that have explicit locators in the available source registers;
 - provide the verified Novatorov numbers and all conditional safety caveats;
-- state the external designer reproduction and the Gritsenko expert assessment without claiming implementation;
+- state that the external designer files, final PPRk documents and dated positive characteristic are held by the author and available to the editors on request;
+- state that the written, signed and stamped Gritsenko expert conclusion is held by the author and available to the editors on request, without claiming implementation;
 - reserve the five new objects for the third article.
 
 - [ ] **Step 4: Write metadata and editor response sources**
@@ -441,7 +445,7 @@ Add SHA-256 for article DOCX, article PDF, editor response DOCX, normalized evid
 
 - [ ] **Step 2: Update the article README**
 
-Document how to rebuild, where the three final files are, which evidence is qualitative, and why the mathematical-model approbation is complete while the five-object external validation remains future work.
+Document how to rebuild, where the three final files are, which evidence was inspected in the workspace, which evidence is confirmed by the author and held outside it, and why the three-object mathematical-model verification is complete while the five-object external validation remains future work.
 
 - [ ] **Step 3: Run the complete relevant test suite**
 
