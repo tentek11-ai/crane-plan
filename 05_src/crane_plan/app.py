@@ -1442,11 +1442,12 @@ class CranePlanApp(tk.Tk):
                     self._redraw_section_building_contour()
                 height_sync_note=""
                 try:
-                    pit=float(self.pit_bottom.get().replace(",",".")); parapet=float(self.parapet.get().replace(",","."))
-                    if abs((parapet-pit)-distance)>.5:
-                        self.parapet.set(f"{pit+distance:g}")
-                        height_sync_note=" Отметка верха парапета синхронизирована с выбранной высотой."
-                except (AttributeError,ValueError):
+                    if "pit_bottom" in self.__dict__ and "parapet" in self.__dict__:
+                        pit=float(self.pit_bottom.get().replace(",",".")); parapet=float(self.parapet.get().replace(",","."))
+                        if abs((parapet-pit)-distance)>.5:
+                            self.parapet.set(f"{pit+distance:g}")
+                            height_sync_note=" Отметка верха парапета синхронизирована с выбранной высотой."
+                except ValueError:
                     pass
                 self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")
                 self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.{height_sync_note}")

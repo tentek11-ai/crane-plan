@@ -106,8 +106,6 @@ class SectionViewportTests(unittest.TestCase):
         app.section_m_per_pixel = 0.506
         app.section_axis = (0.0, -1.0)
         app.section_contour_closed = True
-        app.pit_bottom = FakeVar("0")
-        app.parapet = FakeVar("30")
         app.section_building_points = [
             (0.0, 0.0),
             (-50.6, 0.0),
@@ -117,9 +115,12 @@ class SectionViewportTests(unittest.TestCase):
         original_pixels = [app._section_world_to_pixel(point) for point in app.section_building_points]
         app.section_distance_var = FakeVar("31")
 
-        app.start_section_calibration()
-        app.on_section_click(SimpleNamespace(x=100, y=600))
-        app.on_section_click(SimpleNamespace(x=100, y=500))
+        with patch("crane_plan.app.messagebox.showerror") as showerror:
+            app.start_section_calibration()
+            app.on_section_click(SimpleNamespace(x=100, y=600))
+            app.on_section_click(SimpleNamespace(x=100, y=500))
+
+        showerror.assert_not_called()
 
         heights = [height for _, height in app.section_building_points]
         self.assertAlmostEqual(max(heights) - min(heights), 31.0)
