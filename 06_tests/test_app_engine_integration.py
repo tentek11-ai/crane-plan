@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "05_src"))
 from crane_plan.app import CranePlanApp  # noqa: E402
 import crane_plan.app as app_module  # noqa: E402
 from crane_plan.engine import IntegrationStatus  # noqa: E402
-from crane_plan.models import Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.models import Load, Placement, ProjectInput, RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.zone_editor import ZoneEditorResult  # noqa: E402
 
 
 class FakeBooleanVar:
@@ -45,6 +46,44 @@ class FakeText:
 
 
 class AppEngineIntegrationTests(unittest.TestCase):
+    def test_finishing_restricted_contour_adds_only_saved_typed_zone(self):
+        class FakeCanvas:
+            def create_line(self, *_args, **_kwargs):
+                return 1
+
+            def delete(self, *_args, **_kwargs):
+                return None
+
+        app = object.__new__(CranePlanApp)
+        app.mode = "restricted"
+        app.canvas = FakeCanvas()
+        app.contour_pixels = {"restricted": [(0, 0), (4, 0), (4, 3)]}
+        app.current_zone_points = [(0, 0), (4, 0), (4, 3)]
+        app.restricted_zones = []
+        app.origin_px = None
+        app.m_per_pixel = None
+        app.selected_restricted_zone_id = None
+        app.status = FakeBooleanVar("")
+        app._refresh_zone_table = lambda: None
+        saved = RestrictedZone(
+            "zone-1", "ЛЭП", RestrictedZoneKind.HEIGHT_OBSTACLE,
+            [(0, 0), (4, 0), (4, 3)], 12.0,
+        )
+
+        with patch.object(app_module, "edit_restricted_zone", return_value=ZoneEditorResult(saved, False)):
+            app.finish_contour()
+
+        self.assertEqual(app.restricted_zones, [saved])
+        self.assertEqual(app.current_zone_points, [])
+
+        app.contour_pixels["restricted"] = [(0, 0), (1, 0), (1, 1)]
+        app.current_zone_points = [(0, 0), (1, 0), (1, 1)]
+        with patch.object(app_module, "edit_restricted_zone", return_value=ZoneEditorResult(None, True)):
+            app.finish_contour()
+
+        self.assertEqual(app.restricted_zones, [saved])
+        self.assertEqual(app.current_zone_points, [])
+
     def test_project_snapshot_detects_any_input_change_before_release(self):
         first = ProjectInput(
             "Дом", "Москва", 2026, "", "", -3, 27,

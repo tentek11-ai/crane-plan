@@ -26,12 +26,14 @@ from .engine import (
     verify_scenarios_v21,
 )
 from .library import load_library, open_local_path, resolve_local_file
-from .models import Load, ProjectInput, SiteInput, WorkPoint
+from .models import Load, ProjectInput, RestrictedZone, RestrictedZoneKind, SiteInput, WorkPoint
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
 from .report import generate_report
+from .restricted_zones import validate_zone
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
+from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
 
 
 APP_VERSION = "2.2.2"
@@ -126,7 +128,8 @@ class CranePlanApp(tk.Tk):
         self.site_points: list[tuple[float, float]] = []
         self.building_points: list[tuple[float, float]] = []
         self.current_zone_points: list[tuple[float, float]] = []
-        self.restricted_zones: list[list[tuple[float, float]]] = []
+        self.restricted_zones: list[RestrictedZone] = []
+        self.selected_restricted_zone_id: str | None = None
         self.unloading_points: list[tuple[float, float]] = []
         self.current_storage_points: list[tuple[float, float]] = []
         self.storage_zones: list[list[tuple[float, float]]] = []
@@ -848,6 +851,16 @@ class CranePlanApp(tk.Tk):
         plan_x=ttk.Scrollbar(canvas_frame,orient="horizontal",command=self.canvas.xview); plan_y=ttk.Scrollbar(canvas_frame,orient="vertical",command=self.canvas.yview)
         self.canvas.configure(xscrollcommand=plan_x.set,yscrollcommand=plan_y.set)
         self.canvas.grid(row=0,column=0,sticky="nsew"); plan_y.grid(row=0,column=1,sticky="ns"); plan_x.grid(row=1,column=0,sticky="ew")
+        zone_panel=ttk.LabelFrame(canvas_frame,text="Опасные зоны")
+        zone_panel.grid(row=0,column=2,rowspan=2,sticky="ns",padx=(6,0))
+        self.zone_tree=ttk.Treeview(zone_panel,columns=("type","height"),show="tree headings",height=12)
+        self.zone_tree.heading("#0",text="Имя"); self.zone_tree.heading("type",text="Тип"); self.zone_tree.heading("height",text="H, м")
+        self.zone_tree.column("#0",width=120); self.zone_tree.column("type",width=150); self.zone_tree.column("height",width=55,anchor="e")
+        self.zone_tree.pack(fill="both",expand=True,padx=5,pady=5)
+        self.zone_tree.bind("<<TreeviewSelect>>",self._on_zone_table_select)
+        zone_buttons=ttk.Frame(zone_panel); zone_buttons.pack(fill="x",padx=5,pady=(0,5))
+        ttk.Button(zone_buttons,text="Изменить",command=self.edit_selected_restricted_zone).pack(side="left",padx=2)
+        ttk.Button(zone_buttons,text="Удалить",command=self.delete_selected_restricted_zone).pack(side="left",padx=2)
         self.canvas.bind("<ButtonPress-1>", self._on_plan_press)
         self.canvas.bind("<B1-Motion>", self._on_plan_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_plan_release)
@@ -977,7 +990,7 @@ class CranePlanApp(tk.Tk):
                 (self.floors,project.floors),(self.tie_length,project.tie_length_m),(self.tie_angle,project.tie_angle_deg),
             ): var.set(str(value))
             self.priority.set(project.priority); self.screen_possible.set(project.protective_screen_possible); self.commercial_offer.set(project.commercial_offer_present); self.tie_ins_possible.set(project.tie_ins_possible); self.loads_verified.set(project.loads_verified)
-            self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=[list(z) for z in project.site.restricted_zones]
+            self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=list(project.site.restricted_zones)
             self.unloading_points=list(project.site.unloading_zone); self.storage_zones=[list(z) for z in project.site.storage_zones]; self.work_points=list(project.work_points)
             self.current_zone_points=[]; self.current_storage_points=[]; self.closed_contours={"site","building"}
             if self.unloading_points: self.closed_contours.add("unloading")
@@ -995,6 +1008,7 @@ class CranePlanApp(tk.Tk):
             self.load_tree.delete(*self.load_tree.get_children())
             for load in project.loads: self.load_tree.insert("","end",values=(load.name,load.load_kg,load.rigging_kg,load.length_m,load.width_m,load.height_m,load.lifts,"да" if load.active else "нет"))
             self.no_restricted_confirmed.set(project.restricted_zones_confirmed)
+            self._refresh_zone_table()
             if self.plan_pdf:
                 self.plan_label.config(text=Path(self.plan_pdf).name); self._show_plan(); self._redraw_loaded_markup()
             else: self.plan_label.config(text="Исходный план не найден; выберите PDF повторно")
@@ -1019,10 +1033,75 @@ class CranePlanApp(tk.Tk):
         self.contour_pixels["site"]=draw_polygon(self.site_points,DRAW_COLORS["site"],"draw_site") or []
         self.contour_pixels["building"]=draw_polygon(self.building_points,DRAW_COLORS["building"],"draw_building") or []
         self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
-        for i,zone in enumerate(self.restricted_zones): draw_polygon(zone,DRAW_COLORS["restricted"],f"draw_restricted_{i}")
+        for i,zone in enumerate(self.restricted_zones): self._draw_restricted_zone(zone,i)
         for i,zone in enumerate(self.storage_zones): draw_polygon(zone,DRAW_COLORS["storage"],f"draw_storage_{i}")
         for i,wp in enumerate(self.work_points,1):
             x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
+
+    def _draw_restricted_zone(self, zone: RestrictedZone, index: int) -> None:
+        if not zone.polygon or not self.origin_px or not self.m_per_pixel:
+            return
+        pixels=[self._world_to_canvas(point) for point in zone.polygon]
+        coords=[value for point in pixels for value in point]
+        selected=zone.id==self.selected_restricted_zone_id
+        color="#ff9d2e" if zone.kind is RestrictedZoneKind.HEIGHT_OBSTACLE else DRAW_COLORS["restricted"]
+        stipple={
+            RestrictedZoneKind.FULL_EXCLUSION:"",
+            RestrictedZoneKind.LOAD_PROHIBITED:"gray25",
+            RestrictedZoneKind.HEIGHT_OBSTACLE:"gray50",
+        }[zone.kind]
+        fill=color if zone.kind is not RestrictedZoneKind.FULL_EXCLUSION else ""
+        tag=f"draw_restricted_{index}"
+        self.canvas.create_polygon(
+            *coords,outline=color,fill=fill,stipple=stipple,width=4 if selected else 2,
+            tags=("markup",tag,f"restricted_zone_{zone.id}"),
+        )
+        cx=sum(point[0] for point in pixels)/len(pixels); cy=sum(point[1] for point in pixels)/len(pixels)
+        label=zone.name
+        if zone.kind is RestrictedZoneKind.HEIGHT_OBSTACLE:
+            label+=f"\nH={zone.height_m:g} м"
+        self.canvas.create_text(cx,cy,text=label,fill=color,justify="center",tags=("markup",tag))
+
+    def _refresh_zone_table(self) -> None:
+        if not hasattr(self,"zone_tree"):
+            return
+        self.zone_tree.delete(*self.zone_tree.get_children())
+        for zone in self.restricted_zones:
+            self.zone_tree.insert("","end",iid=zone.id,text=zone.name,values=(ZONE_KIND_LABELS[zone.kind],f"{zone.height_m:g}"))
+        if self.selected_restricted_zone_id in {zone.id for zone in self.restricted_zones}:
+            self.zone_tree.selection_set(self.selected_restricted_zone_id)
+
+    def _on_zone_table_select(self, _event=None) -> None:
+        selection=self.zone_tree.selection()
+        if selection:
+            self.select_restricted_zone(selection[0])
+
+    def select_restricted_zone(self, zone_id: str) -> None:
+        self.selected_restricted_zone_id=zone_id
+        self.canvas.delete("markup")
+        self._redraw_loaded_markup()
+
+    def edit_selected_restricted_zone(self) -> None:
+        zone=next((item for item in self.restricted_zones if item.id==self.selected_restricted_zone_id),None)
+        if zone is None:
+            messagebox.showinfo("Опасные зоны","Выберите зону в таблице.")
+            return
+        result=edit_restricted_zone(self,zone.polygon,zone)
+        if result.cancelled or result.zone is None:
+            return
+        self.restricted_zones=[result.zone if item.id==zone.id else item for item in self.restricted_zones]
+        self._refresh_zone_table(); self.canvas.delete("markup"); self._redraw_loaded_markup()
+
+    def delete_selected_restricted_zone(self) -> None:
+        zone=next((item for item in self.restricted_zones if item.id==self.selected_restricted_zone_id),None)
+        if zone is None:
+            messagebox.showinfo("Опасные зоны","Выберите зону в таблице.")
+            return
+        if not messagebox.askyesno("Удаление зоны",f"Удалить зону «{zone.name}»?"):
+            return
+        self.restricted_zones=[item for item in self.restricted_zones if item.id!=zone.id]
+        self.selected_restricted_zone_id=None
+        self._refresh_zone_table(); self.canvas.delete("markup"); self._redraw_loaded_markup()
 
     def _redraw_section_calibration(self):
         if not self.section_origin_px or not self.section_m_per_pixel: return
@@ -1383,10 +1462,19 @@ class CranePlanApp(tk.Tk):
             return
         self.canvas.create_line(*pixels[-1], *pixels[0], fill=DRAW_COLORS[self.mode], width=2, tags=("markup", self._current_contour_tag()))
         if self.mode == "restricted":
-            self.restricted_zones.append(self.current_zone_points[:])
+            polygon=self.current_zone_points[:]
+            result=edit_restricted_zone(self,polygon)
+            self.canvas.delete(self._current_contour_tag())
             self.current_zone_points.clear()
             self.contour_pixels["restricted"] = []
-            self.status.set(f"Запретная зона замкнута. Всего зон: {len(self.restricted_zones)}. Можно рисовать следующую.")
+            if result.cancelled or result.zone is None:
+                self.status.set("Добавление опасной зоны отменено.")
+                return
+            self.restricted_zones.append(result.zone)
+            self.selected_restricted_zone_id=result.zone.id
+            self._refresh_zone_table()
+            self._draw_restricted_zone(result.zone,len(self.restricted_zones)-1)
+            self.status.set(f"Опасная зона «{result.zone.name}» добавлена. Всего зон: {len(self.restricted_zones)}.")
         elif self.mode == "storage":
             self.storage_zones.append(self.current_storage_points[:]); self.current_storage_points.clear(); self.contour_pixels["storage"]=[]
             self.status.set(f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. Можно рисовать следующую.")
@@ -1622,7 +1710,7 @@ class CranePlanApp(tk.Tk):
         if not self.work_points: blockers.append("Укажите минимум одну точку подачи груза — место на здании, куда кран должен доставлять материалы.")
         blockers += validate_polygon(self.site_points,"Граница площадки") if self.site_points else []
         blockers += validate_polygon(self.building_points,"Контур здания") if self.building_points else []
-        for i,zone in enumerate(self.restricted_zones,1): blockers += validate_polygon(zone,f"Запретная зона {i}")
+        for zone in self.restricted_zones: blockers += validate_zone(zone)
         for i,zone in enumerate(self.storage_zones,1): blockers += validate_polygon(zone,f"Зона складирования {i}")
         if self.unloading_points: blockers += validate_polygon(self.unloading_points,"Зона разгрузки")
         if self.site_points and self.building_points and not polygon_inside_polygon(self.building_points,self.site_points): blockers.append("Контур здания должен полностью находиться внутри границы площадки.")
