@@ -28,7 +28,7 @@ from .models import (
 )
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge, required_hook_height
 from .restricted_zones import buffered_zone_polygon, jib_may_overfly, load_may_overfly, tower_is_allowed, validate_zone
-from .route_planner import RoutePlannerSettings, plan_lift_route
+from .route_planner import OtherCraneConstraint, RoutePlannerSettings, plan_lift_route
 from .sozr import build_sozr_plan
 from .tieins import calculate_tie_in_plan
 
@@ -239,6 +239,7 @@ def evaluate_logistics_chain(
     project: ProjectInput,
     settings: RoutePlannerSettings,
     configuration: CraneConfiguration,
+    other_cranes: tuple[OtherCraneConstraint, ...] = (),
 ) -> ChainPlanResult:
     routes = []
     crane_point = (placement.x, placement.y)
@@ -289,6 +290,7 @@ def evaluate_logistics_chain(
             project,
             lambda radius: allowed_capacity_kg(configuration, radius),
             settings,
+            other_cranes,
         )
         if planned.route is None:
             return ChainPlanResult(False, routes, planned.failures, leg)
@@ -311,6 +313,7 @@ def _plan_logistics_for_placement(
     placement: Placement,
     configuration: CraneConfiguration,
     project: ProjectInput,
+    other_cranes: tuple[OtherCraneConstraint, ...] = (),
 ) -> ChainPlanResult:
     selected_routes = []
     all_failures: list[RouteFailure] = []
@@ -332,7 +335,7 @@ def _plan_logistics_for_placement(
             for chain in chains:
                 load_chain = [replace(leg, load_index=load_index) for leg in chain]
                 chain_results.append(
-                    evaluate_logistics_chain(placement, load_chain, project, settings, configuration)
+                    evaluate_logistics_chain(placement, load_chain, project, settings, configuration, other_cranes)
                 )
             safe_results = [result for result in chain_results if result.safe]
             if safe_results:
@@ -363,6 +366,19 @@ def _plan_logistics_for_placement(
                     failed_leg = result.failed_leg
             return ChainPlanResult(False, selected_routes, all_failures, failed_leg)
     return ChainPlanResult(True, selected_routes, [], None)
+
+
+def _other_crane_constraint(placement: Placement, routes=()) -> OtherCraneConstraint:
+    sectors=((placement.allowed_sector_start_deg,placement.allowed_sector_end_deg),) if placement.allowed_sector_start_deg is not None and placement.allowed_sector_end_deg is not None else ((0.0,360.0),)
+    return OtherCraneConstraint(
+        placement.crane_id,
+        (placement.x,placement.y),
+        TOWER_PROTECTION_RADIUS_M,
+        placement.jib_level_m or placement.required_hook_height_m,
+        JIB_STRUCTURAL_HEIGHT_M,
+        tuple(routes),
+        sectors,
+    )
 
 
 def _logistics_coverage(point: Point, config: CraneConfiguration, project: ProjectInput) -> tuple[set[int], list[str]]:
@@ -820,8 +836,10 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             if prepared is None:
                 continue
             pa,pb,joint_plan=prepared
-            planned_a = _plan_logistics_for_placement(pa, configs_by_id[pa.crane_id], project)
-            planned_b = _plan_logistics_for_placement(pb, configs_by_id[pb.crane_id], project)
+            planned_a = _plan_logistics_for_placement(pa, configs_by_id[pa.crane_id], project, (_other_crane_constraint(pb),))
+            planned_b = _plan_logistics_for_placement(pb, configs_by_id[pb.crane_id], project, (_other_crane_constraint(pa,planned_a.routes),))
+            if planned_b.safe:
+                planned_a = _plan_logistics_for_placement(pa, configs_by_id[pa.crane_id], project, (_other_crane_constraint(pb,planned_b.routes),))
             if not planned_a.safe or not planned_b.safe:
                 route_diagnostics.extend(planned_a.failures)
                 route_diagnostics.extend(planned_b.failures)

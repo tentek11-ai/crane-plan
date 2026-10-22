@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import heapq
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from math import atan2, cos, degrees, hypot, pi, radians, sin
-from typing import Callable
+from typing import Callable, Sequence
 
 from .geometry import (
     EPS,
@@ -17,6 +17,7 @@ from .geometry import (
     point_in_polygon,
     sector_intersects_polygon_exact,
     segment_intersects_polygon_exact,
+    segments_intersect,
 )
 from .models import (
     LiftRoute,
@@ -49,6 +50,48 @@ class RoutePlannerSettings:
             raise ValueError("Запасы и минимальный вылет не могут быть отрицательными")
 
 
+@dataclass(frozen=True)
+class OtherCraneConstraint:
+    crane_id: str
+    tower_center: Point
+    tower_radius_m: float
+    jib_level_m: float
+    jib_height_m: float
+    routes: tuple[LiftRoute, ...]
+    permitted_sectors: tuple[tuple[float, float], ...]
+
+    def __post_init__(self) -> None:
+        if self.tower_radius_m < 0 or self.jib_height_m <= 0:
+            raise ValueError("Габариты соседнего крана должны быть положительными")
+
+
+def _angle_in_sectors(angle: float, sectors: tuple[tuple[float, float], ...]) -> bool:
+    if not sectors:
+        return True
+    angle %= 360.0
+    for start, end in sectors:
+        if end - start >= 360.0 - EPS:
+            return True
+        start %= 360.0; end %= 360.0
+        if (start <= end and start-EPS <= angle <= end+EPS) or (start > end and (angle >= start-EPS or angle <= end+EPS)):
+            return True
+    return False
+
+
+def _vertical_conflict(bottom_a: float, height_a: float, bottom_b: float, height_b: float, clearance: float = 1.0) -> bool:
+    top_a=bottom_a+height_a; top_b=bottom_b+height_b
+    return not (top_a+clearance <= bottom_b+EPS or top_b+clearance <= bottom_a+EPS)
+
+
+def _active_other_jibs(other: OtherCraneConstraint):
+    for route in other.routes:
+        for waypoint in route.waypoints:
+            point=waypoint.point
+            _,angle=_polar(point,other.tower_center)
+            if _angle_in_sectors(angle,other.permitted_sectors):
+                yield other.tower_center,point
+
+
 def _polar(point: Point, origin: Point) -> tuple[float, float]:
     dx, dy = point[0] - origin[0], point[1] - origin[1]
     return hypot(dx, dy), degrees(atan2(dy, dx)) % 360.0
@@ -69,12 +112,13 @@ def _axis(step: float, upper: float, extras: tuple[float, ...], lower: float = 0
     return sorted(set(round(value, 9) for value in values))
 
 
-def _input_hash(project: ProjectInput, source: RouteEndpoint, destination: RouteEndpoint, settings: RoutePlannerSettings) -> str:
+def _input_hash(project: ProjectInput, source: RouteEndpoint, destination: RouteEndpoint, settings: RoutePlannerSettings, other_cranes: Sequence[OtherCraneConstraint]) -> str:
     payload = {
         "project": project.to_dict(),
         "source": source.__dict__,
         "destination": destination.__dict__,
         "settings": settings.__dict__,
+        "other_cranes": [asdict(item) for item in other_cranes],
     }
     serialized = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
@@ -116,6 +160,7 @@ def plan_lift_route(
     project: ProjectInput,
     capacity_at_radius: Callable[[float], float],
     settings: RoutePlannerSettings,
+    other_cranes: Sequence[OtherCraneConstraint] = (),
 ) -> RoutePlanResult:
     source_radius, source_angle = _polar(source.point, crane_point)
     destination_radius, destination_angle = _polar(destination.point, crane_point)
@@ -177,6 +222,32 @@ def plan_lift_route(
                 state_cache[node] = False
                 return False
             jib_tip = _point(crane_point, jib_length_m, angle)
+            for other in other_cranes:
+                if distance_point_to_segment(other.tower_center,crane_point,jib_tip) <= other.tower_radius_m+EPS:
+                    failures_seen.setdefault(
+                        RouteFailureCode.SECOND_CRANE_CONFLICT,
+                        RouteFailure(RouteFailureCode.SECOND_CRANE_CONFLICT,f"Конфликт башня–стрела с {other.crane_id}",zone_id=other.crane_id),
+                    )
+                    state_cache[node]=False; return False
+                if _vertical_conflict(jib_bottom_m,2.0,other.jib_level_m,other.jib_height_m):
+                    for other_start,other_end in _active_other_jibs(other):
+                        if segments_intersect(crane_point,jib_tip,other_start,other_end):
+                            failures_seen.setdefault(
+                                RouteFailureCode.SECOND_CRANE_CONFLICT,
+                                RouteFailure(RouteFailureCode.SECOND_CRANE_CONFLICT,f"Конфликт стрела–стрела с {other.crane_id}",zone_id=other.crane_id),
+                            )
+                            state_cache[node]=False; return False
+                load_radius=max(load.length_m,load.width_m)/2.0
+                load_top=hook_height-load.rigging_height_m
+                load_height=max(load.height_m,load_top-load_bottom)
+                if _vertical_conflict(load_bottom,load_height,other.jib_level_m,other.jib_height_m):
+                    for other_start,other_end in _active_other_jibs(other):
+                        if distance_point_to_segment(load_point,other_start,other_end) <= load_radius+EPS:
+                            failures_seen.setdefault(
+                                RouteFailureCode.SECOND_CRANE_CONFLICT,
+                                RouteFailure(RouteFailureCode.SECOND_CRANE_CONFLICT,f"Конфликт груз–стрела с {other.crane_id}",zone_id=other.crane_id),
+                            )
+                            state_cache[node]=False; return False
             for zone in project.site.restricted_zones:
                 polygon = buffered_zone_polygon(zone)
                 if not load_may_overfly(zone, load_bottom, settings.vertical_clearance_m) and point_in_polygon(load_point, polygon):
@@ -355,6 +426,6 @@ def plan_lift_route(
         waypoints=tuple(waypoints),
         transport_hook_height_m=hook_height,
         alternatives=alternatives,
-        input_sha256=_input_hash(project, source, destination, settings),
+        input_sha256=_input_hash(project, source, destination, settings, other_cranes),
     )
     return RoutePlanResult(route, [])

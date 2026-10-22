@@ -13,11 +13,13 @@ from typing import Mapping
 from crane_plan.geometry import (
     circle_inside_polygon,
     distance_to_polygon,
+    distance_point_to_segment,
     arc_intersects_polygon_exact,
     point_in_polygon,
     sector_intersects_polygon_exact,
     segment_intersects_polygon_exact,
     segment_intersects_polygon,
+    segments_intersect,
 )
 from crane_plan.normative import (
     NormativeInputError,
@@ -143,6 +145,44 @@ def verify_solution(
         for assignment in stage_solution.assignments:
             if assignment.placement_id in assignments_by_placement and assignment.operation_id in operations:
                 assignments_by_placement[assignment.placement_id].append(assignment.operation_id)
+
+        def jib_segments(placement):
+            config=configurations.get(placement.configuration_id)
+            if config is None:return []
+            result=[]; center=(placement.x_m,placement.y_m)
+            for route in solution.operation_routes:
+                if route.placement_id!=placement.id:continue
+                for waypoint in route.waypoints:
+                    dx=waypoint.x_m-center[0]; dy=waypoint.y_m-center[1]; radius=hypot(dx,dy)
+                    if radius<=EPS:continue
+                    result.append((center,(center[0]+dx/radius*config.jib_length_m,center[1]+dy/radius*config.jib_length_m)))
+            return result
+
+        placement_list=[placements[key] for key in sorted(placements)]
+        for first_index,first in enumerate(placement_list):
+            for second in placement_list[first_index+1:]:
+                first_segments=jib_segments(first); second_segments=jib_segments(second)
+                first_center=(first.x_m,first.y_m); second_center=(second.x_m,second.y_m)
+                conflict=""
+                if any(distance_point_to_segment(second_center,*segment)<=2.0+EPS for segment in first_segments):
+                    conflict=f"башня {second.id}–стрела {first.id}"
+                elif any(distance_point_to_segment(first_center,*segment)<=2.0+EPS for segment in second_segments):
+                    conflict=f"башня {first.id}–стрела {second.id}"
+                elif first.jib_bottom_m is not None and second.jib_bottom_m is not None:
+                    first_top=first.jib_bottom_m+2.0; second_top=second.jib_bottom_m+2.0
+                    vertical_clear=first_top+1.0<=second.jib_bottom_m+EPS or second_top+1.0<=first.jib_bottom_m+EPS
+                    if not vertical_clear and any(segments_intersect(*a,*b) for a in first_segments for b in second_segments):
+                        conflict=f"стрела {first.id}–стрела {second.id}"
+                record(
+                    "SECOND_CRANE_CONFLICT",
+                    not conflict,
+                    conflict or "clear",
+                    "башня вне сектора стрелы; между стрелами не менее 1 м",
+                    "",
+                    None,
+                    f"{first.id}/{second.id}",
+                    project.site.sources,
+                )
 
         for placement_id in sorted(placements):
             placement = placements[placement_id]

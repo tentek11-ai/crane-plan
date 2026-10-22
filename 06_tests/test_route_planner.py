@@ -14,9 +14,12 @@ from crane_plan.models import (  # noqa: E402
     RestrictedZoneKind,
     RouteEndpoint,
     RouteFailureCode,
+    LiftRoute,
+    RouteAlternative,
+    RouteWaypoint,
     SiteInput,
 )
-from crane_plan.route_planner import RoutePlannerSettings, plan_lift_route  # noqa: E402
+from crane_plan.route_planner import OtherCraneConstraint, RoutePlannerSettings, plan_lift_route  # noqa: E402
 
 
 def polar(radius, angle_deg):
@@ -47,7 +50,7 @@ def test_load():
     return Load("Груз", 1000, 100, 1, 1, 2, rigging_height_m=1.5)
 
 
-def plan(source, destination, zones=(), *, settings=None, capacity=None, jib=8.0):
+def plan(source, destination, zones=(), *, settings=None, capacity=None, jib=8.0, other_cranes=()):
     return plan_lift_route(
         crane_point=(0, 0),
         jib_length_m=jib,
@@ -59,10 +62,50 @@ def plan(source, destination, zones=(), *, settings=None, capacity=None, jib=8.0
         project=project_with(zones),
         capacity_at_radius=capacity or (lambda _radius: 5000.0),
         settings=settings or RoutePlannerSettings(angle_step_deg=1.0, radius_step_m=0.5),
+        other_cranes=other_cranes,
     )
 
 
+def other_route(*points):
+    return LiftRoute("OTHER",tuple(RouteWaypoint(x,y,22,"slew") for x,y in points),22,(RouteAlternative("direct",True,3,10),),"b"*64)
+
+
 class PolarRoutePlannerTests(unittest.TestCase):
+    def test_tower_jib_conflict_is_reported_with_other_crane_id(self):
+        other=OtherCraneConstraint("K2",(1,0),2,30,2,(),())
+        result=plan((5,0),(0,5),other_cranes=(other,))
+        self.assertIsNone(result.route)
+        conflicts=[item for item in result.failures if item.code is RouteFailureCode.SECOND_CRANE_CONFLICT]
+        self.assertTrue(conflicts)
+        self.assertEqual(conflicts[0].zone_id,"K2")
+        self.assertIn("башн",conflicts[0].message.lower())
+
+    def test_vertically_separated_jibs_allow_crossing_plan_routes(self):
+        route=other_route((10,0),(0,0))
+        other=OtherCraneConstraint("K2",(10,0),2,30,2,(route,),((0,360),))
+        result=plan((-5,0),(0,5),other_cranes=(other,))
+        self.assertIsNotNone(result.route)
+
+    def test_insufficient_vertical_gap_blocks_jib_jib_intersection(self):
+        route=other_route((10,0),(0,0))
+        other=OtherCraneConstraint("K2",(10,0),2,20.5,2,(route,),((0,360),))
+        result=plan((-5,0),(0,5),other_cranes=(other,))
+        self.assertIsNone(result.route)
+        self.assertTrue(any("K2" in item.message and "стрел" in item.message.lower() for item in result.failures))
+
+    def test_restricting_other_crane_sector_can_release_route(self):
+        route=other_route((10,0),(0,0))
+        blocked=OtherCraneConstraint("K2",(10,0),2,20.5,2,(route,),((170,190),))
+        released=OtherCraneConstraint("K2",(10,0),2,20.5,2,(route,),((300,330),))
+        self.assertIsNone(plan((-5,0),(0,5),other_cranes=(blocked,)).route)
+        self.assertIsNotNone(plan((-5,0),(0,5),other_cranes=(released,)).route)
+
+    def test_load_jib_conflict_is_classified_separately(self):
+        route=other_route((10,0),(-10,0))
+        other=OtherCraneConstraint("K2",(10,0),2,1.0,2,(route,),((170,190),))
+        result=plan((-5,0),(0,5),other_cranes=(other,))
+        self.assertIsNone(result.route)
+        self.assertTrue(any("груз" in item.message.lower() and item.zone_id=="K2" for item in result.failures))
     def test_direct_route_is_returned_for_open_site(self):
         result = plan((5, 0), (0, 5))
         self.assertIsNotNone(result.route)

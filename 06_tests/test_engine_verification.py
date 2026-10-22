@@ -79,6 +79,17 @@ def make_case() -> tuple[ProjectV3, dict[str, CraneConfigurationV3], ProjectSolu
 
 
 class IndependentVerifierTests(unittest.TestCase):
+    def test_independent_verifier_rejects_other_tower_inside_jib_route_sector(self):
+        project,catalog,solution=make_case()
+        first=replace(solution.stages[0].placements[0],jib_bottom_m=20.0)
+        second=CranePlacementV3("C2","S1","CFG",10,0,jib_bottom_m=23.0)
+        stage=replace(solution.stages[0],placements=(first,second))
+        route=OperationRouteV3("OP1","C1",30,(RouteWaypointV3(5,0,30,"slew"),RouteWaypointV3(0,5,30,"slew")),"source","destination")
+        report=verify_solution(project,catalog,replace(solution,stages=(stage,),operation_routes=(route,)))
+        failed=[check for check in report.checks if check.code=="SECOND_CRANE_CONFLICT" and not check.passed]
+        self.assertTrue(failed)
+        self.assertIn("C2",str(failed[0].measured_value))
+
     def test_exact_route_verifier_catches_arc_crossing_between_safe_waypoints(self):
         project, catalog, solution = make_case()
         source = LiftEndpoint(20.0, -1.7431148549, 0)
