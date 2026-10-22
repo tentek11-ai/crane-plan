@@ -17,7 +17,6 @@
 - Малый Знаменский переулок и Люберцы описывать как ретроспективные объекты, воспроизведенные сторонним проектировщиком в независимой пользовательской среде.
 - Объект на ул. Новаторов описывать как независимый расчет с последующей экспертной оценкой, а не как фактическую реализацию программной схемы.
 - Наличие файлов независимых пользовательских запусков, итоговых ППРк, датированной характеристики проектировщика и письменного заключения Гриценко В. Н. подтверждено автором; документы хранятся у автора и могут быть предоставлены редакции по запросу.
-- Не заявлять денежную экономию без коммерческого предложения; допустимо заявлять сокращение количества кранов и организационно-технологическое преимущество.
 - Продолжительность `1,774` дня относится только к заданному набору из 160 подъемов при 24 ч/сут и коэффициенте использования 0,7.
 - Численные значения публиковать только при наличии файла проекта, итогового ППРк, паспорта крана или явного локатора источника.
 - Исходную отклоненную рукопись и исходные материалы редакции не перезаписывать.
@@ -220,7 +219,6 @@ Tests must reject:
 - `PPRK-005`, `PPRK-006`, `PPRK-007` in public manuscript text;
 - `PASS_WITH_CONDITIONS` in final Russian prose;
 - claims that the one-crane solution was implemented or accepted for implementation;
-- monetary savings without commercial data;
 - `1,774` or `1.774` unless the same paragraph contains `160` and `подъем`/`подъём`;
 - a blanket literature reference containing more than three sources.
 
@@ -280,7 +278,7 @@ Requirements:
 - explain each cited source individually or in claim-specific groups of at most three;
 - include the exact equations from the spec and define every symbol and unit;
 - describe candidate generation at 2 m and contour sampling up to 5 m;
-- state the implemented objective components and distinguish resource priority from monetary cost;
+- state the implemented technical and organizational ranking components without discussing economic factors;
 - provide a separate passport and result subsection for each named object;
 - describe the independent user reproduction of both retrospective cases as completed and document-backed, while publishing only numerical fields that have explicit locators in the available source registers;
 - provide the verified Novatorov numbers and all conditional safety caveats;
