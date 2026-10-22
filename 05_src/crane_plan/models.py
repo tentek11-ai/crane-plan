@@ -272,6 +272,44 @@ class ChainPlanResult:
     failed_leg: LogisticsLeg | None = None
 
 
+class SOZRRestrictionClass(str, Enum):
+    PERMANENT = "PERMANENT"
+    CONDITIONAL = "CONDITIONAL"
+
+
+@dataclass(frozen=True)
+class SOZRContour:
+    zone_id: str
+    points: tuple[Point, ...]
+    restriction_class: SOZRRestrictionClass
+    zone_height_m: float
+    condition: str
+
+
+@dataclass(frozen=True)
+class SOZRPoint:
+    label: str
+    x: float
+    y: float
+    bearing_deg: float
+    radius_m: float
+    restriction_class: SOZRRestrictionClass
+    zone_id: str
+    zone_height_m: float
+    condition: str
+
+
+@dataclass(frozen=True)
+class SOZRPlan:
+    crane_id: str
+    technical_radius_m: float
+    permanent_contours: tuple[SOZRContour, ...]
+    conditional_contours: tuple[SOZRContour, ...]
+    points: tuple[SOZRPoint, ...]
+    critical_routes: tuple[LiftRoute, ...]
+    algorithm_version: str
+
+
 @dataclass(frozen=True)
 class CraneConfiguration:
     id: str
@@ -310,6 +348,7 @@ class Placement:
     tie_geometry_ok: bool = True
     tie_nearest_floors: list[int] = field(default_factory=list)
     radial_limits_m: list[tuple[float, float]] = field(default_factory=list)
+    sozr_plan: SOZRPlan | None = None
 
 
 @dataclass

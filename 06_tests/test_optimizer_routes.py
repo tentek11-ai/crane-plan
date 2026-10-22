@@ -146,6 +146,11 @@ class LogisticsChainTests(unittest.TestCase):
         self.assertTrue(scenarios[0].routes)
         self.assertTrue(any("storage-2" in route.operation_id for route in scenarios[0].routes))
         self.assertFalse(any("storage-1->work" in route.operation_id for route in scenarios[0].routes))
+        self.assertIsNotNone(scenarios[0].placements[0].sozr_plan)
+        self.assertEqual(
+            scenarios[0].placements[0].sozr_plan.critical_routes,
+            tuple(scenarios[0].routes),
+        )
 
     def test_optimizer_reports_each_store_when_no_complete_chain_is_safe(self):
         zones = [

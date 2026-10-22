@@ -29,6 +29,7 @@ from .models import (
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge, required_hook_height
 from .restricted_zones import buffered_zone_polygon, jib_may_overfly, load_may_overfly, tower_is_allowed, validate_zone
 from .route_planner import RoutePlannerSettings, plan_lift_route
+from .sozr import build_sozr_plan
 from .tieins import calculate_tie_in_plan
 
 
@@ -774,7 +775,20 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             required_radius=max((distance((placement.x,placement.y),target) for target in targets),default=0.0)
             mounted=_mounted_jib_length(required_radius,configuration.jib_length_m)
             if mounted is not None:
-                placement=replace(placement,max_radius_m=required_radius,jib_length_m=mounted)
+                sozr_plan = build_sozr_plan(
+                    "K1",
+                    (placement.x, placement.y),
+                    mounted,
+                    project.site.restricted_zones,
+                    planned.routes,
+                    project,
+                )
+                placement=replace(
+                    placement,
+                    max_radius_m=required_radius,
+                    jib_length_m=mounted,
+                    sozr_plan=sozr_plan,
+                )
                 scenarios.append(ScenarioResult(
                     "PASS_WITH_CONDITIONS" if warnings else "PASS",
                     [placement],
@@ -812,6 +826,18 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 route_diagnostics.extend(planned_a.failures)
                 route_diagnostics.extend(planned_b.failures)
                 continue
+            pa = replace(
+                pa,
+                sozr_plan=build_sozr_plan(
+                    "K1", (pa.x, pa.y), pa.jib_length_m, project.site.restricted_zones, planned_a.routes, project
+                ),
+            )
+            pb = replace(
+                pb,
+                sozr_plan=build_sozr_plan(
+                    "K2", (pb.x, pb.y), pb.jib_length_m, project.site.restricted_zones, planned_b.routes, project
+                ),
+            )
             warnings = sorted(set(wa + wb + ["Совместная работа допускается только по рассчитанным секторам, с разными уровнями стрел, координатной защитой и запретом одновременного входа двух грузов в общую зону"]))
             scenarios.append(ScenarioResult(
                 "PASS_WITH_CONDITIONS",
