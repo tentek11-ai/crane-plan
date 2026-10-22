@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from math import hypot, isfinite
+from math import atan2, degrees, hypot, isfinite, sqrt
 
 from .models import Point
 
@@ -97,6 +97,103 @@ def segment_intersects_polygon(a: Point, b: Point, polygon: list[Point], include
     if include_endpoints and (point_in_polygon(a, polygon) or point_in_polygon(b, polygon)):
         return True
     return any(segments_intersect(a, b, polygon[i], polygon[(i + 1) % len(polygon)]) for i in range(len(polygon)))
+
+
+def segment_intersects_polygon_exact(
+    a: Point,
+    b: Point,
+    polygon: list[Point],
+    boundary_is_collision: bool = True,
+) -> bool:
+    """Return whether a complete segment enters a polygon.
+
+    When boundary contact is allowed, collinear/tangent contact is ignored but a
+    proper crossing into the interior remains a collision.
+    """
+    if point_in_polygon(a, polygon, include_boundary=boundary_is_collision):
+        return True
+    if point_in_polygon(b, polygon, include_boundary=boundary_is_collision):
+        return True
+    if boundary_is_collision:
+        return any(
+            segments_intersect(a, b, polygon[index], polygon[(index + 1) % len(polygon)])
+            for index in range(len(polygon))
+        )
+
+    def orient(p: Point, q: Point, r: Point) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    for index in range(len(polygon)):
+        c, d = polygon[index], polygon[(index + 1) % len(polygon)]
+        o1, o2, o3, o4 = orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b)
+        if o1 * o2 < -EPS and o3 * o4 < -EPS:
+            return True
+    midpoint = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+    return point_in_polygon(midpoint, polygon, include_boundary=False)
+
+
+def segment_circle_intersections(a: Point, b: Point, center: Point, radius: float) -> list[Point]:
+    if radius < 0:
+        raise ValueError("Радиус не может быть отрицательным")
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    fx, fy = a[0] - center[0], a[1] - center[1]
+    coefficient = dx * dx + dy * dy
+    if coefficient <= EPS:
+        return [a] if abs(distance(a, center) - radius) <= EPS else []
+    linear = 2.0 * (fx * dx + fy * dy)
+    constant = fx * fx + fy * fy - radius * radius
+    discriminant = linear * linear - 4.0 * coefficient * constant
+    if discriminant < -EPS:
+        return []
+    roots = [-linear / (2.0 * coefficient)] if abs(discriminant) <= EPS else [
+        (-linear - sqrt(max(0.0, discriminant))) / (2.0 * coefficient),
+        (-linear + sqrt(max(0.0, discriminant))) / (2.0 * coefficient),
+    ]
+    result: list[Point] = []
+    for ratio in sorted(roots):
+        if -EPS <= ratio <= 1.0 + EPS:
+            point = (a[0] + ratio * dx, a[1] + ratio * dy)
+            normalized = (round(point[0], 12), round(point[1], 12))
+            if normalized not in result:
+                result.append(normalized)
+    return result
+
+
+def _angle_on_arc(angle: float, start: float, end: float, clockwise: bool) -> bool:
+    angle, start, end = angle % 360.0, start % 360.0, end % 360.0
+    if clockwise:
+        return (start - angle) % 360.0 <= (start - end) % 360.0 + EPS
+    return (angle - start) % 360.0 <= (end - start) % 360.0 + EPS
+
+
+def arc_intersects_polygon_exact(
+    center: Point,
+    radius: float,
+    start_deg: float,
+    end_deg: float,
+    clockwise: bool,
+    polygon: list[Point],
+    boundary_is_collision: bool = True,
+) -> bool:
+    if radius < 0:
+        raise ValueError("Радиус не может быть отрицательным")
+    start_radians = start_deg * 3.141592653589793 / 180.0
+    end_radians = end_deg * 3.141592653589793 / 180.0
+    from math import cos, sin
+
+    start_point = (center[0] + radius * cos(start_radians), center[1] + radius * sin(start_radians))
+    end_point = (center[0] + radius * cos(end_radians), center[1] + radius * sin(end_radians))
+    if point_in_polygon(start_point, polygon, include_boundary=boundary_is_collision):
+        return True
+    if point_in_polygon(end_point, polygon, include_boundary=boundary_is_collision):
+        return True
+    for index in range(len(polygon)):
+        a, b = polygon[index], polygon[(index + 1) % len(polygon)]
+        for point in segment_circle_intersections(a, b, center, radius):
+            angle = degrees(atan2(point[1] - center[1], point[0] - center[0])) % 360.0
+            if _angle_on_arc(angle, start_deg, end_deg, clockwise):
+                return True
+    return False
 
 
 def validate_polygon(polygon: list[Point], name: str) -> list[str]:
