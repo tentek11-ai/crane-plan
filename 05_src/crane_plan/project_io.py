@@ -10,7 +10,15 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from .models import Load, ProjectInput, SiteInput, WorkPoint
+from .models import (
+    Load,
+    ProjectInput,
+    RestrictedZone,
+    RestrictedZoneKind,
+    SiteInput,
+    WarningAcceptance,
+    WorkPoint,
+)
 
 
 def safe_name(value: str) -> str:
@@ -40,7 +48,7 @@ def save_project(
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     payload = project.to_dict()
-    payload["schema_version"] = 2
+    payload["schema_version"] = 3
     payload["saved_at"] = datetime.now().isoformat(timespec="seconds")
     payload["scenarios"] = scenarios or []
     payload["selected_scenario_index"] = selected_scenario_index
@@ -73,16 +81,44 @@ def load_project(path: str | Path) -> ProjectInput:
     if source.stat().st_size > 20 * 1024 * 1024:
         raise ValueError("project.json превышает допустимый размер 20 МБ")
     data = json.loads(source.read_text(encoding="utf-8"))
-    if data.get("schema_version") not in (None, 1, 2):
+    source_schema_version = data.get("schema_version")
+    if source_schema_version not in (None, 1, 2, 3):
         raise ValueError(f"Неподдерживаемая версия проекта: {data.get('schema_version')}")
     for key in ("site", "loads", "work_points"):
         if key not in data:
             raise ValueError(f"Повреждённый проект: отсутствует раздел {key}")
     site_data = data["site"]
+    restricted_zones: list[RestrictedZone] = []
+    for index, item in enumerate(site_data.get("restricted_zones", []), start=1):
+        if isinstance(item, dict):
+            restricted_zones.append(
+                RestrictedZone(
+                    id=str(item.get("id") or f"zone-{index}"),
+                    name=str(item.get("name") or f"Опасная зона {index}"),
+                    kind=RestrictedZoneKind(item.get("kind", RestrictedZoneKind.FULL_EXCLUSION)),
+                    polygon=[tuple(point) for point in item.get("polygon", [])],
+                    height_m=float(item.get("height_m", 0.0)),
+                    horizontal_clearance_m=float(item.get("horizontal_clearance_m", 0.0)),
+                    note=str(item.get("note", "")),
+                    verified=bool(item.get("verified", True)),
+                    source_refs=[str(value) for value in item.get("source_refs", [])],
+                )
+            )
+        else:
+            restricted_zones.append(
+                RestrictedZone(
+                    id=f"legacy-zone-{index}",
+                    name=f"Опасная зона {index}",
+                    kind=RestrictedZoneKind.FULL_EXCLUSION,
+                    polygon=[tuple(point) for point in item],
+                    height_m=0.0,
+                    verified=False,
+                )
+            )
     site = SiteInput(
         boundary=[tuple(p) for p in site_data["boundary"]],
         building=[tuple(p) for p in site_data["building"]],
-        restricted_zones=[[tuple(p) for p in zone] for zone in site_data.get("restricted_zones", [])],
+        restricted_zones=restricted_zones,
         unloading_zone=[tuple(p) for p in site_data.get("unloading_zone", [])],
         storage_zones=[[tuple(p) for p in zone] for zone in site_data.get("storage_zones", [])],
         min_crane_to_building_m=site_data.get("min_crane_to_building_m", 1.0),
@@ -92,7 +128,10 @@ def load_project(path: str | Path) -> ProjectInput:
     fields["site"] = site
     fields["loads"] = [Load(**item) for item in data["loads"]]
     fields["work_points"] = [WorkPoint(**item) for item in data["work_points"]]
-    fields["schema_version"] = 2
+    fields["schema_version"] = 3
+    fields["warning_acceptances"] = [
+        WarningAcceptance(**item) for item in data.get("warning_acceptances", [])
+    ]
     for key in ("plan_crop_box", "section_crop_box"):
         if key in fields:
             fields[key] = tuple(fields[key])

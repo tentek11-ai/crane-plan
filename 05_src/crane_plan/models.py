@@ -3,10 +3,66 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from enum import Enum
 from typing import Any
 
 
 Point = tuple[float, float]
+
+
+def _plain_value(value: Any) -> Any:
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {key: _plain_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_value(item) for item in value]
+    return value
+
+
+class RestrictedZoneKind(str, Enum):
+    LOAD_PROHIBITED = "LOAD_PROHIBITED"
+    HEIGHT_OBSTACLE = "HEIGHT_OBSTACLE"
+    FULL_EXCLUSION = "FULL_EXCLUSION"
+
+
+@dataclass
+class RestrictedZone:
+    id: str
+    name: str
+    kind: RestrictedZoneKind
+    polygon: list[Point]
+    height_m: float
+    horizontal_clearance_m: float = 0.0
+    note: str = ""
+    verified: bool = True
+    source_refs: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.kind = RestrictedZoneKind(self.kind)
+        self.polygon = [tuple(point) for point in self.polygon]
+        if len(set(self.polygon)) < 3:
+            raise ValueError("Контур опасной зоны должен содержать не менее трёх уникальных точек")
+        if self.height_m < 0:
+            raise ValueError("Высота опасной зоны не может быть отрицательной")
+        if self.horizontal_clearance_m < 0:
+            raise ValueError("Дополнительный горизонтальный запас не может быть отрицательным")
+
+    def __iter__(self):
+        return iter(self.polygon)
+
+    def __len__(self) -> int:
+        return len(self.polygon)
+
+    def __getitem__(self, index):
+        return self.polygon[index]
+
+
+@dataclass(frozen=True)
+class WarningAcceptance:
+    warning_id: str
+    input_sha256: str
+    comment: str = ""
 
 
 @dataclass
@@ -48,7 +104,7 @@ class WorkPoint:
 class SiteInput:
     boundary: list[Point]
     building: list[Point]
-    restricted_zones: list[list[Point]] = field(default_factory=list)
+    restricted_zones: list[RestrictedZone] = field(default_factory=list)
     unloading_zone: list[Point] = field(default_factory=list)
     storage_zones: list[list[Point]] = field(default_factory=list)
     min_crane_to_building_m: float = 1.0
@@ -99,12 +155,16 @@ class ProjectInput:
     project_stage: str = "ППРк"
     checked_by: str = ""
     approved_by: str = ""
-    schema_version: int = 2
+    schema_version: int = 3
     restricted_zones_confirmed: bool = False
     loads_verified: bool = False
+    route_angle_step_deg: float = 1.0
+    route_radius_step_m: float = 0.5
+    vertical_clearance_m: float = 3.0
+    warning_acceptances: list[WarningAcceptance] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return _plain_value(asdict(self))
 
 
 @dataclass(frozen=True)
@@ -181,4 +241,4 @@ class ScenarioResult:
     selection_audit: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return _plain_value(asdict(self))
