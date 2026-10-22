@@ -41,7 +41,7 @@ from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_c
 from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
 
 
-APP_VERSION = "2.2.2"
+APP_VERSION = "3.0.0"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 

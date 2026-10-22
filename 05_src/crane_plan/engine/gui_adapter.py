@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from math import ceil
 import re
 
-from crane_plan.geometry import polygon_centroid
+from crane_plan.geometry import point_in_polygon, polygon_centroid
 from crane_plan.models import ProjectInput, ScenarioResult
 from crane_plan.restricted_zones import buffered_zone_polygon
 
@@ -73,6 +73,11 @@ def _logistics_source(
                 storage_index = int(match.group(1)) - 1
                 if 0 <= storage_index < len(project.site.storage_zones):
                     return polygon_centroid(project.site.storage_zones[storage_index]), None
+            if route.operation_id.startswith(f"OP-W{work_index + 1}-") and route.waypoints:
+                source=route.waypoints[0].point
+                for polygon in project.site.storage_zones:
+                    if point_in_polygon(source,polygon):
+                        return source,None
         return None, AdapterIssue(
             "LOGISTICS_ROUTE_NOT_SELECTED",
             f"Для точки подачи {work_index + 1} не выбран безопасный маршрут через одну из зон складирования.",
@@ -290,15 +295,21 @@ def adapt_scenario_v21(
             (
                 route
                 for route in scenario.routes
-                if route.operation_id.startswith(f"WP{work_number}:")
-                and route.operation_id.endswith(f"->work-{work_number}")
+                if route.operation_id == operation.id
+                or (
+                    route.operation_id.startswith(f"WP{work_number}:")
+                    and route.operation_id.endswith(f"->work-{work_number}")
+                )
             ),
             None,
         )
         if selected is None:
             continue
-        route_name = selected.operation_id.split(":", 1)[1]
-        source_id, destination_id = route_name.split("->", 1)
+        if ":" in selected.operation_id and "->" in selected.operation_id:
+            route_name = selected.operation_id.split(":", 1)[1]
+            source_id, destination_id = route_name.split("->", 1)
+        else:
+            source_id, destination_id = "selected-logistics", f"work-{work_number}"
         operation_routes.append(
             OperationRouteV3(
                 operation.id,
