@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
 
 from PIL import ImageTk
@@ -26,16 +29,36 @@ from .engine import (
     verify_scenarios_v21,
 )
 from .library import load_library, open_local_path, resolve_local_file
-from .models import Load, ProjectInput, SiteInput, WorkPoint
+from .models import Load, ProjectInput, RestrictedZone, RestrictedZoneKind, SiteInput, WorkPoint
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
+from .recalculation import CalculationState, RecalculationCoordinator, accept_warning, current_warning_acceptances
 from .report import generate_report
+from .restricted_zones import validate_zone
+from .sozr_canvas import build_sozr_canvas_primitives, draw_sozr_canvas
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
+from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
 
 
-APP_VERSION = "2.2.2"
+APP_VERSION = "3.0.1"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
+
+
+@dataclass
+class _CalculationBundle:
+    project: ProjectInput
+    reminders: list[str]
+    scenarios: list
+    verifications: list
+
+    @property
+    def status(self) -> str:
+        if not self.scenarios or self.scenarios[0].status == "BLOCKED":
+            return "NO_SOLUTION"
+        if any(item.status is IntegrationStatus.EXPERT_REVIEW_REQUIRED for item in self.verifications):
+            return "EXPERT_REVIEW"
+        return "CURRENT"
 
 
 def _sector_text(start, end):
@@ -126,7 +149,8 @@ class CranePlanApp(tk.Tk):
         self.site_points: list[tuple[float, float]] = []
         self.building_points: list[tuple[float, float]] = []
         self.current_zone_points: list[tuple[float, float]] = []
-        self.restricted_zones: list[list[tuple[float, float]]] = []
+        self.restricted_zones: list[RestrictedZone] = []
+        self.selected_restricted_zone_id: str | None = None
         self.unloading_points: list[tuple[float, float]] = []
         self.current_storage_points: list[tuple[float, float]] = []
         self.storage_zones: list[list[tuple[float, float]]] = []
@@ -138,6 +162,7 @@ class CranePlanApp(tk.Tk):
         self.selected_release_index: int | None = None
         self.calculation_input_snapshot: str | None = None
         self.loads_verified = tk.BooleanVar(value=False)
+        self.warning_acceptances = []
         self.release_variant_var = tk.StringVar(value="")
         self.report_page_order: list[int] | None = None
         self.report_excluded_pages: set[int] = set()
@@ -145,6 +170,7 @@ class CranePlanApp(tk.Tk):
         self._configure_revit_theme()
         self._build_ui()
         self._configure_text_editing()
+        self._configure_recalculation()
 
     def _default_loads(self) -> list[Load]:
         data = json.loads(self.loads_path.read_text(encoding="utf-8"))
@@ -848,6 +874,16 @@ class CranePlanApp(tk.Tk):
         plan_x=ttk.Scrollbar(canvas_frame,orient="horizontal",command=self.canvas.xview); plan_y=ttk.Scrollbar(canvas_frame,orient="vertical",command=self.canvas.yview)
         self.canvas.configure(xscrollcommand=plan_x.set,yscrollcommand=plan_y.set)
         self.canvas.grid(row=0,column=0,sticky="nsew"); plan_y.grid(row=0,column=1,sticky="ns"); plan_x.grid(row=1,column=0,sticky="ew")
+        zone_panel=ttk.LabelFrame(canvas_frame,text="Опасные зоны")
+        zone_panel.grid(row=0,column=2,rowspan=2,sticky="ns",padx=(6,0))
+        self.zone_tree=ttk.Treeview(zone_panel,columns=("type","height"),show="tree headings",height=12)
+        self.zone_tree.heading("#0",text="Имя"); self.zone_tree.heading("type",text="Тип"); self.zone_tree.heading("height",text="H, м")
+        self.zone_tree.column("#0",width=120); self.zone_tree.column("type",width=150); self.zone_tree.column("height",width=55,anchor="e")
+        self.zone_tree.pack(fill="both",expand=True,padx=5,pady=5)
+        self.zone_tree.bind("<<TreeviewSelect>>",self._on_zone_table_select)
+        zone_buttons=ttk.Frame(zone_panel); zone_buttons.pack(fill="x",padx=5,pady=(0,5))
+        ttk.Button(zone_buttons,text="Изменить",command=self.edit_selected_restricted_zone).pack(side="left",padx=2)
+        ttk.Button(zone_buttons,text="Удалить",command=self.delete_selected_restricted_zone).pack(side="left",padx=2)
         self.canvas.bind("<ButtonPress-1>", self._on_plan_press)
         self.canvas.bind("<B1-Motion>", self._on_plan_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_plan_release)
@@ -936,7 +972,11 @@ class CranePlanApp(tk.Tk):
         self.commercial_offer = tk.BooleanVar(value=False)
         ttk.Checkbutton(options, text="Есть коммерческое предложение", variable=self.commercial_offer).grid(row=7,column=1,columnspan=2,sticky="w",pady=4)
         self.daily_cost = self._field(options, 8, "Стоимость одного крана в сутки, руб.", "0", 14)
-        ttk.Button(frame, text="РАССЧИТАТЬ ДО 3 ВАРИАНТОВ", command=self.run_calculation, style="Accent.TButton").pack(pady=8)
+        calculation_bar=ttk.Frame(frame); calculation_bar.pack(fill="x",padx=10,pady=8)
+        ttk.Button(calculation_bar, text="ПЕРЕСЧИТАТЬ СЕЙЧАС", command=self.run_calculation, style="Accent.TButton").pack(side="left")
+        self.calculation_state_var=tk.StringVar(value="Нет актуального расчёта")
+        ttk.Label(calculation_bar,textvariable=self.calculation_state_var).pack(side="left",padx=12)
+        ttk.Button(calculation_bar,text="Игнорировать предупреждение",command=self.accept_selected_warning).pack(side="right")
         release_bar = ttk.Frame(frame)
         release_bar.pack(fill="x", padx=10, pady=(0, 4))
         ttk.Label(release_bar, text="Вариант для выпуска:").pack(side="left")
@@ -948,7 +988,7 @@ class CranePlanApp(tk.Tk):
             width=52,
         )
         self.release_variant_combo.pack(side="left", padx=8)
-        self.release_variant_combo.bind("<<ComboboxSelected>>", lambda _event: self._selected_release_index())
+        self.release_variant_combo.bind("<<ComboboxSelected>>", self._on_release_variant_selected)
         self.results = tk.Text(frame, height=24, wrap="word", bg=UI["field"], fg=UI["text"], insertbackground=UI["text"], selectbackground=UI["selection"], relief="flat", padx=10, pady=8)
         self.results.pack(fill="both", expand=True, padx=10, pady=8)
 
@@ -977,7 +1017,7 @@ class CranePlanApp(tk.Tk):
                 (self.floors,project.floors),(self.tie_length,project.tie_length_m),(self.tie_angle,project.tie_angle_deg),
             ): var.set(str(value))
             self.priority.set(project.priority); self.screen_possible.set(project.protective_screen_possible); self.commercial_offer.set(project.commercial_offer_present); self.tie_ins_possible.set(project.tie_ins_possible); self.loads_verified.set(project.loads_verified)
-            self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=[list(z) for z in project.site.restricted_zones]
+            self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=list(project.site.restricted_zones)
             self.unloading_points=list(project.site.unloading_zone); self.storage_zones=[list(z) for z in project.site.storage_zones]; self.work_points=list(project.work_points)
             self.current_zone_points=[]; self.current_storage_points=[]; self.closed_contours={"site","building"}
             if self.unloading_points: self.closed_contours.add("unloading")
@@ -995,6 +1035,8 @@ class CranePlanApp(tk.Tk):
             self.load_tree.delete(*self.load_tree.get_children())
             for load in project.loads: self.load_tree.insert("","end",values=(load.name,load.load_kg,load.rigging_kg,load.length_m,load.width_m,load.height_m,load.lifts,"да" if load.active else "нет"))
             self.no_restricted_confirmed.set(project.restricted_zones_confirmed)
+            self.warning_acceptances=list(project.warning_acceptances)
+            self._refresh_zone_table()
             if self.plan_pdf:
                 self.plan_label.config(text=Path(self.plan_pdf).name); self._show_plan(); self._redraw_loaded_markup()
             else: self.plan_label.config(text="Исходный план не найден; выберите PDF повторно")
@@ -1019,10 +1061,95 @@ class CranePlanApp(tk.Tk):
         self.contour_pixels["site"]=draw_polygon(self.site_points,DRAW_COLORS["site"],"draw_site") or []
         self.contour_pixels["building"]=draw_polygon(self.building_points,DRAW_COLORS["building"],"draw_building") or []
         self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
-        for i,zone in enumerate(self.restricted_zones): draw_polygon(zone,DRAW_COLORS["restricted"],f"draw_restricted_{i}")
+        for i,zone in enumerate(self.restricted_zones): self._draw_restricted_zone(zone,i)
         for i,zone in enumerate(self.storage_zones): draw_polygon(zone,DRAW_COLORS["storage"],f"draw_storage_{i}")
         for i,wp in enumerate(self.work_points,1):
             x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
+        self._draw_selected_sozr()
+        self.canvas.tag_raise("markup")
+
+    def _on_release_variant_selected(self,_event=None) -> None:
+        self._selected_release_index()
+        self._draw_selected_sozr()
+
+    def _draw_selected_sozr(self) -> None:
+        if "canvas" not in self.__dict__:
+            return
+        self.canvas.delete("sozr")
+        index=self._selected_release_index()
+        if index is None or index>=len(self.scenarios) or not self.origin_px or not self.m_per_pixel:
+            return
+        primitives=[]
+        for placement in self.scenarios[index].placements:
+            if placement.sozr_plan is not None:
+                primitives.extend(build_sozr_canvas_primitives(placement.sozr_plan,self._world_to_canvas))
+        draw_sozr_canvas(self.canvas,primitives)
+
+    def _draw_restricted_zone(self, zone: RestrictedZone, index: int) -> None:
+        if not zone.polygon or not self.origin_px or not self.m_per_pixel:
+            return
+        pixels=[self._world_to_canvas(point) for point in zone.polygon]
+        coords=[value for point in pixels for value in point]
+        selected=zone.id==self.selected_restricted_zone_id
+        color="#ff9d2e" if zone.kind is RestrictedZoneKind.HEIGHT_OBSTACLE else DRAW_COLORS["restricted"]
+        stipple={
+            RestrictedZoneKind.FULL_EXCLUSION:"",
+            RestrictedZoneKind.LOAD_PROHIBITED:"gray25",
+            RestrictedZoneKind.HEIGHT_OBSTACLE:"gray50",
+        }[zone.kind]
+        fill=color
+        tag=f"draw_restricted_{index}"
+        self.canvas.create_polygon(
+            *coords,outline=color,fill=fill,stipple=stipple,width=4 if selected else 2,
+            tags=("markup",tag,f"restricted_zone_{zone.id}"),
+        )
+        cx=sum(point[0] for point in pixels)/len(pixels); cy=sum(point[1] for point in pixels)/len(pixels)
+        label=zone.name
+        label+=f"\nH={zone.height_m:g} м"
+        self.canvas.create_text(cx,cy,text=label,fill=color,justify="center",tags=("markup",tag))
+
+    def _refresh_zone_table(self) -> None:
+        if not hasattr(self,"zone_tree"):
+            return
+        self.zone_tree.delete(*self.zone_tree.get_children())
+        for zone in self.restricted_zones:
+            self.zone_tree.insert("","end",iid=zone.id,text=zone.name,values=(ZONE_KIND_LABELS[zone.kind],f"{zone.height_m:g}"))
+        if self.selected_restricted_zone_id in {zone.id for zone in self.restricted_zones}:
+            self.zone_tree.selection_set(self.selected_restricted_zone_id)
+
+    def _on_zone_table_select(self, _event=None) -> None:
+        selection=self.zone_tree.selection()
+        if selection:
+            self.select_restricted_zone(selection[0])
+
+    def select_restricted_zone(self, zone_id: str) -> None:
+        self.selected_restricted_zone_id=zone_id
+        self.canvas.delete("markup")
+        self._redraw_loaded_markup()
+
+    def edit_selected_restricted_zone(self) -> None:
+        zone=next((item for item in self.restricted_zones if item.id==self.selected_restricted_zone_id),None)
+        if zone is None:
+            messagebox.showinfo("Опасные зоны","Выберите зону в таблице.")
+            return
+        result=edit_restricted_zone(self,zone.polygon,zone)
+        if result.cancelled or result.zone is None:
+            return
+        self.restricted_zones=[result.zone if item.id==zone.id else item for item in self.restricted_zones]
+        self._refresh_zone_table(); self.canvas.delete("markup"); self._redraw_loaded_markup()
+        self._mark_calculation_changed()
+
+    def delete_selected_restricted_zone(self) -> None:
+        zone=next((item for item in self.restricted_zones if item.id==self.selected_restricted_zone_id),None)
+        if zone is None:
+            messagebox.showinfo("Опасные зоны","Выберите зону в таблице.")
+            return
+        if not messagebox.askyesno("Удаление зоны",f"Удалить зону «{zone.name}»?"):
+            return
+        self.restricted_zones=[item for item in self.restricted_zones if item.id!=zone.id]
+        self.selected_restricted_zone_id=None
+        self._refresh_zone_table(); self.canvas.delete("markup"); self._redraw_loaded_markup()
+        self._mark_calculation_changed()
 
     def _redraw_section_calibration(self):
         if not self.section_origin_px or not self.section_m_per_pixel: return
@@ -1234,23 +1361,31 @@ class CranePlanApp(tk.Tk):
 
     def _on_plan_press(self,event):
         if self.plan_crop_active: self._crop_press(self.canvas,event)
-        else: self.on_canvas_click(event)
+        else:
+            self.on_canvas_click(event)
+            self._mark_calculation_changed()
 
     def _on_plan_drag(self,event):
         if self.plan_crop_active: self._crop_drag(self.canvas,event)
 
     def _on_plan_release(self,event):
-        if self.plan_crop_active: self._finish_crop(event)
+        if self.plan_crop_active:
+            self._finish_crop(event)
+            self._mark_calculation_changed()
 
     def _on_section_press(self,event):
         if self.section_crop_active: self._crop_press(self.section_canvas,event)
-        else: self.on_section_click(event)
+        else:
+            self.on_section_click(event)
+            self._mark_calculation_changed()
 
     def _on_section_drag(self,event):
         if self.section_crop_active: self._crop_drag(self.section_canvas,event)
 
     def _on_section_release(self,event):
-        if self.section_crop_active: self._finish_crop(event,section=True)
+        if self.section_crop_active:
+            self._finish_crop(event,section=True)
+            self._mark_calculation_changed()
 
     def reset_plan_crop(self):
         if not self.plan_pdf or not self._confirm_crop_reset(): return
@@ -1294,10 +1429,28 @@ class CranePlanApp(tk.Tk):
         if len(self.section_calibration_points)==2:
             try:
                 p1,p2=self.section_calibration_points; distance=float(self.section_distance_var.get())
+                contour_pixels=(
+                    [self._section_world_to_pixel(point) for point in self.section_building_points]
+                    if self.section_building_points and self.section_origin_px and self.section_m_per_pixel
+                    else []
+                )
                 self.section_m_per_pixel=calibration_m_per_pixel(p1,p2,distance); self.section_origin_px=p1
                 length=math.hypot(p2[0]-p1[0],p2[1]-p1[1]); self.section_axis=((p2[0]-p1[0])/length,(p2[1]-p1[1])/length)
+                if contour_pixels:
+                    self.section_building_points=[self._section_pixel_to_world(point) for point in contour_pixels]
+                    self._normalize_section_building_reference()
+                    self._redraw_section_building_contour()
+                height_sync_note=""
+                try:
+                    if "pit_bottom" in self.__dict__ and "parapet" in self.__dict__:
+                        pit=float(self.pit_bottom.get().replace(",",".")); parapet=float(self.parapet.get().replace(",","."))
+                        if abs((parapet-pit)-distance)>.5:
+                            self.parapet.set(f"{pit+distance:g}")
+                            height_sync_note=" Отметка верха парапета синхронизирована с выбранной высотой."
+                except ValueError:
+                    pass
                 self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")
-                self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.")
+                self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.{height_sync_note}")
             except Exception as exc:
                 messagebox.showerror("Ошибка масштаба разреза",str(exc)); self.section_calibration_points.clear()
 
@@ -1383,10 +1536,20 @@ class CranePlanApp(tk.Tk):
             return
         self.canvas.create_line(*pixels[-1], *pixels[0], fill=DRAW_COLORS[self.mode], width=2, tags=("markup", self._current_contour_tag()))
         if self.mode == "restricted":
-            self.restricted_zones.append(self.current_zone_points[:])
+            polygon=self.current_zone_points[:]
+            result=edit_restricted_zone(self,polygon)
+            self.canvas.delete(self._current_contour_tag())
             self.current_zone_points.clear()
             self.contour_pixels["restricted"] = []
-            self.status.set(f"Запретная зона замкнута. Всего зон: {len(self.restricted_zones)}. Можно рисовать следующую.")
+            if result.cancelled or result.zone is None:
+                self.status.set("Добавление опасной зоны отменено.")
+                return
+            self.restricted_zones.append(result.zone)
+            self.selected_restricted_zone_id=result.zone.id
+            self._refresh_zone_table()
+            self._draw_restricted_zone(result.zone,len(self.restricted_zones)-1)
+            self.status.set(f"Опасная зона «{result.zone.name}» добавлена. Всего зон: {len(self.restricted_zones)}.")
+            self._mark_calculation_changed()
         elif self.mode == "storage":
             self.storage_zones.append(self.current_storage_points[:]); self.current_storage_points.clear(); self.contour_pixels["storage"]=[]
             self.status.set(f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. Можно рисовать следующую.")
@@ -1418,6 +1581,7 @@ class CranePlanApp(tk.Tk):
     def clear_markup(self):
         self._clear_plan_geometry()
         self._show_plan(); self.status.set("Разметка очищена. Выберите две точки масштаба.")
+        self._mark_calculation_changed()
 
     def auto_suggest_boundary(self):
         if not self.plan_pdf or self.m_per_pixel is None:
@@ -1478,6 +1642,144 @@ class CranePlanApp(tk.Tk):
         self.loads_verified.set(False)
         self._reset_calculation_results()
 
+    def _configure_recalculation(self) -> None:
+        self._calculation_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="crane-plan-calculation")
+        self.recalculation=RecalculationCoordinator(
+            snapshot_factory=self._automatic_calculation_snapshot,
+            calculate=self._calculate_snapshot,
+            schedule=lambda delay,callback:self.after(delay,callback),
+            cancel_schedule=self.after_cancel,
+            submit=self._calculation_executor.submit,
+            on_state=self._show_calculation_state,
+            on_result=self._apply_automatic_calculation,
+        )
+        excluded={
+            id(self.status),id(self.release_variant_var),id(self.report_selection_var),
+            id(self.report_path_var),id(self.calculation_state_var),
+        }
+        self._recalculation_traces=[]
+        seen=set()
+        for value in self.__dict__.values():
+            if isinstance(value,tk.Variable) and id(value) not in excluded and id(value) not in seen:
+                seen.add(id(value))
+                token=value.trace_add("write",lambda *_args:self._mark_calculation_changed())
+                self._recalculation_traces.append((value,token))
+
+    def _mark_calculation_changed(self) -> None:
+        if "recalculation" in self.__dict__:
+            self.recalculation.mark_changed()
+
+    def _show_calculation_state(self,state: CalculationState) -> None:
+        labels={
+            CalculationState.MISSING_INPUT:"Не хватает исходных данных",
+            CalculationState.STALE:"Данные изменены — ожидается перерасчёт",
+            CalculationState.RUNNING:"Выполняется расчёт…",
+            CalculationState.CURRENT:"Расчёт актуален",
+            CalculationState.NO_SOLUTION:"Вариант не найден — см. причины ниже",
+            CalculationState.EXPERT_REVIEW:"Требуется экспертная проверка",
+        }
+        self.calculation_state_var.set(labels[state])
+
+    def _automatic_calculation_snapshot(self):
+        blockers,reminders=self._input_issues()
+        if blockers:
+            self._show_input_check(blockers,reminders)
+            raise ValueError("; ".join(blockers))
+        project=self._project()
+        serialized=self._project_snapshot(project)
+        digest=hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+        return digest,(project,reminders)
+
+    def _calculate_snapshot(self,snapshot) -> _CalculationBundle:
+        project,reminders=snapshot
+        catalog=load_catalog(self.catalog_path,self.user_catalog_path)
+        scenarios=optimize(project,catalog,3,2.0)
+        verifications=[]
+        if scenarios and scenarios[0].status!="BLOCKED":
+            run_id=f"GUI-{datetime.now().astimezone():%Y%m%dT%H%M%S}-{uuid4().hex[:8]}"
+            created_at=datetime.now().astimezone().isoformat(timespec="seconds")
+            try:
+                verifications=list(verify_scenarios_v21(project,scenarios,load_catalog_v3(self.catalog_v3_path),run_id=run_id,created_at=created_at))
+            except Exception as exc:
+                verifications=[ScenarioVerificationV21(index,IntegrationStatus.EXPERT_REVIEW_REQUIRED,False,(f"V3_CATALOG_UNAVAILABLE: каталог V3 не загружен: {exc}",),None,None) for index,_scenario in enumerate(scenarios)]
+        return _CalculationBundle(project,reminders,list(scenarios),verifications)
+
+    def _apply_automatic_calculation(self,result) -> None:
+        if isinstance(result,Exception):
+            self.results.delete("1.0","end")
+            self.results.insert("end",f"Расчёт не выполнен: {result}")
+            return
+        current_hash=hashlib.sha256(self._project_snapshot(result.project).encode("utf-8")).hexdigest()
+        self.warning_acceptances=current_warning_acceptances(self.warning_acceptances,current_hash)
+        result.project.warning_acceptances=list(self.warning_acceptances)
+        self.scenarios=result.scenarios; self.scenario_verifications=result.verifications
+        self.calculation_input_snapshot=self._project_snapshot(result.project)
+        self.report_page_order=None; self.report_excluded_pages.clear()
+        self.report_selection_var.set("Состав листов: полный комплект по умолчанию")
+        self.results.delete("1.0","end")
+        if not self.scenarios or self.scenarios[0].status=="BLOCKED":
+            self.results.insert("end","ПОДХОДЯЩИЙ ВАРИАНТ НЕ НАЙДЕН\n\nПочему расчёт не прошёл:\n")
+            for text in (self.scenarios[0].reasons if self.scenarios else ["Расчёт не вернул вариантов"]): self.results.insert("end",f"  • {text}\n")
+            return
+        self._refresh_release_variant_choices()
+        for index,scenario in enumerate(self.scenarios,1):
+            self.results.insert("end",f"ВАРИАНТ {index}: {scenario.status}\n")
+            for crane_index,placement in enumerate(scenario.placements,1):
+                self.results.insert("end",f"  К{crane_index} {placement.model}: X={placement.x:.1f}, Y={placement.y:.1f}; стрела {placement.jib_length_m:.1f} м; крюк {placement.required_hook_height_m:.1f} м\n")
+            for text in scenario.warnings+scenario.reasons: self.results.insert("end",f"  • {text}\n")
+            if index-1<len(self.scenario_verifications): self.results.insert("end",self._render_scenario_verification(self.scenario_verifications[index-1]))
+            self.results.insert("end","\n")
+        if result.reminders:
+            self.results.insert("end","ДОПОЛНИТЬ ДЛЯ ПОЛНОГО ППРк:\n")
+            for text in result.reminders:self.results.insert("end",f"  • {text}\n")
+
+    def accept_selected_warning(self) -> None:
+        index=self._selected_release_index()
+        if index is None or index>=len(self.scenarios):
+            messagebox.showinfo("Предупреждения","Сначала выполните расчёт и выберите вариант.")
+            return
+        warnings=self.scenarios[index].warnings
+        if not warnings:
+            messagebox.showinfo("Предупреждения","У выбранного варианта нет предупреждений, которые можно принять.")
+            return
+        warning_index=0
+        if len(warnings)>1:
+            lines="\n".join(f"{number}. {text}" for number,text in enumerate(warnings,1))
+            selected=simpledialog.askinteger(
+                "Выбор предупреждения",f"Выберите предупреждение:\n\n{lines}",
+                parent=self,minvalue=1,maxvalue=len(warnings),
+            )
+            if selected is None:return
+            warning_index=selected-1
+        warning=warnings[warning_index]
+        snapshot=self.calculation_input_snapshot or ""
+        input_hash=hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
+        warning_id=hashlib.sha256(warning.encode("utf-8")).hexdigest()[:16]
+        comment=simpledialog.askstring("Принятие предупреждения",f"{warning}\n\nКомментарий (необязательно):",parent=self)
+        if comment is None:return
+        self.warning_acceptances=accept_warning(self.warning_acceptances,warning_id,input_hash,severity="warning",comment=comment)
+        acceptance_rows=tuple((item.warning_id,item.input_sha256,item.comment) for item in current_warning_acceptances(self.warning_acceptances,input_hash))
+        if index<len(self.scenario_verifications):
+            verification=self.scenario_verifications[index]
+            protocol=replace(verification.protocol,warning_acceptances=acceptance_rows) if verification.protocol else None
+            engine_result=replace(verification.engine_result,protocol=protocol) if verification.engine_result else None
+            self.scenario_verifications[index]=replace(
+                verification,status=IntegrationStatus.EXPERT_REVIEW_REQUIRED,release_allowed=True,
+                messages=verification.messages+(f"WARNING_ACCEPTED: {warning_id}",),
+                engine_result=engine_result,protocol=protocol,
+            )
+            choices=tuple(
+                f"Вариант {number + 1} — {item.status.value}"
+                for number,item in enumerate(self.scenario_verifications)
+            )
+            self.release_variant_combo.configure(values=choices)
+            self.selected_release_index=index
+            self.release_variant_var.set(choices[index])
+            self._draw_selected_sozr()
+            if "calculation_state_var" in self.__dict__:
+                self.calculation_state_var.set("Требуется экспертная проверка принятого предупреждения")
+        self.status.set("Предупреждение принято для текущей ревизии; выпуск требует экспертной проверки.")
+
     def _reset_calculation_results(self) -> None:
         self.scenarios = []
         self.scenario_verifications = []
@@ -1504,7 +1806,12 @@ class CranePlanApp(tk.Tk):
 
     @staticmethod
     def _project_snapshot(project: ProjectInput) -> str:
-        return json.dumps(project.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        data=project.to_dict()
+        # Expert acknowledgements are bound to the engineering input hash but
+        # are not themselves engineering inputs; excluding them avoids a
+        # circular hash change immediately after accepting a warning.
+        data["warning_acceptances"]=[]
+        return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
     def _calculation_is_current(self, project: ProjectInput) -> bool:
         return self.calculation_input_snapshot == self._project_snapshot(project)
@@ -1519,6 +1826,7 @@ class CranePlanApp(tk.Tk):
         self.release_variant_var.set(
             choices[self.selected_release_index] if self.selected_release_index is not None else ""
         )
+        self._draw_selected_sozr()
 
     def _render_scenario_verification(self, verification: ScenarioVerificationV21) -> str:
         labels = {
@@ -1622,7 +1930,7 @@ class CranePlanApp(tk.Tk):
         if not self.work_points: blockers.append("Укажите минимум одну точку подачи груза — место на здании, куда кран должен доставлять материалы.")
         blockers += validate_polygon(self.site_points,"Граница площадки") if self.site_points else []
         blockers += validate_polygon(self.building_points,"Контур здания") if self.building_points else []
-        for i,zone in enumerate(self.restricted_zones,1): blockers += validate_polygon(zone,f"Запретная зона {i}")
+        for zone in self.restricted_zones: blockers += validate_zone(zone)
         for i,zone in enumerate(self.storage_zones,1): blockers += validate_polygon(zone,f"Зона складирования {i}")
         if self.unloading_points: blockers += validate_polygon(self.unloading_points,"Зона разгрузки")
         if self.site_points and self.building_points and not polygon_inside_polygon(self.building_points,self.site_points): blockers.append("Контур здания должен полностью находиться внутри границы площадки.")
@@ -1714,6 +2022,7 @@ class CranePlanApp(tk.Tk):
             section_building_contour=self.section_building_points,
             restricted_zones_confirmed=self.no_restricted_confirmed.get() or bool(self.restricted_zones),
             loads_verified=self.loads_verified.get(),
+            warning_acceptances=list(self.warning_acceptances),
         )
         if self.origin_px and self.m_per_pixel:
             project.plan_origin_x_px = self.origin_px[0]
@@ -1725,9 +2034,14 @@ class CranePlanApp(tk.Tk):
             project.section_m_per_pixel=self.section_m_per_pixel
         project.organization=self.organization.get().strip(); project.project_code=self.project_code.get().strip()
         project.project_stage=self.project_stage.get().strip() or "ППРк"; project.checked_by=self.checked_by.get().strip(); project.approved_by=self.approved_by.get().strip()
+        input_hash=hashlib.sha256(self._project_snapshot(project).encode("utf-8")).hexdigest()
+        project.warning_acceptances=current_warning_acceptances(self.warning_acceptances,input_hash)
         return project
 
     def run_calculation(self):
+        if "recalculation" in self.__dict__:
+            self._show_tab(4)
+            return self.recalculation.recalculate_now()
         try:
             blockers,reminders=self._input_issues()
             if blockers:
@@ -1813,7 +2127,11 @@ class CranePlanApp(tk.Tk):
             verification=self.scenario_verifications[selected_index]
             report_scenario=scenario_for_report(self.scenarios[selected_index],verification)
             document_status={
-                IntegrationStatus.EXPERT_REVIEW_REQUIRED:"НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
+                IntegrationStatus.EXPERT_REVIEW_REQUIRED:(
+                    "ПРЕДУПРЕЖДЕНИЕ ПРИНЯТО — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
+                    if verification.release_allowed else
+                    "НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
+                ),
                 IntegrationStatus.REJECTED:"НЕ ДЛЯ ВЫПУСКА — ВАРИАНТ ОТКЛОНЁН",
             }.get(verification.status)
             project=self._project()
@@ -1944,6 +2262,13 @@ class CranePlanApp(tk.Tk):
             self.status.set("Проект и PDF сохранены.")
             messagebox.showinfo("Готово",f"Проект сохранён:\n{folder}")
         except Exception as exc: messagebox.showerror("Ошибка сохранения",str(exc))
+
+    def destroy(self):
+        if "recalculation" in self.__dict__:
+            self.recalculation.shutdown()
+        if "_calculation_executor" in self.__dict__:
+            self._calculation_executor.shutdown(wait=False,cancel_futures=True)
+        super().destroy()
 
 
 def run():

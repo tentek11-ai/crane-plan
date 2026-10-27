@@ -6,6 +6,7 @@ from datetime import datetime
 from html import escape
 from math import atan2, cos, hypot, pi, radians, sin
 from pathlib import Path
+from types import SimpleNamespace
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
 from reportlab.lib.pagesizes import A3, A4, landscape
@@ -21,6 +22,7 @@ from .geometry import distance_to_polygon, offset_polygon, polygon_bounds, polyg
 from .models import ProjectInput, ScenarioResult
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 from .pdf_workspace import render_page
+from .sozr_report import build_route_explanation, draw_sozr_sheet
 from .tieins import horizontal_intersections
 
 NAVY = colors.HexColor("#17365D")
@@ -702,7 +704,7 @@ def generate_report(
         _table([["Объект",project.name or blank],["Местонахождение",project.city or blank],["Организация",project.organization or blank],["Шифр / стадия",f"{project.project_code or blank} / {project.project_stage or 'ППРк'}"],["Разработчик ППРк",author],["Проверил",project.checked_by or blank],["Утвердил",project.approved_by or blank],["Контактный e-mail",email],["Год",str(project.year)]],font,[48*mm,122*mm],9,False),
         Spacer(1,20*mm),_table([["Разработал","________________","____________","__________"],["Проверил","________________","____________","__________"],["Утвердил","________________","____________","__________"]],font,[35*mm,55*mm,40*mm,40*mm],8,False),
         Spacer(1,12*mm),Paragraph("Подписи, должности, организация, шифр проекта и согласования заполняются разработчиком до выпуска документа в производство.",small),PageBreak()]
-    sheets=[("Пояснительная записка","Исходные данные, технология, организация и безопасность"),("Сравнение вариантов","До трёх вариантов размещения"),("Стройгенплан","Эскиз поверх исходного PDF-плана"),("Высотная привязка","Требуемая высота крюка и отметки"),("Грузовая ведомость","Массы, габариты, оснастка и количество подъёмов"),("Схемы строповки","Типовые схемы для каждого груза"),("Опасные зоны","Границы работы и перемещения грузов"),("Разгрузка, складирование и подача","Технологическая схема материального потока"),("Подъём и монтаж элемента","Последовательность безопасной операции"),("Совместная работа кранов","Зоны и организационные ограничения"),("Требования охраны труда и промышленной безопасности","Обязательные организационные меры"),("Контрольные листы","Проверка исходных данных и готовности"),("Лист регистрации изменений","Заполняется при корректировках")]
+    sheets=[("Пояснительная записка","Исходные данные, технология, организация и безопасность"),("Сравнение вариантов","До трёх вариантов размещения"),("Стройгенплан","Эскиз поверх исходного PDF-плана"),("Листы СОЗР","Точки ограничения, условные и постоянные вырезы по каждому крану"),("Высотная привязка","Требуемая высота крюка и отметки"),("Грузовая ведомость","Массы, габариты, оснастка и количество подъёмов"),("Схемы строповки","Типовые схемы для каждого груза"),("Опасные зоны","Границы работы и перемещения грузов"),("Разгрузка, складирование и подача","Технологическая схема материального потока"),("Подъём и монтаж элемента","Последовательность безопасной операции"),("Совместная работа кранов","Зоны и организационные ограничения"),("Требования охраны труда и промышленной безопасности","Обязательные организационные меры"),("Контрольные листы","Проверка исходных данных и готовности"),("Лист регистрации изменений","Заполняется при корректировках")]
     story += [Paragraph("ВЕДОМОСТЬ СОСТАВА ППРк",h1),_table([["№","Наименование","Содержание"]]+[[str(i),a,b] for i,(a,b) in enumerate(sheets,1)],font,[10*mm,65*mm,95*mm]),PageBreak()]
     story += [Paragraph("1. ОБЩИЕ ДАННЫЕ И ОБЛАСТЬ ПРИМЕНЕНИЯ",h1),Paragraph(f"ППРк разработан для объекта «{project.name or 'наименование не заполнено'}» в городе {project.city or 'не указан'}. Несущая система - монолитный железобетон; перегородки - газобетонные блоки; наружная облицовка - вентилируемый фасад.",body),Paragraph("Документ определяет предварительное размещение башенных кранов, проверку охвата, грузовысотных параметров, опасных зон и организацию типовых подъёмов. Расчёт фундамента крана, монтаж и демонтаж крана, проект пристёжек, фасадные люльки и специальные подъёмы разрабатываются отдельно.",body),Paragraph("Исходные документы",h2),_table([["Документ","Статус"],["Векторный PDF-план",Path(project.source_plan_pdf).name if project.source_plan_pdf else "Не приложен"],["PDF-разрез",Path(project.source_section_pdf).name if project.source_section_pdf else "Не приложен"],["Паспорт конкретного крана","Подлежит приложению перед утверждением"],["ПОС / календарный график","Подлежит сверке"],["Геология и решение по основанию","Отдельный расчёт"]],font,[75*mm,95*mm]),Paragraph("Высотные исходные данные",h2),Paragraph(f"Отметка низа котлована: {project.pit_bottom_m:g} м. Отметка верха парапета: {project.parapet_m:g} м. Расчётная высота: {project.parapet_m-project.pit_bottom_m:g} м. Этажей: {project.floors}. Пристёжки: {'допускаются' if project.tie_ins_possible else 'не допускаются'}. Принятая длина парных тяг: {project.tie_length_m:g} м, угол между ними: {project.tie_angle_deg:g}°.",body),Paragraph("Схема пристёжек является предварительной компоновкой. Расчёт тяг, закладных деталей, соединений, нагрузок на башню крана и несущие конструкции здания выполняется отдельным проектом пристёжек по паспорту фактически установленного крана.",body),PageBreak()]
     story += [Paragraph("2. СРАВНЕНИЕ ВАРИАНТОВ И ПРИНЯТОЕ РЕШЕНИЕ",h1)]
@@ -723,6 +725,10 @@ def generate_report(
         if s.selection_audit:
             story.append(Paragraph("Журнал подбора моделей",h2))
             for line in s.selection_audit: story.append(Paragraph("• "+line,small))
+        route_notes=build_route_explanation(SimpleNamespace(routes=s.routes,route_failures=s.route_failures,warning_acceptances=project.warning_acceptances))
+        if route_notes:
+            story.append(Paragraph("Маршруты подачи и принятые предупреждения",h2))
+            for line in route_notes: story.append(Paragraph("• "+line,small))
     story.append(Paragraph("Алгоритм выбора положения крана",h2))
     algorithm_steps=[
         "Граница площадки покрывается регулярной сеткой с шагом 2 м. Каждая узловая точка рассматривается как возможная ось вращения крана.",
@@ -815,6 +821,9 @@ def generate_report(
                 pw,ph=landscape(A4); left,bottom,shown_w,shown_h,_=_pdf_layout(plan_source,project.plan_render_scale,22*mm,48*mm,pw-29*mm,ph-68*mm,project.plan_crop_box)
                 plan_page=_merge_vector_background(plan_page,plan_source,left,bottom,shown_w,shown_h)
             writer.add_page(plan_page)
+            for placement in scenario.placements:
+                if placement.sozr_plan is not None:
+                    packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A3)); draw_sozr_sheet(canvas,project,placement,placement.sozr_plan,len(writer.pages)+1); canvas.save(); packet.seek(0); writer.add_page(PdfReader(packet).pages[0])
             section_source=Path(project.source_section_pdf) if project.source_section_pdf else None; section_vector=bool(section_source and section_source.exists() and project.section_m_per_pixel>0 and tuple(project.section_crop_box)==(0.0,0.0,1.0,1.0) and project.section_background_intensity>=1.0)
             packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A3)); _section_page(canvas,project,scenario,index,draw_source=not section_vector); canvas.save(); packet.seek(0); section_page=PdfReader(packet).pages[0]
             if section_vector:

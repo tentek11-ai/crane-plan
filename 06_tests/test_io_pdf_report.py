@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "05_src"))
 from pypdf import PdfReader  # noqa: E402
 from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.pdfgen.canvas import Canvas  # noqa: E402
-from crane_plan.models import JointCranePlan, Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.models import JointCranePlan, Load, Placement, ProjectInput, ScenarioResult, SiteInput, SOZRPlan, WarningAcceptance, WorkPoint  # noqa: E402
 from crane_plan.pdf_workspace import PdfViewportTransform, calibration_m_per_pixel, display_size, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds  # noqa: E402
 from crane_plan.project_io import create_project_folder, load_project, save_project  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
@@ -147,6 +147,18 @@ class PdfWorkspaceTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_generated_pprk_contains_separate_sozr_sheet_and_warning_comment(self):
+        project=sample_project()
+        project.warning_acceptances=[WarningAcceptance("WARN-1","a"*64,"согласовано с ответственным специалистом")]
+        sozr=SOZRPlan("K1",30,(),(),(),(),"SOZR-1.0",0,0)
+        placement=Placement("c1","130 EC-B 6",0,0,[0],30,50,30,sozr_plan=sozr)
+        scenario=ScenarioResult("PASS",[placement],[],[],routes=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            path=generate_report(Path(tmp)/"sozr-report.pdf",project,[scenario])
+            text="\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+        self.assertIn("СОЗР",text)
+        self.assertIn("согласовано с ответственным специалистом",text)
+
     def test_unverified_preview_has_not_for_release_watermark(self):
         project=sample_project()
         scenario=ScenarioResult("PASS",[Placement("c","130 EC-B 6",-20,0,[0],25,55)],[],[],3.5,1)

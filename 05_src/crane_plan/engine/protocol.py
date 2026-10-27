@@ -69,6 +69,7 @@ class CalculationProtocolV3:
     source_locators: tuple[SourceLocator, ...]
     rejected_reason_counts: tuple[tuple[str, int], ...]
     schema_version: int = 3
+    warning_acceptances: tuple[tuple[str, str, str], ...] = ()
 
 
 def _all_sources(
