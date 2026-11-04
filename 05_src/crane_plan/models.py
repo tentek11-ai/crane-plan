@@ -79,6 +79,12 @@ class Load:
     active: bool = True
     exclusion_reason: str = ""
     rigging_height_m: float = 1.5
+    rigging_type: str = ""
+    rigging_branch_count: int | None = None
+    sling_identification: str = ""
+    rigging_capacity_kg: float | None = None
+    rigging_evidence: str = ""
+    rigging_verified: bool = False
 
     @property
     def total_kg(self) -> float:

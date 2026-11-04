@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 import hashlib
 import re
 import unicodedata
+from datetime import date
 from typing import Mapping, Sequence
 
 from .pprk_assets import ASSET_ROOT, PPRKAssetRecord, load_asset_manifest, safe_asset_path
@@ -21,6 +22,7 @@ from .pprk_models import (
     PPRKReleaseConfig,
     ReleaseStatus,
 )
+from .pprk_regulations import PPRKRegulation, load_release_regulations
 from .pprk_templates import (
     MISSING_VALUE_TEMPLATE,
     RenderedSection,
@@ -94,6 +96,18 @@ class PPRKCalculationBinding:
     scenario_render_sha256: str = ""
     scenario_render_snapshot: str = ""
     verified_danger_zone_offset_m: float | None = None
+    scenario_index: int = 0
+    protocol_run_id: str = ""
+
+
+@dataclass(frozen=True)
+class PPRKRenderRequisites:
+    organization: str
+    project_code: str
+    author: str
+    checked_by: str
+    approved_by: str
+    issue_date: str
 
 
 @dataclass(frozen=True)
@@ -110,6 +124,8 @@ class PPRKBundle:
     preliminary_available: bool = True
     calculation_binding: PPRKCalculationBinding | None = None
     active_loads: tuple[PPRKActiveLoad, ...] | None = None
+    regulations: tuple[PPRKRegulation, ...] = ()
+    render_requisites: PPRKRenderRequisites | None = None
 
     def part(self, part_id: str) -> PPRKDocumentPart:
         for item in self.parts:
@@ -129,6 +145,17 @@ def check_completeness(bundle: PPRKBundle) -> tuple[CompletenessIssue, ...]:
     """Return the immutable issue register used to gate final production status."""
 
     return bundle.completeness_issues
+
+
+def effective_render_project(bundle, project):
+    """Isolate all legacy drawing primitives behind the frozen release card."""
+    from copy import deepcopy
+    snapshot = deepcopy(project)
+    requisites = bundle.render_requisites
+    if requisites is not None:
+        for name in ("organization", "project_code", "author", "checked_by", "approved_by"):
+            setattr(snapshot, name, getattr(requisites, name))
+    return snapshot
 
 
 def _calculation_binding(context: PPRKContext) -> PPRKCalculationBinding | None:
@@ -172,6 +199,8 @@ def _calculation_binding(context: PPRKContext) -> PPRKCalculationBinding | None:
             if context.values.get("verified_danger_zone_offset_m") is not None
             else None
         ),
+        context.scenario_index,
+        context.protocol_run_id,
     )
 
 
@@ -271,7 +300,7 @@ _TECHNICAL_SCOPE = frozenset(
     (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION)
 )
 _APPROVAL_SCOPE = frozenset((ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION))
-_EXTERNAL_SCOPE = frozenset((ReleaseStatus.PRODUCTION,))
+_EXTERNAL_SCOPE = _TECHNICAL_SCOPE
 
 
 def _effective_status(
@@ -481,6 +510,23 @@ def compose_pprk(
                 f"overrides/{conflict.paragraph_id}",
             )
 
+    required_regulations = {key for section in included_sections for key in section.normative_keys}
+    registry = {record.rule_id: record for record in load_release_regulations()}
+    regulations = tuple(registry[key] for key in sorted(required_regulations) if key in registry)
+    try:
+        issue_date = date.fromisoformat(config.issue_date)
+    except (TypeError, ValueError):
+        issue_date = None
+        issue("PPRK_ISSUE_DATE_REQUIRED", "Укажите точную дату выпуска для проверки действия нормативов.", "title/issue_date")
+    for key in sorted(required_regulations - registry.keys()):
+        issue("PPRK_REGULATION_REQUIRED", f"Нет нормативного документа {key} в реестре.", f"regulations/{key}")
+    for record in regulations:
+        if not record.verified:
+            issue("PPRK_REGULATION_UNVERIFIED", f"{record.rule_id}: нормативный статус не проверен ({record.software_status}).", f"regulations/{record.rule_id}")
+        if issue_date and ((record.valid_until and issue_date > date.fromisoformat(record.valid_until))
+                           or (record.valid_from and issue_date < date.fromisoformat(record.valid_from))):
+            issue("PPRK_REGULATION_EXPIRED", f"{record.rule_id}: документ не действует на дату выпуска {config.issue_date}.", f"regulations/{record.rule_id}")
+
     try:
         canonical_assets = {asset.asset_id: asset for asset in load_asset_manifest()}
     except (OSError, ValueError, TypeError):
@@ -540,7 +586,20 @@ def compose_pprk(
         tie_document
         and tie_document.present
         and tie_document.verification_status == "VERIFIED"
+        and re.fullmatch(r"[0-9a-f]{64}", tie_document.verified_sha256)
     )
+    mandatory = {"crane_passport": "Паспорт крана и грузовая характеристика",
+                 "foundation_project": "Проект фундамента крана",
+                 "erection_project": "Проект монтажа и демонтажа крана"}
+    screen_required = "PROTECTIVE_SCREEN" in (values.get("verified_mitigation_types", ()) or ())
+    if screen_required:
+        mandatory["protective_screen_project"] = "Проект и расчёт защитного экрана"
+    for document_id, title in mandatory.items():
+        document = external_by_id.get(document_id)
+        if not (document and document.present and document.verification_status == "VERIFIED"
+                and re.fullmatch(r"[0-9a-f]{64}", document.verified_sha256)):
+            issue("PPRK_EXTERNAL_DOCUMENT_REQUIRED", f"Требуется проверенный обязательный документ: {title}.",
+                  f"external_documents/{document_id}", scope=_EXTERNAL_SCOPE)
     if tie_levels and not tie_document_ready:
         issue(
             "PPRK_TIE_PROJECT_REQUIRED",
@@ -549,13 +608,16 @@ def compose_pprk(
             scope=_EXTERNAL_SCOPE,
         )
     for document in config.external_documents:
-        if document.required and (not document.present or document.verification_status != "VERIFIED"):
+        if document.required and (not document.present or document.verification_status != "VERIFIED"
+                                  or not re.fullmatch(r"[0-9a-f]{64}", document.verified_sha256)):
             issue(
                 "PPRK_EXTERNAL_DOCUMENT_REQUIRED",
                 f"Обязательный внешний документ «{document.title}» отсутствует или не проверен.",
                 f"external_documents/{document.document_id}",
                 scope=_EXTERNAL_SCOPE,
             )
+    if screen_required:
+        appendix_link_order.append("PROTECTIVE_SCREENS")
     for section in included_sections:
         for paragraph in section.paragraphs:
             for reference in paragraph.sheet_links:
@@ -577,6 +639,9 @@ def compose_pprk(
                     "assets/slinging",
                 )
         rendered = rendered_sections[section.section_id]
+        text = rendered.text
+        if section.section_id == "basis_and_regulations":
+            text += "\n\nНормативный реестр выпуска\n\n" + "\n\n".join(record.release_text() for record in regulations)
         resolved_references = tuple(
             dict.fromkeys(
                 [
@@ -592,6 +657,7 @@ def compose_pprk(
                     )
                     for paragraph in section.paragraphs
                     for reference in paragraph.appendix_links
+                    if reference != "REGULATION_REGISTER"
                     if reference != "TIE_IN_PROJECT" or (tie_levels and tie_document_ready)
                 ]
             )
@@ -611,7 +677,7 @@ def compose_pprk(
                         reference_keys=resolved_references,
                     ),
                 ),
-                rendered_text=rendered.text,
+                rendered_text=text,
                 include_reason=dict(inclusion_reasons)[section.section_id],
             )
         )
@@ -648,6 +714,8 @@ def compose_pprk(
     ]
     appendix_parts: list[PPRKDocumentPart] = []
     for reference in appendix_link_order:
+        if reference == "REGULATION_REGISTER":
+            continue
         identity: tuple[PPRKAssetIdentity, ...] = ()
         required_asset_id = _ASSET_APPENDIX_MAP.get(reference)
         if required_asset_id:
@@ -736,4 +804,8 @@ def compose_pprk(
         True,
         _calculation_binding(context),
         context.active_loads,
+        regulations,
+        PPRKRenderRequisites(str(config.developer_organization or context.organization),
+                            str(config.project_code or context.project_code), config.developer_name,
+                            config.manager_name, config.manager_name, config.issue_date),
     )

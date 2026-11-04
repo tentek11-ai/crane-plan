@@ -73,7 +73,10 @@ class AppendixTests(unittest.TestCase):
         return importlib.import_module("crane_plan.pprk_appendices")
 
     def test_real_context_freezes_load_masses_dimensions_confirmation_and_operation(self):
-        project, bundle = composed([Load("Щит опалубки", 1800, 120, 3, 1.2, 2.8), Load("Неактивный", 1, 2, 3, 4, 5, active=False)])
+        project, bundle = composed([Load("Щит опалубки", 1800, 120, 3, 1.2, 2.8,
+            rigging_type="Канатный", rigging_branch_count=4, sling_identification="4СК-TEST",
+            rigging_capacity_kg=2500, rigging_evidence="Испытательный паспорт 123", rigging_verified=True),
+            Load("Неактивный", 1, 2, 3, 4, 5, active=False)])
         self.assertTrue(hasattr(bundle, "active_loads"), "bundle must bind immutable load payload")
         load, = bundle.active_loads
         self.assertEqual((load.load_index, load.name, load.load_kg, load.rigging_kg, load.total_kg, load.dimensions_m), (0, "Щит опалубки", 1800, 120, 1920, (3, 1.2, 2.8)))
@@ -185,7 +188,7 @@ class AppendixTests(unittest.TestCase):
         bundle = replace(bundle, parts=tuple(replace(p, sheets=tuple(replace(s, reference_keys=tuple(k for k in s.reference_keys if not k.startswith("drawing."))) for s in p.sheets)) for p in bundle.parts if p.kind != "graphical"), contents=tuple(e for e in bundle.contents if e.kind != "graphical"))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "unknown.pdf"
-            with self.assertRaisesRegex(ValueError, "[Пп]риложени|[Сс]тропов"):
+            with self.assertRaisesRegex(ValueError, "[Пп]риложени|[Сс]тропов|[Сс]татус"):
                 generate_report(path, _project(), [], bundle=replace(bundle, requested_status=ReleaseStatus.PRODUCTION))
             self.assertFalse(path.exists())
             generate_report(path, _project(), [], bundle=bundle)

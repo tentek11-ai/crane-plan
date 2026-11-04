@@ -21,6 +21,7 @@ from .pprk_sheets import plan_calculated_sheets
 from .pprk_models import ApprovalSlot, CompletenessIssue, PPRKReleaseConfig, ReleaseStatus
 from .pprk_templates import DEFAULT_REGISTRY_PATH, TemplateCatalogError, load_template_catalog
 from .report import generate_report
+from .pprk_release_validation import validate_release_inputs, validate_release_pdf
 
 
 RELEASE_FIELDS = {
@@ -30,7 +31,7 @@ RELEASE_FIELDS = {
     "developer_position": "Должность разработчика", "developer_name": "ФИО разработчика",
     "developer_date": "Дата разработки", "manager_position": "Должность руководителя",
     "manager_name": "ФИО руководителя", "manager_date": "Дата утверждения",
-    "issue_city": "Город выпуска", "issue_year": "Год выпуска",
+    "issue_city": "Город выпуска", "issue_year": "Год выпуска", "issue_date": "Дата выпуска (ГГГГ-ММ-ДД)",
     "project_basis": "Основание для разработки", "plan_sheet_refs": "Листы стройгенплана",
     "responsible_fire_safety": "Ответственный за пожарную безопасность",
     "max_wind_speed_m_s": "Предельная скорость ветра, м/с",
@@ -198,6 +199,7 @@ def require_selected_protocol(index, verification):
 
 
 def prepare_release(project, scenario, verification):
+    validate_release_inputs(project, scenario)
     project, scenario = deepcopy((project, scenario))
     config = project.pprk_release
     external_issues = []
@@ -240,12 +242,12 @@ def prepare_release(project, scenario, verification):
     issues = list(bundle.completeness_issues)
     technical = config.status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION)
     issues.extend(replace(i, blocking=technical) for i in technical_issues)
-    issues.extend(replace(i, blocking=i.blocking and config.status == ReleaseStatus.PRODUCTION) for i in external_issues)
+    issues.extend(replace(i, blocking=i.blocking and technical) for i in external_issues)
     effective = bundle.effective_status
     if technical_issues and effective in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
         effective = ReleaseStatus.REVIEW
-    if effective == ReleaseStatus.PRODUCTION and any(i.blocking for i in external_issues):
-        effective = ReleaseStatus.APPROVED
+    if technical and any(i.blocking for i in external_issues):
+        effective = ReleaseStatus.REVIEW
     bundle = replace(bundle, completeness_issues=tuple(issues), effective_status=effective,
                      production_allowed=bundle.production_allowed and not technical_issues
                      and not any(i.blocking for i in external_issues))
@@ -281,6 +283,9 @@ def publish_release(output, release, fingerprint, current_fingerprint, *, render
         staged = Path(directory) / "report.pdf"
         (render or generate_report)(staged, release.project, [release.scenario],
                                     document_status=release.document_status, bundle=release.bundle)
+        if fingerprint != current_fingerprint():
+            raise ValueError("Данные изменились во время формирования. Обновите предпросмотр и повторите выпуск.")
+        validate_release_pdf(staged)
         files = []
         if stage_files:
             project_dir = Path(directory) / "project"

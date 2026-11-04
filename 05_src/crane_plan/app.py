@@ -50,6 +50,14 @@ APP_VERSION = "3.0.1"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
+def _load_editor_values(load):
+    return (load.name, load.load_kg, load.rigging_kg, load.length_m, load.width_m,
+            load.height_m, load.lifts, "да" if load.active else "нет", load.rigging_type,
+            "" if load.rigging_branch_count is None else load.rigging_branch_count,
+            load.sling_identification, "" if load.rigging_capacity_kg is None else load.rigging_capacity_kg,
+            load.rigging_evidence, "да" if load.rigging_verified else "нет")
+
+
 @dataclass
 class _CalculationBundle:
     project: ProjectInput
@@ -956,7 +964,7 @@ class CranePlanApp(tk.Tk):
             self.load_tree.column(col, width=125 if col == "name" else 90)
         self.load_tree.pack(fill="both", expand=True, padx=10, pady=5)
         for load in self.loads:
-            self.load_tree.insert("", "end", values=(load.name, load.load_kg, load.rigging_kg, load.length_m, load.width_m, load.height_m, load.lifts, "да" if load.active else "нет"))
+            self.load_tree.insert("", "end", values=_load_editor_values(load))
         buttons = ttk.Frame(frame); buttons.pack(fill="x", padx=10, pady=5)
         ttk.Button(buttons, text="Редактировать выбранный", command=self.edit_load).pack(side="left")
         ttk.Button(buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
@@ -1368,7 +1376,7 @@ class CranePlanApp(tk.Tk):
             self.plan_pdf=project.source_plan_pdf if project.source_plan_pdf and Path(project.source_plan_pdf).is_file() else ""
             self.section_pdf=project.source_section_pdf if project.source_section_pdf and Path(project.source_section_pdf).is_file() else ""
             self.load_tree.delete(*self.load_tree.get_children())
-            for load in project.loads: self.load_tree.insert("","end",values=(load.name,load.load_kg,load.rigging_kg,load.length_m,load.width_m,load.height_m,load.lifts,"да" if load.active else "нет"))
+            for load in project.loads: self.load_tree.insert("","end",values=_load_editor_values(load))
             self.no_restricted_confirmed.set(project.restricted_zones_confirmed)
             self.warning_acceptances=list(project.warning_acceptances)
             self._refresh_zone_table()
@@ -1960,15 +1968,33 @@ class CranePlanApp(tk.Tk):
             ttk.Label(dialog,text=label).grid(row=row,column=0,padx=5,pady=3,sticky="w"); var=tk.StringVar(value=value); vars_.append(var); ttk.Entry(dialog,textvariable=var).grid(row=row,column=1,padx=5,pady=3)
         active_var=tk.BooleanVar(value=str(values[7]).lower() in ("да","true","1"))
         ttk.Checkbutton(dialog,text="Используется в этом проекте",variable=active_var).grid(row=7,column=0,columnspan=2,pady=4)
+        extra = tuple(values[8:14]) if len(values) >= 14 else ("", "", "", "", "", "нет")
+        rig_vars = []
+        for index, (label, value) in enumerate(zip(("Тип оснастки", "Число ветвей", "Марка / номер стропа",
+                "Допустимая масса по паспорту, кг", "Документ, подтверждающий оснастку"), extra[:5]), 8):
+            var = tk.StringVar(value=value)
+            rig_vars.append(var)
+            ttk.Label(dialog, text=label).grid(row=index, column=0, padx=5, pady=3, sticky="w")
+            ttk.Entry(dialog, textvariable=var, width=40).grid(row=index, column=1, padx=5, pady=3)
+        rig_verified = tk.BooleanVar(value=str(extra[5]).lower() in ("да", "true", "1"))
+        ttk.Checkbutton(dialog, text="Паспорт и схема строповки проверены разработчиком", variable=rig_verified).grid(row=13,column=0,columnspan=2,pady=4)
         def apply():
             try:
                 row=(vars_[0].get().strip(),)+tuple(float(v.get()) for v in vars_[1:6])+(int(float(vars_[6].get())),)+("да" if active_var.get() else "нет",)
                 if not row[0] or row[1]<=0 or row[2]<0 or min(row[3:6])<=0 or row[6]<=0: raise ValueError("Проверьте название, массы, габариты и количество подъёмов")
+                rig = tuple(v.get().strip() for v in rig_vars)
+                if rig[1] and int(rig[1]) <= 0:
+                    raise ValueError("Число ветвей должно быть положительным целым")
+                if rig[3] and (not math.isfinite(float(rig[3])) or float(rig[3]) <= 0):
+                    raise ValueError("Паспортная грузоподъёмность должна быть положительной")
+                if rig_verified.get() and (not all(rig) or float(rig[3]) < row[1] + row[2]):
+                    raise ValueError("Заполните подтверждение оснастки и проверьте допустимую массу")
+                row += rig + ("да" if rig_verified.get() else "нет",)
                 if new or not selected: self.load_tree.insert("","end",values=row)
                 else: self.load_tree.item(selected[0],values=row)
                 dialog.destroy(); self._invalidate_load_confirmation()
             except Exception as exc: messagebox.showerror("Груз не сохранён",str(exc),parent=dialog)
-        ttk.Button(dialog,text="Сохранить",command=apply).grid(row=8,column=0,columnspan=2,pady=8)
+        ttk.Button(dialog,text="Сохранить",command=apply).grid(row=14,column=0,columnspan=2,pady=8)
 
     def delete_load(self):
         selected=self.load_tree.selection()
@@ -2268,7 +2294,11 @@ class CranePlanApp(tk.Tk):
         result=[]
         for item in self.load_tree.get_children():
             v=self.load_tree.item(item,"values")
-            result.append(Load(v[0],float(v[1]),float(v[2]),float(v[3]),float(v[4]),float(v[5]),int(float(v[6])),str(v[7]).lower() in ("да","true","1")))
+            extra = tuple(v[8:14]) if len(v) >= 14 else ("", "", "", "", "", "нет")
+            result.append(Load(v[0],float(v[1]),float(v[2]),float(v[3]),float(v[4]),float(v[5]),int(float(v[6])),str(v[7]).lower() in ("да","true","1"),
+                rigging_type=extra[0], rigging_branch_count=int(extra[1]) if str(extra[1]).strip() else None,
+                sling_identification=extra[2], rigging_capacity_kg=float(extra[3]) if str(extra[3]).strip() else None,
+                rigging_evidence=extra[4], rigging_verified=str(extra[5]).lower() in ("да", "true", "1")))
         return result
 
     def _input_issues(self):

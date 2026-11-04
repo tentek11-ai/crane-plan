@@ -117,6 +117,9 @@ def _fixture():
         loads_verified=True,
     )
     project.pprk_release.object_address = "Москва, ул. Испытательная, д. 1"
+    project.loads[0] = replace(project.loads[0], rigging_type="Канатный",
+        rigging_branch_count=4, sling_identification="4СК-TEST", rigging_capacity_kg=2500,
+        rigging_evidence="Испытательный паспорт 123", rigging_verified=True)
     scenario = ScenarioResult(
         "PASS",
         [placement],

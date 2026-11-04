@@ -260,11 +260,11 @@ class PPRKSheetTests(unittest.TestCase):
             texts = [page.extract_text() or "" for page in reader.pages]
             sizes = [(float(page.mediabox.width), float(page.mediabox.height)) for page in reader.pages]
 
-        plan_index = next(index for index, text in enumerate(texts) if "СТРОЙГЕНПЛАН" in text)
-        sozr_index = next(index for index, text in enumerate(texts) if "СОЗР" in text)
-        section_index = next(index for index, text in enumerate(texts) if "ВЫСОТНАЯ ПРИВЯЗКА" in text)
-        joint_index = next(index for index, text in enumerate(texts) if "СХЕМА СОВМЕСТНОЙ РАБОТЫ" in text)
-        schedule_index = next(index for index, text in enumerate(texts) if "ГРАФИК СОВМЕСТНОЙ РАБОТЫ" in text)
+        plan_index = next(index for index, text in enumerate(texts) if text.startswith("СТРОЙГЕНПЛАН"))
+        sozr_index = next(index for index, text in enumerate(texts) if text.startswith("СОЗР"))
+        section_index = next(index for index, text in enumerate(texts) if text.startswith("ВЫСОТНАЯ ПРИВЯЗКА"))
+        joint_index = next(index for index, text in enumerate(texts) if text.startswith("СХЕМА СОВМЕСТНОЙ РАБОТЫ"))
+        schedule_index = next(index for index, text in enumerate(texts) if text.startswith("ГРАФИК СОВМЕСТНОЙ РАБОТЫ"))
         self.assertLess(plan_index, sozr_index)
         self.assertLess(sozr_index, section_index)
         self.assertLess(section_index, joint_index)
@@ -553,7 +553,7 @@ class PPRKSheetTests(unittest.TestCase):
                 masts = [r for r in page.rects if abs(r["width"] - 7 * mm) < 0.01 and r["height"] > 100 * mm]
                 self.assertEqual(len(masts), 2)
                 for text in (
-                    "Разность осей стрел 3.0 м = высота конструкции 2.0 м + свободный зазор 1.0 м.",
+                    "Разность осей стрел 3.0 м = высота конструкции 2.0 м + свободный зазор 1.0 м (не менее 1.0 м).",
                     "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF.",
                     "Проверить по паспорту крана и проекту пристёжек",
                 ):
@@ -601,7 +601,7 @@ class PPRKSheetTests(unittest.TestCase):
                 chars = [char for char in page.chars if not char["text"].isspace()]
                 content = "".join(char["text"] for char in chars)
                 for note in (
-                    "Разность осей стрел 3.0 м = высота конструкции 2.0 м + свободный зазор 1.0 м.",
+                    "Разность осей стрел 3.0 м = высота конструкции 2.0 м + свободный зазор 1.0 м (не менее 1.0 м).",
                     "Привязка выполнена по двум точкам PDF-разреза. Схема пристёжек предварительная; узлы и нагрузки - отдельный проект.",
                     "Проверить по паспорту крана и проекту пристёжек",
                 ):

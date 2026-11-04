@@ -1,6 +1,7 @@
 import sys
 import unittest
 import importlib
+from unittest.mock import patch
 from dataclasses import replace
 from pathlib import Path
 
@@ -103,6 +104,7 @@ def complete_release(*, status=ReleaseStatus.PRELIMINARY, approvals=None, **chan
         manager_date="2026-11-04",
         issue_city="Москва",
         issue_year=2026,
+        issue_date="2026-11-04",
         lifting_equipment_type="Башенный кран",
         project_basis="Задание заказчика",
         plan_sheet_refs="ГЧ-01, ГЧ-02",
@@ -115,9 +117,31 @@ def complete_release(*, status=ReleaseStatus.PRELIMINARY, approvals=None, **chan
         status=status,
     )
     values.update(changes)
+    supplied = list(values.get("external_documents", ()))
+    supplied_ids = {d.document_id for d in supplied}
+    values["external_documents"] = [*verified_required_documents(), *supplied]
+    values["external_documents"] = [d for d in values["external_documents"]
+        if d in supplied or d.document_id not in supplied_ids]
     if approvals is not None:
         values["approvals"] = approvals
     return PPRKReleaseConfig(**values)
+
+
+def verified_required_documents():
+    from crane_plan.pprk_merge import verify_external_revision
+    from reportlab.pdfgen.canvas import Canvas
+    directory = ROOT / "tmp/test-temp/mandatory-documents"
+    directory.mkdir(parents=True, exist_ok=True)
+    documents = []
+    for document_id in ("crane_passport", "foundation_project", "erection_project"):
+        path = directory / f"{document_id}.pdf"
+        if not path.exists():
+            canvas = Canvas(str(path), invariant=1)
+            canvas.drawString(50, 500, f"CONTROLLED TEST {document_id}")
+            canvas.showPage(); canvas.save()
+        documents.append(verify_external_revision(ExternalDocument(document_id, f"Испытательный {document_id}",
+            present=True, attachment_path=str(path))))
+    return documents
 
 
 def complete_approvals():
@@ -128,6 +152,14 @@ def complete_approvals():
 
 
 class PPRKComposerTests(unittest.TestCase):
+    def setUp(self):
+        # Controlled verified normative evidence isolates the approval/external
+        # matrix; the real unresolved registry is tested by final hardening.
+        from crane_plan.pprk_regulations import load_release_regulations
+        records = tuple(replace(r, software_status="VERIFIED_SOURCE") for r in load_release_regulations())
+        self.registry_patch = patch("crane_plan.pprk_composer.load_release_regulations", return_value=records)
+        self.registry_patch.start()
+        self.addCleanup(self.registry_patch.stop)
     def test_calculated_drawings_aggregate_resolves_to_concrete_physical_targets(self):
         bundle = compose()
         target_ids = {sheet.sheet_id for part in bundle.parts for sheet in part.sheets}
@@ -220,7 +252,7 @@ class PPRKComposerTests(unittest.TestCase):
         self.assertEqual(bundle.effective_status, ReleaseStatus.REVIEW)
         self.assertIn("PPRK_ADDRESS_REQUIRED", {issue.code for issue in check_completeness(bundle)})
 
-    def test_missing_tie_project_blocks_only_final_production_release(self):
+    def test_missing_tie_project_blocks_advanced_release(self):
         context = make_context(tie_levels_m=(38.4,))
         preliminary = compose(
             context,
@@ -242,6 +274,7 @@ class PPRKComposerTests(unittest.TestCase):
                         required=True,
                         present=True,
                         verification_status="VERIFIED",
+                        verified_sha256="a" * 64,
                     )
                 ],
             ),
@@ -251,7 +284,7 @@ class PPRKComposerTests(unittest.TestCase):
         self.assertEqual(preliminary.effective_status, ReleaseStatus.PRELIMINARY)
         self.assertIn("PPRK_TIE_PROJECT_REQUIRED", {issue.code for issue in check_completeness(preliminary)})
         self.assertFalse(final.production_allowed)
-        self.assertEqual(final.effective_status, ReleaseStatus.APPROVED)
+        self.assertEqual(final.effective_status, ReleaseStatus.REVIEW)
         self.assertNotIn("PPRK_TIE_PROJECT_REQUIRED", {issue.code for issue in check_completeness(supplied)})
         self.assertTrue(supplied.production_allowed)
         self.assertEqual(supplied.effective_status, ReleaseStatus.PRODUCTION)
@@ -393,6 +426,7 @@ class PPRKComposerTests(unittest.TestCase):
                     present=True,
                     verification_status="VERIFIED",
                     attachment_path="attachments/tie.pdf",
+                    verified_sha256="a" * 64,
                 )
             ]
         )
@@ -496,7 +530,7 @@ class PPRKComposerTests(unittest.TestCase):
                     make_context(tie_levels_m=(38.4,)),
                     complete_release(status=requested, approvals=complete_approvals()),
                 )
-                expected = ReleaseStatus.APPROVED if requested == ReleaseStatus.PRODUCTION else requested
+                expected = ReleaseStatus.REVIEW if requested in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION) else requested
                 self.assertEqual(bundle.effective_status, expected)
 
         approval_blocked = compose(

@@ -92,6 +92,7 @@ class PPRKReleaseConfig:
     manager_date: str = ""
     issue_city: str = ""
     issue_year: int | None = None
+    issue_date: str = ""
     project_basis: str = ""
     plan_sheet_refs: str = ""
     responsible_fire_safety: str = ""

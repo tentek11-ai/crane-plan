@@ -260,7 +260,8 @@ def _plan_page(
 ) -> None:
     font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     stage_suffix=f". {stage_label}" if stage_label else ""
-    canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. Вариант {number}: расположение башенных кранов{stage_suffix}")
+    identity = f"Лист {number}" if str(number).startswith("ГЧ-") else f"Вариант {number}"
+    canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. {identity}: расположение башенных кранов{stage_suffix}")
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm; transform=None
     source=Path(project.source_plan_pdf) if project.source_plan_pdf else None
     if source and source.exists() and project.plan_m_per_pixel>0:
@@ -461,13 +462,28 @@ def _section_notes(canvas, font, notes):
     return False
 
 
+def _joint_vertical_geometry(scenario):
+    from math import isfinite, isclose
+    joint = scenario.joint_plan
+    if joint is None or len(scenario.placements) != 2:
+        raise ValueError("Для совместной работы требуется подтверждённая геометрия двух кранов")
+    levels = [p.jib_level_m for p in scenario.placements]
+    if any(type(value) not in (int, float) or not isfinite(value) for value in levels):
+        raise ValueError("Отсутствуют подтверждённые отметки осей стрел")
+    separation = abs(levels[1] - levels[0])
+    if not isclose(separation, joint.vertical_separation_m, abs_tol=.001, rel_tol=0):
+        raise ValueError("Разность отметок осей стрел не соответствует графику совместной работы")
+    return separation, separation - joint.jib_structural_height_m
+
+
 def build_section_drawing(project, scenario, number, page_size, transform_contract, stage_label=""):
     canvas = _SectionRecorder(page_size)
     font = _font()
     width, height = page_size
     canvas.setFont(font,14); canvas.setFillColor(NAVY)
     stage_suffix=f". {stage_label}" if stage_label else ""
-    canvas.drawString(22*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. Вариант {number}{stage_suffix}")
+    identity = f"Лист {number}" if str(number).startswith("ГЧ-") else f"Вариант {number}"
+    canvas.drawString(22*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. {identity}{stage_suffix}")
     calibrated = transform_contract.calibrated
     background_rect = background_image = None
     if calibrated:
@@ -515,7 +531,7 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
         display_positions[higher]=ox+separation/2
     schedule_rows=[["Кран / прист.","Отметка","Этаж","Секц.","H крана","Тяга"]]
     for index,placement in enumerate(scenario.placements,1):
-        jib_level=placement.accepted_crane_height_m or placement.jib_level_m or placement.required_hook_height_m
+        jib_level=placement.jib_level_m if placement.jib_level_m is not None else placement.required_hook_height_m
         _,ty=cv_height(jib_level); color=[colors.HexColor("#004C99"),colors.HexColor("#C05000")][(index-1)%2]
         base_x=display_positions[index-1]
         jib_visual=max(15*mm,min(70*mm,(placement.jib_length_m or placement.max_radius_m)*jib_scale))
@@ -550,15 +566,16 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
     if scenario.joint_plan:
         canvas.setFillColor(RED); canvas.setFont(font,7)
         joint = scenario.joint_plan
-        joint_note = (f"Разность осей стрел {joint.vertical_separation_m:.1f} м = "
-                      f"высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор 1.0 м.")
+        separation, clearance = _joint_vertical_geometry(scenario)
+        joint_note = (f"Разность осей стрел {separation:.1f} м = "
+                      f"высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор {clearance:.1f} м (не менее 1.0 м).")
         notes.append((RED, joint_note))
         if len(scenario.placements)>=2:
             higher_index=joint.higher_crane_index-1; lower_index=1-higher_index
             low=scenario.placements[lower_index].jib_level_m or scenario.placements[lower_index].required_hook_height_m; high=scenario.placements[higher_index].jib_level_m or scenario.placements[higher_index].required_hook_height_m
             _,yl=cv_height(low+joint.jib_structural_height_m/2); _,yh=cv_height(high-joint.jib_structural_height_m/2); dim_x=px+88*mm
             canvas.setStrokeColor(RED); canvas.setLineWidth(.7); canvas.line(dim_x,yl,dim_x,yh); canvas.line(dim_x-2*mm,yl,dim_x+2*mm,yl); canvas.line(dim_x-2*mm,yh,dim_x+2*mm,yh)
-            canvas.drawString(dim_x+3*mm,(yl+yh)/2,"чистый зазор 1.0 м")
+            canvas.drawString(dim_x+3*mm,(yl+yh)/2,f"чистый зазор {clearance:.1f} м")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     note="Привязка выполнена по двум точкам PDF-разреза. Схема пристёжек предварительная; узлы и нагрузки - отдельный проект." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
     passport_note = "Проверить по паспорту крана и проекту пристёжек"
@@ -745,7 +762,8 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
         _draw_sector_overlay(canvas,center,radius,p,color)
         _draw_tower_crane_plan(canvas,center,target,radius,color,f"К{index}: {p.model}")
     table_x=292*mm; table_y=height-27*mm
-    rows=[["Параметр","Расчётное значение"],["Расстояние между осями",f"{joint.axis_distance_m:.1f} м"],["Рабочий горизонтальный разрыв",f"не менее {joint.working_horizontal_clearance_m:.1f} м"],["Разведение осей стрел",f"{joint.vertical_separation_m:.1f} м = {joint.jib_structural_height_m:.1f} + 1.0"],["Стоянка: горизонталь / вертикаль",f"{joint.parking_horizontal_clearance_m:.1f} / 1.0 м"],["Защитный габарит башен",f"{joint.tower_protection_radius_m:.1f} + {joint.tower_protection_radius_m:.1f} = {joint.combined_tower_envelope_m:.1f} м"],["Площадь общей зоны",f"{joint.overlap_area_m2:.1f} м²"],["Приоритет / верхний кран",f"К{joint.priority_crane_index} / К{joint.higher_crane_index}"]]
+    separation, clearance = _joint_vertical_geometry(scenario)
+    rows=[["Параметр","Расчётное значение"],["Расстояние между осями",f"{joint.axis_distance_m:.1f} м"],["Рабочий горизонтальный разрыв",f"не менее {joint.working_horizontal_clearance_m:.1f} м"],["Разведение осей стрел",f"{separation:.1f} м = {joint.jib_structural_height_m:.1f} + {clearance:.1f}; зазор ≥1.0 м"],["Стоянка: горизонталь / вертикаль",f"{joint.parking_horizontal_clearance_m:.1f} / 1.0 м"],["Защитный габарит башен",f"{joint.tower_protection_radius_m:.1f} + {joint.tower_protection_radius_m:.1f} = {joint.combined_tower_envelope_m:.1f} м"],["Площадь общей зоны",f"{joint.overlap_area_m2:.1f} м²"],["Приоритет / верхний кран",f"К{joint.priority_crane_index} / К{joint.higher_crane_index}"]]
     for index,p in enumerate(placements,1):
         sector=_sector_text(p.allowed_sector_start_deg,p.allowed_sector_end_deg)
         rows.extend([[f"К{index}: длина стрелы",f"{p.jib_length_m:.1f} м (шаг 5 м)"],[f"К{index}: уровень стрелы",f"{(p.jib_level_m or p.required_hook_height_m):.1f} м"],[f"К{index}: разрешённый сектор",sector],[f"К{index}: точек контура",str(len(p.assigned_contour_points))]])
@@ -821,8 +839,9 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
     panel_y=87*mm; panel_w=91*mm; panel_h=93*mm
     for phase in range(1,5): _draw_joint_phase_panel(canvas,project,scenario,(22+(phase-1)*94)*mm,panel_y,panel_w,panel_h,phase)
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
+    separation, clearance = _joint_vertical_geometry(scenario)
     notes=[
-        f"Высотное разделение: оси стрел {joint.vertical_separation_m:.1f} м = конструктивная высота стрелы {joint.jib_structural_height_m:.1f} м + чистый зазор 1.0 м.",
+        f"Высотное разделение: оси стрел {separation:.1f} м = конструктивная высота стрелы {joint.jib_structural_height_m:.1f} м + чистый зазор {clearance:.1f} м (не менее 1.0 м).",
         f"У каждой башни показан защитный габарит {joint.tower_protection_radius_m:.1f} м от оси; суммарно для пары 2+2 = {joint.combined_tower_envelope_m:.1f} м.",
         "Переход между этапами выполняется только после голосового подтверждения ответственного специалиста; время этапов определяется фактическим производственным циклом.",
         "График сформирован по принципу четырёх последовательных схем совместной работы из загруженного ППРк; уставки уточняются при наладке координатной защиты.",
@@ -975,6 +994,9 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
             scenario,
             verified_danger_zone_offset_m=(binding.verified_danger_zone_offset_m if binding else None),
             require_verified_danger_zone=bool(binding and binding.scenario_render_sha256),
+            scenario_index=binding.scenario_index if binding else 0,
+            protocol_run_id=binding.protocol_run_id if binding else "",
+            protocol_result_sha256=binding.protocol_result_sha256 if binding else "",
         )
         for plan in plans:
             packet = io.BytesIO()
@@ -1017,22 +1039,29 @@ def generate_report(
 ) -> Path:
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
     if bundle is not None:
+        from .pprk_composer import effective_render_project
+        from .pprk_release_validation import validate_release_inputs
+        validate_release_inputs(project, bundle, scenarios)
+        project = effective_render_project(bundle, project)
         from .pprk_merge import PPRKMergeError, assemble_pprk_report, external_document_issues
-        from .pprk_models import ReleaseStatus
+        from .pprk_models import CompletenessIssue, ReleaseStatus
+        if bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
+            blockers = [i for i in bundle.completeness_issues if i.blocking]
+            if bundle.effective_status != bundle.requested_status or blockers:
+                raise PPRKMergeError(blockers or (CompletenessIssue("PPRK_STATUS_BLOCKED", "Запрошенный статус недоступен"),))
         external_blockers = tuple(
             issue for issue in external_document_issues(bundle) if issue.blocking
         )
         if bundle.requested_status == ReleaseStatus.PRODUCTION and external_blockers:
             raise PPRKMergeError(external_blockers)
-        if project.pprk_release.external_documents or any(part.kind == "external" for part in bundle.parts) or external_document_issues(bundle):
-            assemble_pprk_report(
-                path, project, bundle,
-                lambda main, prepared, overrides: _render_bundle_report(
-                    main, project, scenarios, selected_pages, document_status, prepared, overrides,
-                ),
-            )
-            return path
-        return _render_bundle_report(path, project, scenarios, selected_pages, document_status, bundle)
+        assemble_pprk_report(
+            path, project, bundle,
+            lambda main, prepared, overrides: _render_bundle_report(
+                main, project, scenarios, selected_pages, document_status, prepared, overrides,
+            ),
+            document_status=document_status,
+        )
+        return path
     font=_font(); styles=getSampleStyleSheet()
     for style in styles.byName.values(): style.fontName=font
     title=ParagraphStyle("PPRKTitle",parent=styles["Title"],fontName=font,fontSize=17,leading=21,textColor=colors.black,alignment=TA_CENTER,spaceAfter=8*mm)

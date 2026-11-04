@@ -190,6 +190,12 @@ def ready_project():
 
 
 class ReleaseReviewRegressions(unittest.TestCase):
+    def setUp(self):
+        from crane_plan.pprk_regulations import load_release_regulations
+        registry = tuple(replace(r, software_status="VERIFIED_SOURCE") for r in load_release_regulations())
+        control = patch("crane_plan.pprk_composer.load_release_regulations", return_value=registry)
+        control.start()
+        self.addCleanup(control.stop)
     def test_replaced_external_bytes_block_prepared_and_rebuilt_production(self):
         from test_pprk_merge import fixture
         from hashlib import sha256
@@ -199,7 +205,7 @@ class ReleaseReviewRegressions(unittest.TestCase):
             doc = ExternalDocument("pass", "Паспорт", required=True, present=True,
                                    verification_status="VERIFIED", attachment_path=str(source))
             doc.verified_sha256 = sha256(source.read_bytes()).hexdigest()
-            project.pprk_release.external_documents = [doc]
+            project.pprk_release.external_documents.append(doc)
             first = app.prepare_release(project, scenario, verification)
             first.require_requested_status()
             fixture(source, ("REPLACEMENT",))

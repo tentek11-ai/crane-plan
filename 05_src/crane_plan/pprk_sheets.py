@@ -97,6 +97,9 @@ class CalculatedSheetRenderContext:
     pprk_context: "PPRKContext | None" = None
     verified_danger_zone_offset_m: float | None = None
     require_verified_danger_zone: bool = False
+    scenario_index: int = 0
+    protocol_run_id: str = ""
+    protocol_result_sha256: str = ""
 
 
 _FORMATS = (
@@ -438,6 +441,8 @@ def plan_calculated_sheets(
 ) -> tuple[CalculatedSheetPlan, ...]:
     """Expand graphical bundle references into deterministic physical sheets."""
 
+    from .pprk_composer import effective_render_project
+    project = effective_render_project(bundle, project)
     result: list[CalculatedSheetPlan] = []
     verified_danger_offset = (
         bundle.calculation_binding.verified_danger_zone_offset_m
@@ -623,7 +628,32 @@ def _draw_load_schedule(canvas: "Canvas", plan: CalculatedSheetPlan, context: Ca
     canvas.showPage()
 
 
-def draw_calculated_sheet(
+def draw_calculated_sheet(canvas, sheet, context):
+    """Append canonical release identity to the same physical calculated page."""
+    from . import report
+    original_show = canvas.showPage
+    page_number = canvas._pageNumber
+    def identity():
+        canvas.saveState()
+        canvas.setFillColor(colors.black)
+        canvas.setFont(report._font(), 6)
+        text = (f"Вариант {context.scenario_index + 1}; протокол {context.protocol_run_id or 'НЕ ЗАПОЛНЕНО'}; "
+                f"результат {context.protocol_result_sha256[:12] or 'НЕ ЗАПОЛНЕНО'}")
+        canvas.drawString(22 * mm, sheet.sheet_format.page_size[1] - 18 * mm, text)
+        canvas.restoreState()
+    def finish_page():
+        identity()
+        original_show()
+    canvas.showPage = finish_page
+    try:
+        _draw_calculated_sheet_content(canvas, sheet, context)
+        if canvas._pageNumber == page_number:
+            identity()
+    finally:
+        canvas.showPage = original_show
+
+
+def _draw_calculated_sheet_content(
     canvas: "Canvas",
     sheet: CalculatedSheetPlan,
     context: CalculatedSheetRenderContext,
@@ -678,11 +708,11 @@ def draw_calculated_sheet(
             point_end=sheet.item_end,
         )
     elif sheet.render_kind == "joint_work_plan":
-        report._coordination_page(canvas, context.project, scenario, 1, sheet.designation)
+        report._coordination_page(canvas, context.project, scenario, context.scenario_index + 1, sheet.designation)
     elif sheet.render_kind == "joint_work_schedule":
         if scenario.joint_plan is None:
             raise ValueError("График совместной работы требует подтвержденный план двух кранов")
-        report._joint_work_schedule_page(canvas, context.project, scenario, 1, sheet.designation)
+        report._joint_work_schedule_page(canvas, context.project, scenario, context.scenario_index + 1, sheet.designation)
     elif sheet.render_kind == "load_schedule":
         _draw_load_schedule(canvas, sheet, context)
     else:

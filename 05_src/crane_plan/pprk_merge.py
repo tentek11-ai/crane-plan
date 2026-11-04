@@ -6,6 +6,7 @@ import hashlib
 import io
 import math
 import os
+import re
 from pathlib import Path
 import tempfile
 from typing import Iterable
@@ -53,12 +54,15 @@ def _read_pdf(path: Path, document_id=""):
         if path.suffix.lower() != ".pdf" or not data.startswith(b"%PDF-"):
             _fail("PPRK_EXTERNAL_NOT_PDF", f"Не PDF: {path}", document_id)
         reader = PdfReader(io.BytesIO(data), strict=True)
+        from .pprk_release_validation import validate_release_inputs
+        validate_release_inputs(dict(reader.metadata or {}))
         if reader.is_encrypted and not reader.decrypt(""):
             _fail("PPRK_EXTERNAL_ENCRYPTED", f"Нет доступа к зашифрованному PDF: {path}", document_id)
         if not reader.pages:
             _fail("PPRK_EXTERNAL_EMPTY", f"PDF не содержит страниц: {path}", document_id)
         for page in reader.pages:
             _fingerprint(page)
+            validate_release_inputs(page.extract_text())
         return data, reader
     except PPRKMergeError:
         raise
@@ -240,6 +244,8 @@ def _implicit_pending_rows(bundle, documents):
 def _with_register(bundle, documents, overrides, issues):
     from .pprk_composer import PPRKDocumentPart, PPRKSheet, PPRKContentsEntry
     register_id = "section.external_register"
+    if not documents and not _implicit_pending_rows(bundle, documents):
+        return bundle
     paragraphs = []
     for document in documents:
         paragraphs.append(
@@ -268,7 +274,7 @@ def _contents_count(main_count, external_count):
         extra = needed
 
 
-def _finalize_contents(main, accepted, extra, output, bundle):
+def _finalize_contents(main, accepted, extra, output, bundle, document_status=None):
     """List each physical page exactly once, including note continuations."""
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen.canvas import Canvas
@@ -291,6 +297,10 @@ def _finalize_contents(main, accepted, extra, output, bundle):
                 title = heading
             elif current_note:
                 title = current_note + " / продолжение"
+        if index > 4 and lines[:1] != ["ППРк"]:
+            designation = re.search(r"ГЧ-\d+(?:\.\d+)?", page.extract_text())
+            if designation and designation.group() not in title:
+                title += " / " + designation.group()
         titles.append(title)
     titles[3] = "Состав проекта / итоговый"
     titles.extend("Состав проекта / продолжение" for _ in range(extra))
@@ -312,6 +322,12 @@ def _finalize_contents(main, accepted, extra, output, bundle):
             y -= 7 * mm
         canvas.showPage()
     canvas.save()
+    if document_status:
+        from .report import _apply_document_status
+        contents_path = Path(output).with_name("contents-status.pdf")
+        contents_path.write_bytes(buffer.getvalue())
+        _apply_document_status(contents_path, document_status)
+        buffer = io.BytesIO(contents_path.read_bytes())
     contents = PdfReader(buffer)
     writer = PdfWriter()
     for index, page in enumerate(reader.pages):
@@ -323,12 +339,12 @@ def _finalize_contents(main, accepted, extra, output, bundle):
     writer.close()
 
 
-def assemble_pprk_report(output, project, bundle, render_main):
+def assemble_pprk_report(output, project, bundle, render_main, *, document_status=None):
     """Render and finalize in isolation; publish only a verified full assembly."""
     output = Path(output)
     documents = _canonical_documents(bundle, project.pprk_release.external_documents)
     accepted, issues = _documents(documents, (output,))
-    if bundle.requested_status == ReleaseStatus.PRODUCTION and any(issue.blocking for issue in issues):
+    if bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION) and any(issue.blocking for issue in issues):
         raise PPRKMergeError(issues)
     snapshots = [(source, data) for _, source, data, _ in accepted]
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".pprk-assembly-") as directory:
@@ -348,7 +364,7 @@ def assemble_pprk_report(output, project, bundle, render_main):
         else:
             _fail("PPRK_EXTERNAL_MAP_UNSTABLE", "Карта страниц внешних документов не стабилизировалась")
         finalized = Path(directory) / "finalized.pdf"
-        _finalize_contents(main, accepted, extra, finalized, prepared)
+        _finalize_contents(main, accepted, extra, finalized, prepared, document_status)
         _unchanged(snapshots)
         staged = Path(directory) / "assembled.pdf"
         result = merge_pprk_documents(finalized, documents, staged)
@@ -358,6 +374,8 @@ def assemble_pprk_report(output, project, bundle, render_main):
                 # This invariant is determined before publication by identical snapshots/counts.
                 raise AssertionError("Нарушена итоговая карта внешних страниц")
         _unchanged(snapshots)
+        from .pprk_release_validation import validate_release_pdf
+        validate_release_pdf(staged)
         try:
             os.replace(staged, output)
         except OSError as error:

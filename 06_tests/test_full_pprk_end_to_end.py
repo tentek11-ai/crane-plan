@@ -91,56 +91,57 @@ EXPECTED_PAGE_MAP = (
     ("service.contents", "Состав проекта / итоговый", 4),
     ("section.general", "Общие данные и назначение ППРк", 5),
     ("section.basis_and_regulations", "Основания для разработки и нормативные документы", 6),
-    ("section.object_characteristics", "Характеристика объекта", 7),
-    ("section.crane_characteristics", "Характеристика крана и принятой конфигурации", 8),
-    ("section.preparatory_measures", "Подготовительные мероприятия", 9),
-    ("section.work_procedure", "Порядок производства работ", 10),
-    ("section.construction_stages", "Этапы строительства и изменения конфигурации крана", 11),
-    ("section.safe_crane_operations", "Организация безопасного производства работ с применением ПС", 12),
-    ("section.safe_crane_operations.continuation", "Организация безопасного производства работ с применением ПС / продолжение", 13),
-    ("section.lifting_accessories", "Грузозахватные приспособления и тара", 14),
-    ("section.loading_operations", "Погрузочно-разгрузочные работы", 15),
-    ("section.long_loads", "Перемещение длинномерных грузов", 16),
-    ("section.storage", "Складирование и хранение материалов и конструкций", 17),
-    ("section.concrete_bucket", "Работа с бетонной бадьей", 18),
-    ("section.receiving_platforms", "Выносные приемные площадки", 19),
-    ("section.opening_delivery", "Подача грузов через проемы", 20),
-    ("section.joint_operations", "Совместная работа кранов, механизмов и производственных зон", 21),
-    ("section.fire_safety", "Пожарная безопасность", 22),
-    ("section.storm_and_weather", "Штормовое предупреждение и погодные ограничения", 23),
-    ("section.work_at_height", "Безопасное производство работ на высоте", 24),
-    ("section.electrical_safety", "Электробезопасность и заземление", 25),
-    ("section.environmental_protection", "Охрана окружающей среды", 26),
-    ("section.external_documents", "Перечень внешних специальных проектов и подтверждений", 27),
-    ("external.register", "Реестр внешних документов", 28),
-    ("drawing.SITE_PLAN", "СТРОЙГЕНПЛАН. Вариант ГЧ-01: расположение башенных кранов", 29),
-    ("drawing.VERTICAL_SECTION", "ВЫСОТНАЯ ПРИВЯЗКА. Вариант ГЧ-02", 30),
-    ("drawing.LOAD_SCHEDULE", "ГРУЗОВАЯ ВЕДОМОСТЬ И РАСЧЁТНЫЕ МАССЫ", 31),
-    ("drawing.ROUTE_PLAN.1", "МАРШРУТЫ ПОДАЧИ И СОЗР. К1 130 EC-B 6. Координаты точек ограничения", 32),
-    ("drawing.ROUTE_PLAN.2", "МАРШРУТЫ ПОДАЧИ И СОЗР. К2 130 EC-B 6. Координаты точек ограничения", 33),
-    ("drawing.SOZR_PLAN.1", "СОЗР. К1 130 EC-B 6. Координаты точек ограничения", 34),
-    ("drawing.SOZR_PLAN.2", "СОЗР. К2 130 EC-B 6. Координаты точек ограничения", 35),
-    ("drawing.JOINT_WORK_PLAN", "СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ. ВАРИАНТ 1", 36),
-    ("drawing.JOINT_WORK_SCHEDULE", "ГРАФИК СОВМЕСТНОЙ РАБОТЫ К1 И К2. ВАРИАНТ 1", 37),
-    ("appendix.FENCING", "Инвентарные ограждения опасных зон", 38),
-    ("appendix.SAFETY_SIGNS", "Знаки безопасности", 39),
-    ("appendix.HAND_SIGNALS", "Знаковая сигнализация при перемещении грузов", 40),
-    ("appendix.SLINGING_CARDS.load-1", "Строповка: Бадья", 41),
-    ("appendix.SLINGING_CARDS.load-2", "Строповка: Арматура", 42),
-    ("appendix.STORAGE_SCHEMES", "Складирование арматуры", 43),
-    ("service.contents.continuation", "Состав проекта / продолжение", 44),
-    ("external.foundation_project.1", "Испытательный проект основания / foundation_project / лист 1", 45),
-    ("external.tie_in_project.1", "Испытательный проект пристёжек / tie_in_project / лист 1", 46),
-    ("external.tie_in_project.2", "Испытательный проект пристёжек / tie_in_project / лист 2", 47),
-    ("external.tie_in_project.3", "Испытательный проект пристёжек / tie_in_project / лист 3", 48),
-    ("external.tie_in_project.4", "Испытательный проект пристёжек / tie_in_project / лист 4", 49),
+    ("section.basis_and_regulations.continuation", "Основания для разработки и нормативные документы / продолжение", 7),
+    ("section.object_characteristics", "Характеристика объекта", 8),
+    ("section.crane_characteristics", "Характеристика крана и принятой конфигурации", 9),
+    ("section.preparatory_measures", "Подготовительные мероприятия", 10),
+    ("section.work_procedure", "Порядок производства работ", 11),
+    ("section.construction_stages", "Этапы строительства и изменения конфигурации крана", 12),
+    ("section.safe_crane_operations", "Организация безопасного производства работ с применением ПС", 13),
+    ("section.safe_crane_operations.continuation", "Организация безопасного производства работ с применением ПС / продолжение", 14),
+    ("section.lifting_accessories", "Грузозахватные приспособления и тара", 15),
+    ("section.loading_operations", "Погрузочно-разгрузочные работы", 16),
+    ("section.long_loads", "Перемещение длинномерных грузов", 17),
+    ("section.storage", "Складирование и хранение материалов и конструкций", 18),
+    ("section.concrete_bucket", "Работа с бетонной бадьей", 19),
+    ("section.receiving_platforms", "Выносные приемные площадки", 20),
+    ("section.opening_delivery", "Подача грузов через проемы", 21),
+    ("section.joint_operations", "Совместная работа кранов, механизмов и производственных зон", 22),
+    ("section.fire_safety", "Пожарная безопасность", 23),
+    ("section.storm_and_weather", "Штормовое предупреждение и погодные ограничения", 24),
+    ("section.work_at_height", "Безопасное производство работ на высоте", 25),
+    ("section.electrical_safety", "Электробезопасность и заземление", 26),
+    ("section.environmental_protection", "Охрана окружающей среды", 27),
+    ("section.external_documents", "Перечень внешних специальных проектов и подтверждений", 28),
+    ("external.register", "Реестр внешних документов", 29),
+    ("drawing.SITE_PLAN", "СТРОЙГЕНПЛАН. Лист ГЧ-01: расположение башенных кранов", 30),
+    ("drawing.VERTICAL_SECTION", "ВЫСОТНАЯ ПРИВЯЗКА. Лист ГЧ-02", 31),
+    ("drawing.LOAD_SCHEDULE", "ГРУЗОВАЯ ВЕДОМОСТЬ И РАСЧЁТНЫЕ МАССЫ / ГЧ-03", 32),
+    ("drawing.ROUTE_PLAN.1", "МАРШРУТЫ ПОДАЧИ И СОЗР. К1 130 EC-B 6. Координаты точек ограничения / ГЧ-04.1", 33),
+    ("drawing.ROUTE_PLAN.2", "МАРШРУТЫ ПОДАЧИ И СОЗР. К2 130 EC-B 6. Координаты точек ограничения / ГЧ-04.2", 34),
+    ("drawing.SOZR_PLAN.1", "СОЗР. К1 130 EC-B 6. Координаты точек ограничения / ГЧ-05.1", 35),
+    ("drawing.SOZR_PLAN.2", "СОЗР. К2 130 EC-B 6. Координаты точек ограничения / ГЧ-05.2", 36),
+    ("drawing.JOINT_WORK_PLAN", "СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ. ВАРИАНТ 1 / ГЧ-06", 37),
+    ("drawing.JOINT_WORK_SCHEDULE", "ГРАФИК СОВМЕСТНОЙ РАБОТЫ К1 И К2. ВАРИАНТ 1 / ГЧ-07", 38),
+    ("appendix.FENCING", "Инвентарные ограждения опасных зон", 39),
+    ("appendix.SAFETY_SIGNS", "Знаки безопасности", 40),
+    ("appendix.HAND_SIGNALS", "Знаковая сигнализация при перемещении грузов", 41),
+    ("appendix.SLINGING_CARDS.load-1", "Строповка: Бадья", 42),
+    ("appendix.SLINGING_CARDS.load-2", "Строповка: Арматура", 43),
+    ("appendix.STORAGE_SCHEMES", "Складирование арматуры", 44),
+    ("service.contents.continuation", "Состав проекта / продолжение", 45),
+    ("external.foundation_project.1", "Испытательный проект основания / foundation_project / лист 1", 46),
+    ("external.tie_in_project.1", "Испытательный проект пристёжек / tie_in_project / лист 1", 47),
+    ("external.tie_in_project.2", "Испытательный проект пристёжек / tie_in_project / лист 2", 48),
+    ("external.tie_in_project.3", "Испытательный проект пристёжек / tie_in_project / лист 3", 49),
+    ("external.tie_in_project.4", "Испытательный проект пристёжек / tie_in_project / лист 4", 50),
 )
 
 
 def assert_final_page_map(case, texts):
-    case.assertEqual(len(texts), 49)
+    case.assertEqual(len(texts), 50)
     rows = [(" ".join(title.split()), int(page))
-            for text in (texts[3], texts[43])
+            for text in (texts[3], texts[44])
             for title, page in re.findall(r"(.+?)\s+стр\. (\d+)", "\n".join(text.splitlines()[3:]), re.S)]
     case.assertEqual(rows, [(title, page) for _, title, page in EXPECTED_PAGE_MAP])
     # Bind each stable part/sheet identity to actual physical content too: a
@@ -150,7 +151,7 @@ def assert_final_page_map(case, texts):
                 "service.familiarization": "ЛИСТ РЕГИСТРАЦИИ ОЗНАКОМЛЕНИЯ",
                 "service.contents": "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ",
                 "service.contents.continuation": "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ"}
-    external = {45: "FOUNDATION-LAST", 46: "TIE-PORTRAIT", 47: "TIE-LANDSCAPE", 48: "TIE-ROTATED", 49: "TIE-CROP"}
+    external = {46: "FOUNDATION-LAST", 47: "TIE-PORTRAIT", 48: "TIE-LANDSCAPE", 49: "TIE-ROTATED", 50: "TIE-CROP"}
     for identity, title, page in EXPECTED_PAGE_MAP:
         compact = " ".join(texts[page - 1].split())
         if identity in services:
@@ -158,19 +159,21 @@ def assert_final_page_map(case, texts):
             case.assertIn(f"Лист {page} ", compact + " ", identity)
         elif page in external:
             case.assertEqual(compact, external[page], identity)
+        elif identity == "section.basis_and_regulations.continuation":
+            case.assertTrue(compact.startswith("ППРк Лист 7 наряду-допуску"), identity)
         elif identity == "section.safe_crane_operations.continuation":
-            case.assertTrue(compact.startswith("ППРк Лист 13 выключателями в качестве рабочих органов"), identity)
+            case.assertTrue(compact.startswith("ППРк Лист 14 выключателями в качестве рабочих органов"), identity)
         elif identity.startswith(("drawing.", "appendix.")):
-            case.assertTrue(compact.startswith(title), identity)
+            case.assertTrue(compact.startswith(title.split(" / ГЧ-")[0]), identity)
         else:
             prefix = f"ППРк Лист {page} " + ("ПОЯСНИТЕЛЬНАЯ ЗАПИСКА " if page == 5 else "")
             case.assertTrue(compact.startswith(prefix + title), identity)
-    register = " ".join(texts[27].split())
+    register = " ".join(texts[28].split())
     bindings = [(document_id, title.strip(), (int(start), int(end or start)))
                 for document_id, title, start, end in re.findall(
                     r"(foundation_project|tie_in_project) — (.*?) Номер: .*?проверка: VERIFIED; стр\. (\d+)(?:–(\d+))?", register)]
-    case.assertEqual(bindings, [("foundation_project", "Испытательный проект основания", (45, 45)),
-                                ("tie_in_project", "Испытательный проект пристёжек", (46, 49))])
+    case.assertEqual(bindings, [("foundation_project", "Испытательный проект основания", (46, 46)),
+                                ("tie_in_project", "Испытательный проект пристёжек", (47, 50))])
 
 
 class SectorArcRegressionTests(unittest.TestCase):
@@ -555,12 +558,12 @@ def check_portable_release(directory):
     project, scenario = build_fixture(smoke)
     checked = verify(project, scenario)
     pdf = save_via_gui(project, scenario, checked, smoke)
-    if len(PdfReader(pdf).pages) != 49:
+    if len(PdfReader(pdf).pages) != 50:
         raise AssertionError("Portable PDF composition differs")
-    for number in (0, 40, 48):
+    for number in (0, 41, 49):
         render_page(pdf, number, scale=.5).save(smoke / f"portable-page-{number + 1}.png")
     result = {"files": len(names), "pprk_assets": len(assets), "archive": str(archive),
-              "python": sys.executable, "application": str(portable_app.__file__), "pdf_pages": 49}
+              "python": sys.executable, "application": str(portable_app.__file__), "pdf_pages": 50}
     return result
 
 
@@ -605,7 +608,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
             prepare_release(project, self.scenario, self.verification).require_requested_status()
 
     def test_exact_physical_order_counts_and_resolved_page_map(self):
-        self.assertEqual(len(self.texts), 49)
+        self.assertEqual(len(self.texts), 50)
         for index, title in enumerate(("ППРк: испытательный корпус", "ЛИСТ СОГЛАСОВАНИЙ",
             "ЛИСТ РЕГИСТРАЦИИ ОЗНАКОМЛЕНИЯ", "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ")):
             self.assertIn(title, self.texts[index])
@@ -613,7 +616,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         notes = [p for p in self.release.bundle.parts if p.kind == "note"]
         self.assertEqual(len(notes), 22)
         # Literal physical starts include the safe-operations continuation on 13.
-        starts = [5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+        starts = [5, 6, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
         for part, page in zip(notes, starts):
             self.assertIn(part.title, self.texts[page - 1])
         expected_drawings = [
@@ -630,21 +633,21 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         self.assertEqual([(p.sheet_id, p.render_kind, p.sheet_format.name) for p in plans],
                          [row[:3] for row in expected_drawings])
         seen_sources = set()
-        for page, (plan, expected) in enumerate(zip(plans, expected_drawings), 29):
+        for page, (plan, expected) in enumerate(zip(plans, expected_drawings), 30):
             self.assertIn(expected[3], self.texts[page - 1])
             # Logical references point to the first page of an expanded group;
             # the physical contents below list every individual continuation.
             if plan.source_sheet_id not in seen_sources:
-                self.assertIn(f"{plan.designation} / стр. {page}", " ".join(" ".join(self.texts[4:28]).split()))
+                self.assertIn(f"{plan.designation} / стр. {page}", " ".join(" ".join(self.texts[4:29]).split()))
                 seen_sources.add(plan.source_sheet_id)
-        self.assertIn("Реестр внешних документов", self.texts[27])
+        self.assertIn("Реестр внешних документов", self.texts[28])
         for page, title in enumerate(("Инвентарные ограждения", "Знаки безопасности",
-            "Знаковая сигнализация", "Строповка: Бадья", "Строповка: Арматура", "Складирование арматуры"), 38):
+            "Знаковая сигнализация", "Строповка: Бадья", "Строповка: Арматура", "Складирование арматуры"), 39):
             self.assertIn(title, self.texts[page - 1])
-        self.assertIn("СОСТАВ ПРОЕКТА / ИТОГОВЫЙ", self.texts[43])
+        self.assertIn("СОСТАВ ПРОЕКТА / ИТОГОВЫЙ", self.texts[44])
         assert_final_page_map(self, self.texts)
-        self.assertIn("стр. 45", self.texts[27])
-        self.assertIn("стр. 46–49", self.texts[27])
+        self.assertIn("стр. 46", self.texts[28])
+        self.assertIn("стр. 47–50", self.texts[28])
         self.assertEqual([text.strip() for text in self.texts[-5:]],
             ["FOUNDATION-LAST", "TIE-PORTRAIT", "TIE-LANDSCAPE", "TIE-ROTATED", "TIE-CROP"])
         self.assertNotIn("ОЖИДАЕТ РАСЧЁТА", "\n".join(self.texts))
@@ -655,7 +658,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_final_page_map(self, permuted)
         swapped = list(self.texts)
-        swapped[27] = swapped[27].replace("стр. 45", "TEMP-RANGE").replace("стр. 46–49", "стр. 45").replace("TEMP-RANGE", "стр. 46–49")
+        swapped[28] = swapped[28].replace("стр. 46", "TEMP-RANGE").replace("стр. 47–50", "стр. 46").replace("TEMP-RANGE", "стр. 47–50")
         with self.assertRaises(AssertionError):
             assert_final_page_map(self, swapped)
         wrong_contents = list(self.texts)
@@ -679,7 +682,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         self.assertEqual([p.asset_id for p in plan_asset_appendices(self.release.bundle, tuple(assets.values()))],
                          ["fencing", "safety_signs", "hand_signals", "slinging", "slinging", "storage"])
         with pdfplumber.open(self.path) as pdf:
-            for number, asset_id in zip(range(38, 44), ("fencing", "safety_signs", "hand_signals", "slinging", "slinging", "storage")):
+            for number, asset_id in zip(range(39, 45), ("fencing", "safety_signs", "hand_signals", "slinging", "slinging", "storage")):
                 page = self.reader.pages[number - 1]
                 self.assertEqual(len(page.images), 1)
                 original = Image.open(ASSET_ROOT / assets[asset_id].file_name).convert("RGB")
@@ -701,7 +704,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
                           "source_page", "reference_clip", "d586d1840d221c96041db449b7d6868824a328e66b25a21c6e6bee0fa4410392"):
             self.assertNotIn(forbidden.casefold(), text.casefold())
         with pdfplumber.open(self.path) as pdf:
-            for number, page in enumerate(pdf.pages[:44], 1):
+            for number, page in enumerate(pdf.pages[:45], 1):
                 self.assertTrue(self.texts[number - 1].strip())
                 for char in page.chars:
                     if not char["text"].strip():
@@ -728,7 +731,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
                                          (number, first, second))
 
     def test_every_page_renders_without_blank_edge_clipping_or_tiny_content(self):
-        self.assertEqual(len(raster_qa(self.path, self.directory / "raster")), 49)
+        self.assertEqual(len(raster_qa(self.path, self.directory / "raster")), 50)
 
     def test_input_edit_blocks_release_then_real_recalculation_unlocks_preview_and_save(self):
         from crane_plan.app import CranePlanApp, _CalculationBundle

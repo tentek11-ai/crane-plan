@@ -79,6 +79,7 @@ class PPRKContext:
     scenario_render_snapshot: str = ""
     scenario_render_sha256: str = ""
     active_loads: tuple[PPRKActiveLoad, ...] | None = None
+    scenario_index: int = 0
 
     def trace(self, field_id: str, operation_id: str = "", crane_id: str = "") -> PPRKValueTrace:
         for item in self.traces:
@@ -604,6 +605,8 @@ def build_pprk_context(
         "joint_work_schedule": tuple(scenario.joint_plan.schedule_stages) if scenario.joint_plan else (),
         "verification_outputs": tuple(verification_outputs),
         "verified_danger_zone_offset_m": max(verified_danger_offsets) if verified_danger_offsets else None,
+        "verified_mitigation_types": tuple(sorted({str(check.limit) for check in checks
+            if check.code == "DANGER_ZONE_PROTECTED" and check.passed and not check.review_required})),
         "project_basis": project.pprk_release.project_basis,
         "plan_sheet_refs": project.pprk_release.plan_sheet_refs,
         "responsible_fire_safety": project.pprk_release.responsible_fire_safety,
@@ -642,9 +645,9 @@ def build_pprk_context(
 
     if not project.pprk_release.object_address.strip():
         require("PPRK_ADDRESS_REQUIRED", "Не заполнен адрес объекта.", "object_address")
-    if not project.organization.strip():
+    if not (project.pprk_release.developer_organization or project.organization).strip():
         require("PPRK_ORGANIZATION_REQUIRED", "Не заполнена организация-разработчик.", "organization")
-    if not project.project_code.strip():
+    if not (project.pprk_release.project_code or project.project_code).strip():
         require("PPRK_CODE_REQUIRED", "Не заполнен шифр проекта.", "project_code")
     if not scenario.placements:
         require("PPRK_CRANES_REQUIRED", "В варианте отсутствуют краны.", "cranes")
@@ -679,6 +682,20 @@ def build_pprk_context(
             warnings.append("Исходные данные груза не подтверждены разработчиком.")
         if not verified_result:
             warnings.append("Протокол не разрешён независимой проверкой.")
+        rigging_valid = (
+            load.rigging_verified is True
+            and all(isinstance(value, str) and value.strip() for value in
+                    (load.rigging_type, load.sling_identification, load.rigging_evidence))
+            and type(load.rigging_branch_count) is int and load.rigging_branch_count > 0
+            and type(load.rigging_capacity_kg) in (int, float)
+            and isfinite(load.rigging_capacity_kg) and load.rigging_capacity_kg >= load.total_kg > 0)
+        if not rigging_valid:
+            message = "НЕ ЗАПОЛНЕНО: проверенные тип оснастки, число ветвей, идентификатор стропа и паспортная грузоподъёмность с документом подтверждения."
+            warnings.append(message)
+            require("PPRK_RIGGING_EVIDENCE_REQUIRED", f"Груз «{load.name}»: {message}", f"loads[{index}].rigging")
+        sling_fields = (("Тип", load.rigging_type), ("Ветвей", str(load.rigging_branch_count)),
+                        ("Строп", load.sling_identification), ("Грузоподъёмность, кг", str(load.rigging_capacity_kg)),
+                        ("Подтверждающий документ", load.rigging_evidence)) if rigging_valid else ()
         for operation_id, crane_id in assignments:
             matching = [check for check in protocol_checks if check.code == "CAPACITY_INSUFFICIENT" and check.operation_id == operation_id and check.crane_id == crane_id]
             check = matching[0] if len(matching) == 1 else None
@@ -706,7 +723,7 @@ def build_pprk_context(
         active_payload.append(PPRKActiveLoad(
             index, load.name, load.active, load.load_kg, load.rigging_kg,
             load.total_kg, (load.length_m, load.width_m, load.height_m), related,
-            confirmed, tuple(warnings), lifts=load.lifts,
+            confirmed, tuple(warnings), sling_fields=sling_fields, lifts=load.lifts,
             verified_total_kg=float(evidence[0].value) if confirmed else None,
             capacity_evidence=tuple(evidence),
         ))
@@ -714,8 +731,8 @@ def build_pprk_context(
     return PPRKContext(
         project.name,
         str(values["object_address"]),
-        project.organization,
-        project.project_code,
+        project.pprk_release.developer_organization or project.organization,
+        project.pprk_release.project_code or project.project_code,
         str(getattr(verification.status, "value", verification.status)),
         str(getattr(protocol, "run_id", "") or ""),
         str(getattr(protocol, "input_sha256", "") or ""),
@@ -728,4 +745,5 @@ def build_pprk_context(
         render_snapshot,
         scenario_render_sha256(scenario),
         tuple(active_payload),
+        verification.scenario_index,
     )
