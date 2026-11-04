@@ -1,12 +1,13 @@
 """Headless tests of the same release boundary used by the report tab."""
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import crane_plan.pprk_release_workflow as app
 from crane_plan.app import CranePlanApp
-from crane_plan.pprk_models import ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride
+from crane_plan.pprk_models import PPRKReleaseConfig, ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride
 from test_pprk_context import _fixture
 
 
@@ -172,3 +173,131 @@ class ReleaseEditorTests(unittest.TestCase):
                     app.publish_release(output, release, fingerprint(), fingerprint)
             self.assertEqual(output.read_bytes(), b"previous")
             self.assertEqual(list(Path(tmp).iterdir()), [output])
+
+
+def ready_project():
+    from test_pprk_composer import complete_release, complete_approvals
+    project, scenario, verification = _fixture()
+    project.pprk_release = complete_release(status=ReleaseStatus.PRODUCTION, approvals=complete_approvals())
+    crane = scenario.placements[0]
+    crane.tie_in_levels_m = []
+    crane.sozr_plan = replace(crane.sozr_plan, admissible_contours=(((0, 0), (10, 0), (0, 10)),))
+    report = verification.protocol.verification
+    danger = replace(report.checks[0], code="DANGER_ZONE_INSIDE_SITE", measured_value=9.)
+    verification.protocol.verification = verification.engine_result.verification = replace(
+        report, checks=(*report.checks, danger))
+    return project, scenario, verification
+
+
+class ReleaseReviewRegressions(unittest.TestCase):
+    def test_replaced_external_bytes_block_prepared_and_rebuilt_production(self):
+        from test_pprk_merge import fixture
+        from hashlib import sha256
+        project, scenario, verification = ready_project()
+        with TemporaryDirectory() as tmp:
+            source = fixture(Path(tmp) / "passport.pdf", ("FIRST",))
+            doc = ExternalDocument("pass", "Паспорт", required=True, present=True,
+                                   verification_status="VERIFIED", attachment_path=str(source))
+            doc.verified_sha256 = sha256(source.read_bytes()).hexdigest()
+            project.pprk_release.external_documents = [doc]
+            first = app.prepare_release(project, scenario, verification)
+            first.require_requested_status()
+            fixture(source, ("REPLACEMENT",))
+            rebuilt = app.prepare_release(project, scenario, verification)
+            self.assertFalse(rebuilt.bundle.production_allowed)
+            self.assertIn("PPRK_EXTERNAL_REVISION_CHANGED", [i.code for i in rebuilt.issues if i.blocking])
+            output = Path(tmp) / "release.pdf"
+            output.write_bytes(b"previous")
+            # Old prepared bundle also passes through the merger's snapshot check.
+            with self.assertRaisesRegex(ValueError, "повторн"):
+                app.publish_release(output, first, "same", lambda: "same")
+            self.assertEqual(output.read_bytes(), b"previous")
+
+    def test_legacy_verified_record_requires_explicit_reverification(self):
+        from test_pprk_merge import fixture
+        from hashlib import sha256
+        from crane_plan import pprk_merge
+        with TemporaryDirectory() as tmp:
+            source = fixture(Path(tmp) / "passport.pdf", ("FIRST",))
+            cfg = PPRKReleaseConfig.from_dict({"external_documents": [{
+                "document_id": "pass", "title": "Паспорт", "present": True,
+                "verification_status": "VERIFIED", "attachment_path": str(source)}]})
+            doc, = cfg.external_documents
+            self.assertEqual(doc.verification_status, "UNVERIFIED")
+            verified = pprk_merge.verify_external_revision(doc)
+            cfg.external_documents = [verified]
+            restored, = PPRKReleaseConfig.from_dict(cfg.to_dict()).external_documents
+            self.assertEqual(restored.verification_status, "VERIFIED")
+            self.assertEqual(restored.verified_sha256, sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(pprk_merge.inspect_external_document(restored), ())
+
+    def test_unknown_sling_scheme_has_same_visible_gate_and_physical_title(self):
+        from pypdf import PdfReader
+        project, scenario, verification = ready_project()
+        project.loads[0].name = "Неизвестный груз"
+        project.pprk_release.status = ReleaseStatus.REVIEW
+        view = app.prepare_release(project, scenario, verification)
+        self.assertEqual(view.bundle.requested_status, ReleaseStatus.REVIEW)
+        self.assertEqual(view.bundle.effective_status, ReleaseStatus.PRELIMINARY)
+        self.assertTrue(any(i.code == "PPRK_APPENDIX_REQUIRED" and i.blocking for i in view.issues))
+        with self.assertRaises(ValueError):
+            view.require_requested_status()
+        project.pprk_release.status = view.bundle.effective_status
+        draft = app.prepare_release(project, scenario, verification)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "draft.pdf"
+            app.publish_release(path, draft, "same", lambda: "same")
+            title = PdfReader(path).pages[0].extract_text()
+            self.assertIn("предварительная автоматизированная редакция", title.lower())
+            self.assertNotIn("На проверку", title)
+
+    def test_completeness_panel_refuses_protocol_from_different_variant(self):
+        project, scenario, verification = ready_project()
+        ui = MagicMock()
+        ui.tabs = {"6. Отчёт": "report"}
+        ui.notebook.select.return_value = "report"
+        ui._project.return_value = project
+        ui._editor_config.return_value = project.pprk_release
+        ui._selected_release_index.return_value = 1
+        ui._calculation_is_current.return_value = True
+        ui.scenarios = [scenario, scenario]
+        ui.scenario_verifications = [verification, verification]
+        CranePlanApp._refresh_completeness(ui)
+        summary = ui.release_summary.configure.call_args.kwargs["text"]
+        self.assertNotIn("Доступен PRODUCTION", summary)
+        problems = ui.issue_text.insert.call_args.args[1]
+        self.assertIn("вариант", problems)
+        self.assertIn("Блокирует", problems)
+
+    def workpoint_editor(self):
+        project, _, _ = _fixture()
+        ui = MagicMock()
+        ui.site_points = project.site.boundary
+        ui.building_points = project.site.building
+        ui.work_points = project.work_points
+        ui._collect_loads.return_value = list(project.loads)
+        ui.warning_acceptances = []
+        return ui, project
+
+    def test_malformed_loaded_index_does_not_reassign_live_point(self):
+        ui, _ = self.workpoint_editor()
+        point = ui.work_points[0]
+        point.load_index = 17
+        for require_geometry in (False, True):
+            with self.subTest(require_geometry=require_geometry), self.assertRaisesRegex(ValueError, "груз"):
+                CranePlanApp._project(ui, require_geometry=require_geometry)
+            self.assertEqual(point.load_index, 17)
+
+    def test_read_between_delete_last_load_and_add_replacement_preserves_index(self):
+        ui, project = self.workpoint_editor()
+        point = ui.work_points[0]
+        ui.load_tree.selection.return_value = ("row",)
+        ui.load_tree.index.return_value = 0
+        ui.load_tree.delete.side_effect = lambda *_: ui._collect_loads.return_value.clear()
+        CranePlanApp.delete_load(ui)
+        with self.assertRaisesRegex(ValueError, "груз"):
+            CranePlanApp._project(ui, require_geometry=False)
+        self.assertEqual(point.load_index, 0)
+        ui._collect_loads.return_value.append(project.loads[0])
+        snapshot = CranePlanApp._project(ui, require_geometry=False)
+        self.assertEqual(snapshot.work_points[0].load_index, 0)

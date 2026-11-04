@@ -43,7 +43,7 @@ def fixture(path, markers=("A4-MARK", "A3-MARK", "ROTATED-MARK", "CROP-MARK")):
 
 
 def record(path, id="foundation", **kwargs):
-    return ExternalDocument(id, "External foundation", present=True, attachment_path=str(path), verification_status="VERIFIED", number="DOC-19", date="04.11.2026", organization="Engineering Org", **kwargs)
+    return ExternalDocument(id, "External foundation", present=True, attachment_path=str(path), verification_status="VERIFIED", verified_sha256=hashlib.sha256(path.read_bytes()).hexdigest(), number="DOC-19", date="04.11.2026", organization="Engineering Org", **kwargs)
 
 
 def signature(page):

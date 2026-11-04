@@ -34,10 +34,11 @@ from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
 from .recalculation import CalculationState, RecalculationCoordinator, accept_warning, current_warning_acceptances
 from .pprk_models import ApprovalSlot, ExternalDocument, PPRKReleaseConfig, ReleaseStatus, TemplateOverride
+from .pprk_merge import verify_external_revision
 from .pprk_templates import load_template_catalog
 from .pprk_release_workflow import (
     RELEASE_FIELDS, approval_rows, edit_release_fields, issue_action, prepare_release,
-    publish_release, release_fingerprint, source_digest,
+    publish_release, release_fingerprint, require_selected_protocol, source_digest,
 )
 from .report import generate_report
 from .restricted_zones import validate_zone
@@ -1139,6 +1140,7 @@ class CranePlanApp(tk.Tk):
             current = index is not None and index < len(self.scenarios) and self._calculation_is_current(project)
             if current:
                 scenario, verification = self.scenarios[index], self.scenario_verifications[index]
+                require_selected_protocol(index, verification)
             else:
                 scenario = ScenarioResult("BLOCKED", [], [], [])
                 verification = ScenarioVerificationV21(-1, IntegrationStatus.REJECTED, False, (), None, None)
@@ -1154,8 +1156,8 @@ class CranePlanApp(tk.Tk):
                 lines.extend(verification.messages)
             text = "\n\n".join(lines) or "Замечаний нет."
         except (ValueError, OSError) as exc:
-            self.release_summary.configure(text="Для проверки исправьте исходные данные")
-            text = str(exc)
+            self.release_summary.configure(text=f"Запрошен {self.release_status_var.get()}  •  Выпуск недоступен")
+            text = f"Блокирует • {exc}"
         self.issue_text.configure(state="normal")
         self.issue_text.delete("1.0", "end")
         self.issue_text.insert("1.0", text)
@@ -1234,6 +1236,7 @@ class CranePlanApp(tk.Tk):
         dialog.grab_set()
         dialog.columnconfigure(1, weight=1)
         variables = {}
+        confirmed_digest = getattr(record, "verified_sha256", "")
         result = []
         for row, (key, label) in enumerate(labels.items()):
             ttk.Label(dialog, text=label).grid(row=row, column=0, sticky="w", padx=6, pady=3)
@@ -1258,6 +1261,18 @@ class CranePlanApp(tk.Tk):
                     widget.bind("<<ComboboxSelected>>", select_paragraph)
                 elif key == "verification_status":
                     widget = ttk.Combobox(dialog, style="Release.TCombobox", textvariable=var, values=("UNVERIFIED", "VERIFIED"), state="readonly")
+                    def confirm_revision(_event):
+                        nonlocal confirmed_digest
+                        confirmed_digest = ""
+                        if variables["verification_status"].get() == "VERIFIED":
+                            try:
+                                selected = replace(record, present=variables["present"].get(),
+                                                   attachment_path=variables["attachment_path"].get())
+                                confirmed_digest = verify_external_revision(selected).verified_sha256
+                            except ValueError as exc:
+                                variables["verification_status"].set("UNVERIFIED")
+                                messagebox.showwarning(title, str(exc), parent=dialog)
+                    widget.bind("<<ComboboxSelected>>", confirm_revision)
                 else:
                     widget = ttk.Entry(dialog, textvariable=var, width=37)
             widget.grid(row=row, column=1, sticky="ew", padx=6, pady=3)
@@ -1274,6 +1289,13 @@ class CranePlanApp(tk.Tk):
             values = {k: var.get() if var is not None else replacement.get("1.0", "end-1c")
                       for k, var in variables.items()}
             if "appendix_order" in values:
+                values["verified_sha256"] = confirmed_digest if values["verification_status"] == "VERIFIED" else ""
+                if values["verification_status"] == "VERIFIED" and (
+                    not values["verified_sha256"] or values["verified_sha256"] != source_digest(values["attachment_path"])
+                ):
+                    variables["verification_status"].set("UNVERIFIED")
+                    messagebox.showwarning(title, "PDF изменился. Подтвердите проверку текущей ревизии.", parent=dialog)
+                    return
                 try:
                     values["appendix_order"] = int(values["appendix_order"]) if values["appendix_order"].strip() else None
                 except ValueError:
@@ -1292,8 +1314,7 @@ class CranePlanApp(tk.Tk):
         index = self._selected_release_index()
         if index is None or index >= len(self.scenarios):
             raise ValueError("Выполните расчёт и выберите вариант для выпуска.")
-        if self.scenario_verifications[index].scenario_index != index:
-            raise ValueError("Протокол относится к другому варианту. Выполните расчёт повторно.")
+        require_selected_protocol(index, self.scenario_verifications[index])
         project = self._project()
         if not self._calculation_is_current(project):
             raise ValueError("Данные изменились после расчёта. Выполните расчёт повторно.")
@@ -2277,7 +2298,7 @@ class CranePlanApp(tk.Tk):
                 if not load.name.strip() or load.load_kg<=0 or load.rigging_kg<0 or min(load.length_m,load.width_m,load.height_m)<=0 or load.lifts<=0:
                     blockers.append(f"Исправьте параметры груза «{load.name or 'без названия'}»: масса, габариты и количество подъёмов должны быть положительными.")
             for wp in self.work_points:
-                if wp.load_index<0 or wp.load_index>=len(loads): blockers.append(f"{wp.name}: назначенный груз удалён; создайте точку подачи заново.")
+                if type(wp.load_index) is not int or not 0 <= wp.load_index < len(loads): blockers.append(f"{wp.name}: назначенный груз удалён; создайте точку подачи заново.")
                 elif not loads[wp.load_index].active: blockers.append(f"{wp.name}: назначен груз, исключённый из проекта. Выберите активный груз или удалите точку подачи.")
             unassigned=[load.name for index,load in enumerate(loads) if load.active and not any(wp.load_index==index for wp in self.work_points)]
             if unassigned: reminders.append("Для грузов без отдельной точки подачи ("+", ".join(unassigned)+") программа выполнит консервативную проверку на всех нанесённых точках.")
@@ -2341,12 +2362,14 @@ class CranePlanApp(tk.Tk):
         if require_geometry and (len(self.site_points)<3 or len(self.building_points)<3): raise ValueError("Нужно нанести границу площадки и контур здания минимум по трём точкам")
         if require_geometry and not self.work_points: raise ValueError("Нужно нанести точки подачи грузов на здание")
         loads=self._collect_loads()
-        for wp in self.work_points: wp.load_index=min(wp.load_index,len(loads)-1)
+        for number, wp in enumerate(self.work_points, 1):
+            if type(wp.load_index) is not int or not 0 <= wp.load_index < len(loads):
+                raise ValueError(f"Точка подачи {number}: назначенный груз отсутствует. Проверьте ведомость и назначение груза.")
         project = ProjectInput(
             name=self.project_name.get().strip(),city=self.city.get().strip(),year=int(self.year.get()),author=self.author.get().strip(),email=self.email.get().strip(),
             pit_bottom_m=float(self.pit_bottom.get()),parapet_m=float(self.parapet.get()),
             site=SiteInput(self.site_points,self.building_points,self.restricted_zones,self.unloading_points,self.storage_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
-            loads=loads,work_points=self.work_points,priority=self.priority.get(),hours_per_day=float(self.hours.get()),utilization=float(self.utilization.get()),protective_screen_possible=self.screen_possible.get(),
+            loads=loads,work_points=[replace(wp) for wp in self.work_points],priority=self.priority.get(),hours_per_day=float(self.hours.get()),utilization=float(self.utilization.get()),protective_screen_possible=self.screen_possible.get(),
             commercial_offer_present=self.commercial_offer.get(),commercial_offer_daily_cost=float(self.daily_cost.get()),source_plan_pdf=self.plan_pdf,source_section_pdf=self.section_pdf,
             plan_crop_box=self.plan_crop_box,section_crop_box=self.section_crop_box,
             plan_background_intensity=self._background_value(self.plan_background_intensity),section_background_intensity=self._background_value(self.section_background_intensity),

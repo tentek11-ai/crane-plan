@@ -893,7 +893,6 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
     from dataclasses import replace
     from .pprk_assets import load_asset_manifest
     from .pprk_appendices import draw_asset_appendix, expand_bundle_appendices, plan_asset_appendices
-    from .pprk_models import ReleaseStatus
     from .pprk_text_report import render_pprk_text_report
     from .pprk_sheets import (
         CalculatedSheetRenderContext,
@@ -919,10 +918,11 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
         rendered_bundle = bundle
     assets = load_asset_manifest()
     appendices = plan_asset_appendices(rendered_bundle, assets)
-    appendix_issues = tuple(issue for appendix in appendices for issue in appendix.issues)
-    if appendix_issues and bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
-        raise ValueError("Приложения ППРк не готовы к окончательному выпуску: " + "; ".join(issue.message for issue in appendix_issues))
     rendered_bundle = expand_bundle_appendices(rendered_bundle, appendices)
+    appendix_blockers = [issue for issue in rendered_bundle.completeness_issues
+                         if issue.code == "PPRK_APPENDIX_REQUIRED" and issue.blocking]
+    if appendix_blockers:
+        raise ValueError("Приложения ППРк требуют предварительной редакции: " + "; ".join(issue.message for issue in appendix_blockers))
     if external_page_overrides is not None:
         # Final assembly replaces page 4 with paginated physical contents.
         # Keep this provisional leaf independent of the original entry count.

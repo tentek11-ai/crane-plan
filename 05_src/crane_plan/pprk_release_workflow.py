@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from .engine.protocol import sha256_hex
 from .models import ProjectInput, ScenarioResult
-from .pprk_appendices import plan_asset_appendices
+from .pprk_appendices import apply_appendix_completeness, plan_asset_appendices
 from .pprk_assets import ASSET_ROOT, load_asset_manifest
 from .pprk_composer import PPRKBundle, compose_pprk
 from .pprk_context import build_pprk_context, scenario_render_snapshot
@@ -157,6 +157,11 @@ def _pending_drawings(bundle, project, scenario):
     return replace(bundle, parts=tuple(parts)), tuple(issues)
 
 
+def require_selected_protocol(index, verification):
+    if verification.scenario_index != index:
+        raise ValueError("Протокол относится к другому варианту. Выполните расчёт повторно.")
+
+
 def prepare_release(project, scenario, verification):
     project, scenario = deepcopy((project, scenario))
     config = project.pprk_release
@@ -182,7 +187,7 @@ def prepare_release(project, scenario, verification):
         bundle = compose_pprk(context, templates, assets, config)
     except (TemplateCatalogError, OSError) as exc:
         raise ValueError(f"Проверьте каталог типовых разделов, иллюстрации и текст ручных правок. {exc}") from exc
-    appendix_issues = tuple(i for a in plan_asset_appendices(bundle, assets) for i in a.issues)
+    bundle = apply_appendix_completeness(bundle, plan_asset_appendices(bundle, assets))
     bundle, drawing_issues = _pending_drawings(bundle, project, scenario)
     checks = (
         (project.name.strip(), "name", "Заполните название объекта."),
@@ -196,7 +201,7 @@ def prepare_release(project, scenario, verification):
     )
     engineering_issues = tuple(CompletenessIssue("PPRK_PROJECT_DATA_REQUIRED", message, True, field)
                                for valid, field, message in checks if not valid)
-    technical_issues = (*drawing_issues, *appendix_issues, *engineering_issues)
+    technical_issues = (*drawing_issues, *engineering_issues)
     issues = list(bundle.completeness_issues)
     technical = config.status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION)
     issues.extend(replace(i, blocking=technical) for i in technical_issues)

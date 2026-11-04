@@ -162,6 +162,16 @@ def plan_asset_appendices(bundle: PPRKBundle, assets) -> tuple[AssetAppendix, ..
     return tuple(result)
 
 
+def apply_appendix_completeness(bundle: PPRKBundle, plans: tuple[AssetAppendix, ...]) -> PPRKBundle:
+    """Incomplete reference sheets can appear only in an explicitly preliminary edition."""
+    issues = tuple(replace(issue, blocking=bundle.requested_status != ReleaseStatus.PRELIMINARY)
+                   for plan in plans for issue in plan.issues)
+    if not issues:
+        return bundle
+    return replace(bundle, completeness_issues=tuple(dict.fromkeys((*bundle.completeness_issues, *issues))),
+                   production_allowed=False, effective_status=ReleaseStatus.PRELIMINARY)
+
+
 def expand_bundle_appendices(bundle: PPRKBundle, plans: tuple[AssetAppendix, ...]) -> PPRKBundle:
     parts = []
     for part in bundle.parts:
@@ -175,8 +185,7 @@ def expand_bundle_appendices(bundle: PPRKBundle, plans: tuple[AssetAppendix, ...
             ) for plan in selected))
         parts.append(part)
     contents = tuple(PPRKContentsEntry(sheet.sheet_id, part.part_id, sheet.title, sheet.designation or str(sheet.page_number or ""), part.kind) for part in parts for sheet in part.sheets)
-    issues = tuple(issue for plan in plans for issue in plan.issues)
-    return replace(bundle, parts=tuple(parts), contents=contents, completeness_issues=(*bundle.completeness_issues, *issues), production_allowed=bundle.production_allowed and not issues, effective_status=ReleaseStatus.PRELIMINARY if issues else bundle.effective_status)
+    return replace(apply_appendix_completeness(bundle, plans), parts=tuple(parts), contents=contents)
 
 
 def draw_asset_appendix(canvas, appendix: AssetAppendix, assets) -> AppendixRenderResult:

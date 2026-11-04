@@ -92,8 +92,19 @@ def _documents(documents: Iterable[ExternalDocument], protected=()):
         if document.verification_status != "VERIFIED":
             _fail("PPRK_EXTERNAL_UNVERIFIED", f"Внешний PDF не проверен: {document.title}", document.document_id)
         data, reader = _read_pdf(source, document.document_id)
+        if hashlib.sha256(data).hexdigest() != document.verified_sha256:
+            _fail("PPRK_EXTERNAL_REVISION_CHANGED",
+                  f"Ревизия PDF не подтверждена. Требуется повторная проверка: {document.title}", document.document_id)
         accepted.append((document, source, data, reader))
     return accepted, tuple(issues)
+
+
+def verify_external_revision(document: ExternalDocument) -> ExternalDocument:
+    """Record the exact readable PDF revision explicitly confirmed by the user."""
+    if not document.present or not document.attachment_path:
+        _fail("PPRK_EXTERNAL_MISSING", "Выберите локальный PDF и подтвердите его наличие.", document.document_id)
+    data, _ = _read_pdf(Path(document.attachment_path), document.document_id)
+    return replace(document, verification_status="VERIFIED", verified_sha256=hashlib.sha256(data).hexdigest())
 
 
 def inspect_external_document(document: ExternalDocument) -> tuple[CompletenessIssue, ...]:

@@ -36,6 +36,7 @@ class ExternalDocument:
     verification_status: str = "UNVERIFIED"
     attachment_path: str = ""
     appendix_order: int | None = None
+    verified_sha256: str = ""
 
 
 @dataclass
@@ -134,6 +135,9 @@ class PPRKReleaseConfig:
                 and "document_id" in item
                 and "title" in item
             ]
+            for document in fields["external_documents"]:
+                if document.verification_status == "VERIFIED" and not document.verified_sha256:
+                    document.verification_status = "UNVERIFIED"
         if "overrides" in fields:
             fields["overrides"] = [
                 TemplateOverride(**_known_fields(TemplateOverride, item))
