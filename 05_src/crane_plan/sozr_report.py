@@ -103,11 +103,15 @@ def draw_sozr_sheet(
     canvas.setFont(font, 14); canvas.setFillColor(colors.HexColor("#17365D"))
     canvas.drawString(20*mm, height-14*mm, f"{title_prefix}. {sozr_plan.crane_id} {placement.model}. Координаты точек ограничения")
     all_points=[(sozr_plan.crane_x-sozr_plan.technical_radius_m,sozr_plan.crane_y-sozr_plan.technical_radius_m),(sozr_plan.crane_x+sozr_plan.technical_radius_m,sozr_plan.crane_y+sozr_plan.technical_radius_m)]
+    all_points.extend((point.x, point.y) for point in sozr_plan.points)
     for contour in sozr_plan.permanent_contours+sozr_plan.conditional_contours: all_points.extend(contour.points)
+    for contour in sozr_plan.admissible_contours: all_points.extend(contour)
     for route in sozr_plan.critical_routes: all_points.extend(waypoint.point for waypoint in route.waypoints)
     min_x=min(point[0] for point in all_points); max_x=max(point[0] for point in all_points)
     min_y=min(point[1] for point in all_points); max_y=max(point[1] for point in all_points)
-    drawing=(20*mm,70*mm,225*mm,height-92*mm)
+    # Keep the point table at paper size and give larger formats a genuinely
+    # larger drawing viewport rather than blank paper.
+    drawing=(20*mm,70*mm,max(225*mm,width-195*mm),height-92*mm)
     scale=min(drawing[2]/max(max_x-min_x,1),drawing[3]/max(max_y-min_y,1))
     def transform(point):
         return (drawing[0]+(point[0]-min_x)*scale,drawing[1]+(point[1]-min_y)*scale)
@@ -130,7 +134,7 @@ def draw_sozr_sheet(
     style=ParagraphStyle("SOZRCell",fontName=font,fontSize=5.2,leading=6.2)
     table=Table([[Paragraph(str(value),style) for value in row] for row in rows],colWidths=[12*mm,13*mm,13*mm,14*mm,15*mm,20*mm,18*mm,48*mm],repeatRows=1)
     table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),.35,colors.black),("BACKGROUND",(0,0),(-1,0),colors.HexColor("#E8E8E8")),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTNAME",(0,0),(-1,-1),font)]))
-    _,table_h=table.wrap(153*mm,height); table.drawOn(canvas,252*mm,height-22*mm-table_h)
+    _,table_h=table.wrap(153*mm,height); table.drawOn(canvas,drawing[0]+drawing[2]+7*mm,height-22*mm-table_h)
     canvas.setFillColor(colors.HexColor("#C00000")); canvas.setFont(font,7)
     caveat="Графическая СОЗР не является готовой настройкой прибора. Эксперт переносит точки в координатную защиту, налаживает и проверяет её по паспорту крана."
     canvas.drawString(20*mm,58*mm,caveat[:150]); canvas.drawString(20*mm,53*mm,caveat[150:])

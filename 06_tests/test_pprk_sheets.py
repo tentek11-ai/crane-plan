@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 import sys
 
@@ -24,8 +26,10 @@ from crane_plan.models import (  # noqa: E402
 )
 from crane_plan.pprk_composer import (  # noqa: E402
     PPRKBundle,
+    PPRKCalculationBinding,
     PPRKContentsEntry,
     PPRKDocumentPart,
+    PPRKPlacementBinding,
     PPRKSheet,
 )
 from crane_plan.pprk_models import ReleaseStatus  # noqa: E402
@@ -165,15 +169,15 @@ class PPRKSheetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             choose_sheet_format((0, 0, 10, 10), 1.0)
 
-    def test_planner_preserves_bundle_order_and_splits_different_zero_stages(self):
+    def test_planner_preserves_bundle_order_without_inventing_unverified_zero_stages(self):
         from crane_plan.pprk_sheets import calculated_sheet_page_map, plan_calculated_sheets
 
         bundle = _bundle(("SITE_PLAN", "SOZR_PLAN", "VERTICAL_SECTION", "JOINT_WORK_PLAN"))
         plans = plan_calculated_sheets(bundle, _project(), _scenario())
 
-        self.assertEqual([plan.source_sheet_id for plan in plans[:2]], ["drawing.SITE_PLAN"] * 2)
-        self.assertEqual([plan.stage for plan in plans[:2]], ["below_zero", "above_zero"])
-        self.assertEqual([plan.designation for plan in plans[:2]], ["ГЧ-01.1", "ГЧ-01.2"])
+        self.assertEqual([plan.source_sheet_id for plan in plans[:1]], ["drawing.SITE_PLAN"])
+        self.assertEqual(plans[0].stage, "accepted")
+        self.assertEqual(plans[0].designation, "ГЧ-01")
         self.assertLess(
             next(index for index, plan in enumerate(plans) if plan.source_sheet_id == "drawing.SOZR_PLAN"),
             next(index for index, plan in enumerate(plans) if plan.source_sheet_id == "drawing.VERTICAL_SECTION"),
@@ -182,7 +186,6 @@ class PPRKSheetTests(unittest.TestCase):
         self.assertEqual(plans[-1].source_sheet_id, "drawing.JOINT_WORK_PLAN")
         page_map = calculated_sheet_page_map(plans, 24)
         self.assertEqual(page_map["drawing.SITE_PLAN"], 24)
-        self.assertEqual(page_map["drawing.SITE_PLAN.2"], 25)
 
     def test_draw_calculated_plan_and_section_reuse_existing_geometry_with_stage_labels(self):
         from crane_plan.pprk_sheets import CalculatedSheetRenderContext, draw_calculated_sheet, plan_calculated_sheets
@@ -194,11 +197,7 @@ class PPRKSheetTests(unittest.TestCase):
             path = Path(tmp) / "sheets.pdf"
             canvas = Canvas(str(path), pagesize=plans[0].sheet_format.page_size)
             draw_calculated_sheet(canvas, plans[0], render_context)
-            section = next(
-                plan
-                for plan in plans
-                if plan.render_kind == "vertical_section" and plan.stage == "above_zero"
-            )
+            section = next(plan for plan in plans if plan.render_kind == "vertical_section")
             canvas.setPageSize(section.sheet_format.page_size)
             draw_calculated_sheet(canvas, section, render_context)
             canvas.save()
@@ -207,7 +206,8 @@ class PPRKSheetTests(unittest.TestCase):
 
         self.assertEqual(len(texts), 2)
         self.assertIn("СТРОЙГЕНПЛАН", texts[0])
-        self.assertIn("НИЖЕ 0,000", texts[0])
+        self.assertNotIn("НИЖЕ 0,000", texts[0])
+        self.assertNotIn("ВЫШЕ 0,000", texts[0])
         self.assertIn("ВЫСОТНАЯ ПРИВЯЗКА", texts[1])
         self.assertIn("П1", texts[1])
 
@@ -254,6 +254,101 @@ class PPRKSheetTests(unittest.TestCase):
         project.site.boundary = [(-100, -80), (100, -80), (100, 80), (-100, 80)]
         with self.assertRaisesRegex(ValueError, "A1"):
             plan_calculated_sheets(_bundle(("SITE_PLAN",)), project, _scenario())
+
+    def test_far_restricted_zone_and_two_hundred_metre_section_fail_before_rendering(self):
+        from crane_plan.models import RestrictedZone, RestrictedZoneKind
+        from crane_plan.pprk_sheets import plan_calculated_sheets
+
+        project = _project()
+        project.site.restricted_zones = [
+            RestrictedZone(
+                "far",
+                "Удалённая зона",
+                RestrictedZoneKind.FULL_EXCLUSION,
+                [(995, -5), (1005, -5), (1005, 5), (995, 5)],
+                20,
+            )
+        ]
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("SITE_PLAN",)), project, _scenario())
+
+        project = _project()
+        project.parapet_m = 200
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, _scenario())
+
+        project = _project()
+        scenario = _scenario()
+        scenario.placements[0].accepted_crane_height_m = 200
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, scenario)
+
+    def test_one_hundred_loads_are_split_into_listed_physical_sheets(self):
+        from crane_plan.pprk_sheets import expand_bundle_graphical_parts, plan_calculated_sheets
+
+        project = _project()
+        project.loads = [
+            Load(f"Груз {index}", 1000 + index, 100, 2, 1, 1, lifts=1)
+            for index in range(100)
+        ]
+        bundle = _bundle(("LOAD_SCHEDULE",))
+        plans = plan_calculated_sheets(bundle, project, _scenario())
+        expanded = expand_bundle_graphical_parts(bundle, plans)
+
+        self.assertGreater(len(plans), 1)
+        self.assertTrue(all(plan.render_kind == "load_schedule" for plan in plans))
+        self.assertEqual(sum(plan.item_end - plan.item_start for plan in plans), 100)
+        graphical_entries = [entry for entry in expanded.contents if entry.kind == "graphical"]
+        self.assertEqual(len(graphical_entries), len(plans))
+        self.assertEqual([entry.number for entry in graphical_entries], [plan.designation for plan in plans])
+
+    def test_bundle_binds_exactly_one_selected_scenario_and_never_uses_first_by_position(self):
+        selected = _scenario()
+        rejected = deepcopy(selected)
+        rejected.status = "REJECTED"
+        rejected.placements[0].model = "ОШИБОЧНЫЙ КРАН"
+        rejected.placements[0].x = 999
+        placements = tuple(
+            PPRKPlacementBinding(
+                legacy_configuration_reference=placement.crane_id,
+                model=placement.model,
+                x_m=placement.x,
+                y_m=placement.y,
+                max_radius_m=placement.max_radius_m,
+                jib_length_m=placement.jib_length_m,
+                required_hook_height_m=placement.required_hook_height_m,
+                jib_level_m=placement.jib_level_m,
+            )
+            for placement in selected.placements
+        )
+        bundle = replace(
+            _bundle(("SITE_PLAN",)),
+            calculation_binding=PPRKCalculationBinding("a" * 64, "b" * 64, placements),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "selected.pdf"
+            generate_report(path, _project(), [rejected, selected], bundle=bundle)
+            text = "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+        self.assertIn("Liebherr 130 EC-B 6", text)
+        self.assertNotIn("ОШИБОЧНЫЙ КРАН", text)
+
+        with self.assertRaisesRegex(ValueError, "сценар"):
+            generate_report(Path(tempfile.gettempdir()) / "ambiguous.pdf", _project(), [selected, deepcopy(selected)], bundle=bundle)
+
+    def test_contents_lists_every_emitted_graphical_designation_once(self):
+        project = _project()
+        project.loads = [Load(f"Груз {index}", 1000, 100, 2, 1, 1, lifts=1) for index in range(50)]
+        bundle = _bundle(("LOAD_SCHEDULE", "SOZR_PLAN"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "expanded.pdf"
+            generate_report(path, project, [_scenario()], bundle=bundle)
+            texts = [page.extract_text() or "" for page in PdfReader(str(path)).pages]
+        contents = texts[3]
+        emitted_designations = []
+        for text in texts[5:]:
+            emitted_designations.extend(token.rstrip(";,.:") for token in text.split() if token.startswith("ГЧ-"))
+        for designation in sorted(set(emitted_designations)):
+            self.assertEqual(contents.count(designation), 1, designation)
 
 
 if __name__ == "__main__":

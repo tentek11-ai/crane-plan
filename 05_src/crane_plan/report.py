@@ -242,9 +242,10 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
             py=project.plan_origin_y_px-point[1]/project.plan_m_per_pixel
             return left+px*scale,bottom+(shown_h/scale-py)*scale
     else:
-        polygons=[project.site.boundary,project.site.building]+project.site.restricted_zones
-        min_x=min(polygon_bounds(p)[0] for p in polygons if p); min_y=min(polygon_bounds(p)[1] for p in polygons if p)
-        max_x=max(polygon_bounds(p)[2] for p in polygons if p); max_y=max(polygon_bounds(p)[3] for p in polygons if p)
+        # Use the same exact envelope as the format planner: crane radii and
+        # remote СОЗР/route geometry must not be clipped outside the site.
+        from .pprk_sheets import calculated_plan_world_bounds
+        min_x,min_y,max_x,max_y=calculated_plan_world_bounds(project,scenario)
         scale=min(draw_w/max(1,max_x-min_x),draw_h/max(1,max_y-min_y))
         transform=lambda p:(left+(p[0]-min_x)*scale,bottom+(p[1]-min_y)*scale)
     _draw_polygon(canvas,project.site.boundary,transform,colors.black)
@@ -708,23 +709,39 @@ def generate_report(
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
     if bundle is not None:
         from .pprk_text_report import render_pprk_text_report
+        from .pprk_sheets import (
+            CalculatedSheetRenderContext,
+            bind_calculated_scenario,
+            calculated_sheet_page_map,
+            draw_calculated_sheet,
+            expand_bundle_graphical_parts,
+            plan_calculated_sheets,
+        )
 
         if selected_pages is not None:
             raise ValueError("Состав и порядок bundle-ППРк фиксированы; выбор отдельных листов недопустим")
-        render_pprk_text_report(path, bundle, author=project.author or "")
-        if scenarios and any(part.kind == "graphical" for part in bundle.parts):
-            from pypdf import PdfReader, PdfWriter
-            from .pprk_sheets import (
-                CalculatedSheetRenderContext,
-                draw_calculated_sheet,
-                plan_calculated_sheets,
-            )
-
-            scenario = scenarios[0]
+        has_graphics = any(part.kind == "graphical" for part in bundle.parts)
+        if has_graphics:
+            if not scenarios:
+                raise ValueError("Для расчётных графических листов отсутствует сценарий")
+            scenario = bind_calculated_scenario(bundle, scenarios)
             plans = plan_calculated_sheets(bundle, project, scenario)
+            rendered_bundle = expand_bundle_graphical_parts(bundle, plans)
+        else:
+            scenario = None
+            plans = ()
+            rendered_bundle = bundle
+        render_pprk_text_report(path, rendered_bundle, author=project.author or "")
+        if plans:
+            from pypdf import PdfReader, PdfWriter
             writer = PdfWriter()
-            for page in PdfReader(str(path)).pages:
+            text_pages = PdfReader(str(path)).pages
+            for page in text_pages:
                 writer.add_page(page)
+            page_map = calculated_sheet_page_map(plans, len(text_pages) + 1)
+            if any(page_map[plan.sheet_id] != len(text_pages) + index for index, plan in enumerate(plans, 1)):
+                raise ValueError("Нарушена карта физических графических листов")
+            assert scenario is not None
             render_context = CalculatedSheetRenderContext(project, scenario)
             for plan in plans:
                 packet = io.BytesIO()

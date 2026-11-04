@@ -75,6 +75,25 @@ class PPRKContentsEntry:
 
 
 @dataclass(frozen=True)
+class PPRKPlacementBinding:
+    legacy_configuration_reference: str
+    model: str
+    x_m: float
+    y_m: float
+    max_radius_m: float
+    jib_length_m: float
+    required_hook_height_m: float
+    jib_level_m: float | None
+
+
+@dataclass(frozen=True)
+class PPRKCalculationBinding:
+    protocol_input_sha256: str
+    protocol_result_sha256: str
+    placements: tuple[PPRKPlacementBinding, ...]
+
+
+@dataclass(frozen=True)
 class PPRKBundle:
     parts: tuple[PPRKDocumentPart, ...]
     contents: tuple[PPRKContentsEntry, ...]
@@ -86,6 +105,7 @@ class PPRKBundle:
     effective_status: ReleaseStatus
     production_allowed: bool
     preliminary_available: bool = True
+    calculation_binding: PPRKCalculationBinding | None = None
 
     def part(self, part_id: str) -> PPRKDocumentPart:
         for item in self.parts:
@@ -105,6 +125,43 @@ def check_completeness(bundle: PPRKBundle) -> tuple[CompletenessIssue, ...]:
     """Return the immutable issue register used to gate final production status."""
 
     return bundle.completeness_issues
+
+
+def _calculation_binding(context: PPRKContext) -> PPRKCalculationBinding | None:
+    # Synthetic/legacy contexts predate trace binding.  Production contexts
+    # created by ``build_pprk_context`` always carry crane traces.
+    if not context.traces:
+        return None
+    legacy = tuple(context.values.get("legacy_configuration_references", ()) or ())
+    models = tuple(context.values.get("crane_models", ()) or ())
+    placements: list[PPRKPlacementBinding] = []
+    for index, crane_id in enumerate(context.crane_ids):
+        def traced(field_id: str, *, optional: bool = False):
+            try:
+                return context.trace(field_id, crane_id=crane_id).value
+            except KeyError:
+                if optional:
+                    return None
+                raise ValueError(f"Для привязки расчётного сценария отсутствует трасса {field_id}: {crane_id}")
+
+        jib_level = traced("crane.jib_level_m", optional=True)
+        placements.append(
+            PPRKPlacementBinding(
+                str(legacy[index]) if index < len(legacy) else "",
+                str(models[index]) if index < len(models) else "",
+                float(traced("crane.x_m")),
+                float(traced("crane.y_m")),
+                float(traced("crane.max_radius_m")),
+                float(traced("crane.jib_length_m")),
+                float(traced("crane.required_hook_height_m")),
+                float(jib_level) if jib_level is not None else None,
+            )
+        )
+    return PPRKCalculationBinding(
+        context.protocol_input_sha256,
+        context.protocol_result_sha256,
+        tuple(placements),
+    )
 
 
 def _is_present(value: object) -> bool:
@@ -646,4 +703,5 @@ def compose_pprk(
         effective_status,
         production_allowed,
         True,
+        _calculation_binding(context),
     )

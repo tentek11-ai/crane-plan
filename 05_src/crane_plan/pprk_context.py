@@ -517,6 +517,7 @@ def build_pprk_context(
         "object_address": project.pprk_release.object_address,
         "crane_count": len(scenario.placements),
         "crane_model": ", ".join(dict.fromkeys(placement.model for placement in scenario.placements)),
+        "crane_models": tuple(placement.model for placement in scenario.placements),
         "crane_configuration_ids": tuple(str(getattr(selected, "configuration_id", "")) for selected in selected_solution_for_legacy),
         "legacy_configuration_references": tuple(placement.crane_id for placement in scenario.placements),
         "crane_configurations": tuple(f"{placement.model}; стрела {placement.jib_length_m:g} м" for placement in scenario.placements),

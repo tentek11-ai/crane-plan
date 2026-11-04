@@ -6,9 +6,8 @@ existing report/SOZR drawing primitives.  It never recalculates crane geometry.
 
 from __future__ import annotations
 
-from copy import deepcopy
-from dataclasses import dataclass
-from math import inf
+from dataclasses import dataclass, replace
+from math import isclose
 from typing import TYPE_CHECKING
 
 from reportlab.lib import colors
@@ -16,7 +15,7 @@ from reportlab.lib.pagesizes import A1, A2, A3, landscape
 from reportlab.lib.units import mm
 
 from .models import ProjectInput, ScenarioResult
-from .pprk_composer import PPRKBundle
+from .pprk_composer import PPRKBundle, PPRKContentsEntry, PPRKDocumentPart, PPRKSheet
 
 if TYPE_CHECKING:
     from reportlab.pdfgen.canvas import Canvas
@@ -41,6 +40,8 @@ class CalculatedSheetPlan:
     stage: str
     sheet_format: SheetFormat
     crane_index: int | None = None
+    item_start: int = 0
+    item_end: int = 0
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,9 @@ def choose_sheet_format(
     raise ValueError("Расчётная схема не помещается на A1 при принятом масштабе")
 
 
-def _world_bounds(project: ProjectInput, scenario: ScenarioResult) -> tuple[float, float, float, float]:
+def calculated_plan_world_bounds(project: ProjectInput, scenario: ScenarioResult) -> tuple[float, float, float, float]:
+    """Return the exact world envelope consumed by the site-plan primitive."""
+
     points: list[tuple[float, float]] = []
     for polygon in (
         project.site.boundary,
@@ -90,11 +93,41 @@ def _world_bounds(project: ProjectInput, scenario: ScenarioResult) -> tuple[floa
         *project.site.storage_zones,
     ):
         points.extend(polygon or ())
+    for zone in project.site.restricted_zones:
+        points.extend(zone.polygon)
+    points.extend(work_point.point for work_point in project.work_points)
     for placement in scenario.placements:
         radius = placement.jib_length_m or placement.max_radius_m
         points.extend(((placement.x - radius, placement.y - radius), (placement.x + radius, placement.y + radius)))
     if not points:
         return (0.0, 0.0, 100.0, 60.0)
+    # Two metres of plot-space padding keeps circle strokes, labels and crane
+    # symbols visibly inside the clipping rectangle at 1:200.
+    return (
+        min(point[0] for point in points) - 2.0,
+        min(point[1] for point in points) - 2.0,
+        max(point[0] for point in points) + 2.0,
+        max(point[1] for point in points) + 2.0,
+    )
+
+
+def _sozr_world_bounds(scenario: ScenarioResult, crane_index: int | None) -> tuple[float, float, float, float]:
+    if crane_index is None or not (0 <= crane_index < len(scenario.placements)):
+        raise ValueError("Для листа СОЗР не назначен кран")
+    sozr = scenario.placements[crane_index].sozr_plan
+    if sozr is None:
+        raise ValueError("Для листа СОЗР отсутствуют подтверждённые данные")
+    points = [
+        (sozr.crane_x - sozr.technical_radius_m, sozr.crane_y - sozr.technical_radius_m),
+        (sozr.crane_x + sozr.technical_radius_m, sozr.crane_y + sozr.technical_radius_m),
+    ]
+    points.extend((point.x, point.y) for point in sozr.points)
+    for contour in (*sozr.permanent_contours, *sozr.conditional_contours):
+        points.extend(contour.points)
+    for contour in sozr.admissible_contours:
+        points.extend(contour)
+    for route in sozr.critical_routes:
+        points.extend(waypoint.point for waypoint in route.waypoints)
     return (
         min(point[0] for point in points),
         min(point[1] for point in points),
@@ -103,26 +136,44 @@ def _world_bounds(project: ProjectInput, scenario: ScenarioResult) -> tuple[floa
     )
 
 
-def _format_for_kind(kind: str, project: ProjectInput, scenario: ScenarioResult) -> SheetFormat:
+def _format_for_kind(
+    kind: str,
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    crane_index: int | None = None,
+) -> SheetFormat:
     if kind in {"site_plan", "sozr", "route_plan", "joint_work_plan"}:
-        min_x, min_y, max_x, max_y = _world_bounds(project, scenario)
-        # Default graphical scale 1:200: one metre occupies five millimetres.
-        required = (0.0, 0.0, max(1.0, (max_x - min_x) * 5.0), max(1.0, (max_y - min_y) * 5.0))
+        if kind in {"sozr", "route_plan"}:
+            min_x, min_y, max_x, max_y = _sozr_world_bounds(scenario, crane_index)
+        else:
+            min_x, min_y, max_x, max_y = calculated_plan_world_bounds(project, scenario)
+        # The main plan is issued at 1:200.  СОЗР sheets reserve a fixed
+        # 170 mm band for their point table and may use 1:286 for the plan
+        # viewport; labels and line weights remain at their paper sizes.
+        plot_scale = 3.5 if kind in {"sozr", "route_plan"} else 5.0
+        reserve = 170.0 if kind in {"sozr", "route_plan"} else 0.0
+        required = (
+            0.0,
+            0.0,
+            max(1.0, (max_x - min_x) * plot_scale) + reserve,
+            max(1.0, (max_y - min_y) * plot_scale),
+        )
         return choose_sheet_format(required, 2.5)
     if kind == "vertical_section":
-        height_m = max(project.parapet_m - project.pit_bottom_m, 1.0)
+        elevations = [project.parapet_m - project.pit_bottom_m, 1.0]
+        for placement in scenario.placements:
+            elevations.extend(
+                (
+                    placement.required_hook_height_m,
+                    placement.jib_level_m or 0.0,
+                    placement.accepted_crane_height_m or 0.0,
+                    *(placement.tie_in_levels_m or ()),
+                )
+            )
+        height_m = max(elevations)
         required = (0.0, 0.0, 500.0, max(180.0, height_m * 5.0))
         return choose_sheet_format(required, 2.5)
     return _FORMATS[0]
-
-
-def _different_zero_stages(project: ProjectInput, scenario: ScenarioResult) -> bool:
-    if not (project.pit_bottom_m < 0 < project.parapet_m):
-        return False
-    levels = [point.level_m for point in project.work_points]
-    split_points = any(level <= 0 for level in levels) and any(level > 0 for level in levels)
-    ties = any(placement.tie_in_levels_m for placement in scenario.placements)
-    return split_points or ties
 
 
 _RENDER_KINDS = {
@@ -144,7 +195,6 @@ def plan_calculated_sheets(
     """Expand graphical bundle references into deterministic physical sheets."""
 
     result: list[CalculatedSheetPlan] = []
-    split_stages = _different_zero_stages(project, scenario)
     for part in bundle.parts:
         if part.kind != "graphical":
             continue
@@ -154,19 +204,26 @@ def plan_calculated_sheets(
         if render_kind is None:
             continue
         expansions: list[tuple[str, int | None]]
-        if render_kind in {"site_plan", "vertical_section"} and split_stages:
-            expansions = [("below_zero", None), ("above_zero", None)]
-        elif render_kind in {"sozr", "route_plan"}:
+        if render_kind in {"sozr", "route_plan"}:
             available = [index for index, placement in enumerate(scenario.placements) if placement.sozr_plan is not None]
-            expansions = [("all", index) for index in available] or [("all", None)]
+            expansions = [("accepted", index) for index in available] or [("accepted", None)]
+        elif render_kind == "load_schedule":
+            count = sum(1 for load in project.loads if load.active)
+            capacity = 24
+            expansions = [
+                ("accepted", None, start, min(start + capacity, count))
+                for start in range(0, max(count, 1), capacity)
+            ]
         else:
-            expansions = [("all", None)]
-        for expansion_index, (stage, crane_index) in enumerate(expansions, 1):
+            expansions = [("accepted", None)]
+        normalized_expansions = [
+            row if len(row) == 4 else (*row, 0, 0)
+            for row in expansions
+        ]
+        for expansion_index, (stage, crane_index, item_start, item_end) in enumerate(normalized_expansions, 1):
             suffix = f".{expansion_index}" if len(expansions) > 1 else ""
             stage_title = {
-                "below_zero": "ниже 0,000",
-                "above_zero": "выше 0,000",
-                "all": "",
+                "accepted": "",
             }[stage]
             title = part.title if not stage_title else f"{part.title} — {stage_title}"
             result.append(
@@ -177,11 +234,94 @@ def plan_calculated_sheets(
                     render_kind=render_kind,
                     designation=f"{source.designation}{suffix}",
                     stage=stage,
-                    sheet_format=_format_for_kind(render_kind, project, scenario),
+                    sheet_format=_format_for_kind(render_kind, project, scenario, crane_index),
                     crane_index=crane_index,
+                    item_start=item_start,
+                    item_end=item_end,
                 )
             )
     return tuple(result)
+
+
+def expand_bundle_graphical_parts(
+    bundle: PPRKBundle,
+    plans: tuple[CalculatedSheetPlan, ...],
+) -> PPRKBundle:
+    """Replace logical graphical references by every emitted physical sheet."""
+
+    plans_by_source: dict[str, list[CalculatedSheetPlan]] = {}
+    for plan in plans:
+        plans_by_source.setdefault(plan.source_sheet_id, []).append(plan)
+    parts: list[PPRKDocumentPart] = []
+    for part in bundle.parts:
+        if part.kind != "graphical":
+            parts.append(part)
+            continue
+        source_id = part.sheets[0].sheet_id
+        physical = plans_by_source.get(source_id, [])
+        parts.append(
+            replace(
+                part,
+                sheets=tuple(
+                    PPRKSheet(
+                        plan.sheet_id,
+                        plan.title,
+                        "graphical",
+                        designation=plan.designation,
+                    )
+                    for plan in physical
+                ),
+            )
+        )
+    contents = tuple(
+        PPRKContentsEntry(
+            sheet.sheet_id,
+            part.part_id,
+            sheet.title,
+            sheet.designation or str(sheet.page_number or ""),
+            part.kind,
+        )
+        for part in parts
+        for sheet in part.sheets
+    )
+    return replace(bundle, parts=tuple(parts), contents=contents)
+
+
+def bind_calculated_scenario(
+    bundle: PPRKBundle,
+    scenarios: list[ScenarioResult],
+) -> ScenarioResult:
+    """Bind a composed bundle to exactly one accepted legacy scenario."""
+
+    binding = bundle.calculation_binding
+    if binding is None:
+        if len(scenarios) != 1:
+            raise ValueError("Bundle без расчётной привязки требует ровно один сценарий")
+        return scenarios[0]
+
+    def matches(scenario: ScenarioResult) -> bool:
+        if len(scenario.placements) != len(binding.placements):
+            return False
+        for actual, expected in zip(scenario.placements, binding.placements):
+            numeric_pairs = (
+                (actual.x, expected.x_m),
+                (actual.y, expected.y_m),
+                (actual.max_radius_m, expected.max_radius_m),
+                (actual.jib_length_m, expected.jib_length_m),
+                (actual.required_hook_height_m, expected.required_hook_height_m),
+            )
+            if actual.crane_id != expected.legacy_configuration_reference or actual.model != expected.model:
+                return False
+            if any(not isclose(float(left), float(right), abs_tol=1e-7) for left, right in numeric_pairs):
+                return False
+            if expected.jib_level_m is not None and not isclose(float(actual.jib_level_m or 0.0), expected.jib_level_m, abs_tol=1e-7):
+                return False
+        return True
+
+    matches_found = [scenario for scenario in scenarios if matches(scenario)]
+    if len(matches_found) != 1:
+        raise ValueError(f"Расчётная привязка bundle должна определять ровно один сценарий; найдено {len(matches_found)}")
+    return matches_found[0]
 
 
 def calculated_sheet_page_map(
@@ -197,33 +337,6 @@ def calculated_sheet_page_map(
     return result
 
 
-def _scenario_for_stage(
-    context: CalculatedSheetRenderContext,
-    stage: str,
-) -> ScenarioResult:
-    if stage == "all":
-        return context.scenario
-    scenario = deepcopy(context.scenario)
-    above = stage == "above_zero"
-    for placement in scenario.placements:
-        placement.assigned_work_points = [
-            index
-            for index in placement.assigned_work_points
-            if 0 <= index < len(context.project.work_points)
-            and ((context.project.work_points[index].level_m > 0) == above)
-        ]
-        if not above:
-            placement.tie_in_levels_m = []
-            placement.tie_in_stage_sections = []
-            placement.tie_nearest_floors = []
-            if placement.max_free_standing_height_m:
-                placement.accepted_crane_height_m = min(
-                    placement.accepted_crane_height_m or inf,
-                    placement.max_free_standing_height_m,
-                )
-    return scenario
-
-
 def _draw_load_schedule(canvas: "Canvas", plan: CalculatedSheetPlan, context: CalculatedSheetRenderContext) -> None:
     from .report import _font, _sheet_frame, _canvas_table
 
@@ -235,7 +348,8 @@ def _draw_load_schedule(canvas: "Canvas", plan: CalculatedSheetPlan, context: Ca
     canvas.setFont(font, 14)
     canvas.drawString(22 * mm, height - 14 * mm, "ГРУЗОВАЯ ВЕДОМОСТЬ И РАСЧЁТНЫЕ МАССЫ")
     rows = [["№", "Груз", "Груз, кг", "Оснастка, кг", "Итого, кг", "Габарит, м", "Подъёмов"]]
-    for index, load in enumerate((item for item in project.loads if item.active), 1):
+    active = [item for item in project.loads if item.active]
+    for index, load in enumerate(active[plan.item_start:plan.item_end], plan.item_start + 1):
         rows.append([
             str(index),
             load.name,
@@ -262,12 +376,8 @@ def draw_calculated_sheet(
     from .sozr_report import draw_sozr_sheet
 
     canvas.setPageSize(sheet.sheet_format.page_size)
-    scenario = _scenario_for_stage(context, sheet.stage)
-    stage_label = {
-        "below_zero": "НИЖЕ 0,000",
-        "above_zero": "ВЫШЕ 0,000",
-        "all": "",
-    }[sheet.stage]
+    scenario = context.scenario
+    stage_label = ""
     if sheet.render_kind == "site_plan":
         report._plan_page(canvas, context.project, scenario, sheet.designation, stage_label=stage_label)
     elif sheet.render_kind == "vertical_section":
