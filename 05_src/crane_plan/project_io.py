@@ -19,6 +19,7 @@ from .models import (
     WarningAcceptance,
     WorkPoint,
 )
+from .pprk_models import PPRKReleaseConfig
 
 
 def safe_name(value: str) -> str:
@@ -48,7 +49,7 @@ def save_project(
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     payload = project.to_dict()
-    payload["schema_version"] = 3
+    payload["schema_version"] = 4
     payload["saved_at"] = datetime.now().isoformat(timespec="seconds")
     payload["scenarios"] = scenarios or []
     payload["selected_scenario_index"] = selected_scenario_index
@@ -82,7 +83,7 @@ def load_project(path: str | Path) -> ProjectInput:
         raise ValueError("project.json превышает допустимый размер 20 МБ")
     data = json.loads(source.read_text(encoding="utf-8"))
     source_schema_version = data.get("schema_version")
-    if source_schema_version not in (None, 1, 2, 3):
+    if source_schema_version not in (None, 1, 2, 3, 4):
         raise ValueError(f"Неподдерживаемая версия проекта: {data.get('schema_version')}")
     for key in ("site", "loads", "work_points"):
         if key not in data:
@@ -128,7 +129,8 @@ def load_project(path: str | Path) -> ProjectInput:
     fields["site"] = site
     fields["loads"] = [Load(**item) for item in data["loads"]]
     fields["work_points"] = [WorkPoint(**item) for item in data["work_points"]]
-    fields["schema_version"] = 3
+    fields["schema_version"] = 4
+    fields["pprk_release"] = PPRKReleaseConfig.from_dict(data.get("pprk_release", {}))
     fields["warning_acceptances"] = [
         WarningAcceptance(**item) for item in data.get("warning_acceptances", [])
     ]

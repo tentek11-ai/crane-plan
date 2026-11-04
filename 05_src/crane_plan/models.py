@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
+from .pprk_models import PPRKReleaseConfig
+
 
 Point = tuple[float, float]
 
@@ -174,13 +176,14 @@ class ProjectInput:
     project_stage: str = "ППРк"
     checked_by: str = ""
     approved_by: str = ""
-    schema_version: int = 3
+    schema_version: int = 4
     restricted_zones_confirmed: bool = False
     loads_verified: bool = False
     route_angle_step_deg: float = 1.0
     route_radius_step_m: float = 0.5
     vertical_clearance_m: float = 3.0
     warning_acceptances: list[WarningAcceptance] = field(default_factory=list)
+    pprk_release: PPRKReleaseConfig = field(default_factory=PPRKReleaseConfig)
 
     def to_dict(self) -> dict[str, Any]:
         result = _plain_value(asdict(self))

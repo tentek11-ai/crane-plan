@@ -14,6 +14,7 @@ from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 from crane_plan.models import JointCranePlan, Load, Placement, ProjectInput, ScenarioResult, SiteInput, SOZRPlan, WarningAcceptance, WorkPoint  # noqa: E402
 from crane_plan.pdf_workspace import PdfViewportTransform, calibration_m_per_pixel, display_size, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds  # noqa: E402
 from crane_plan.project_io import create_project_folder, load_project, save_project  # noqa: E402
+from crane_plan.pprk_models import ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
 
 
@@ -29,6 +30,43 @@ def sample_project():
 
 
 class ProjectIOTests(unittest.TestCase):
+    def test_schema_v3_loads_with_safe_default_release_configuration(self):
+        project = sample_project()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = create_project_folder(tmp, project)
+            path = save_project(folder, project)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload["schema_version"] = 3
+            payload.pop("pprk_release", None)
+            payload["future_project_field"] = "ignored"
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+            restored = load_project(path)
+
+        self.assertEqual(restored.schema_version, 4)
+        self.assertEqual(restored.pprk_release.status, ReleaseStatus.PRELIMINARY)
+        self.assertEqual(len(restored.pprk_release.approvals), 8)
+
+    def test_schema_v4_persists_full_release_configuration(self):
+        project = sample_project()
+        project.pprk_release.title = "Полный комплект ППРк"
+        project.pprk_release.object_address = "Москва, Тружеников пер."
+        project.pprk_release.approvals = [ApprovalSlot(organization="Заказчик", full_name="Иванов И.И.")]
+        project.pprk_release.external_documents = [
+            ExternalDocument("foundation", "Проект фундамента", required=True, present=False)
+        ]
+        project.pprk_release.overrides = [TemplateOverride("general.p1", "1.0", "Текст пользователя")]
+        project.pprk_release.status = ReleaseStatus.REVIEW
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = create_project_folder(tmp, project)
+            path = save_project(folder, project)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            restored = load_project(path)
+
+        self.assertEqual(payload["schema_version"], 4)
+        self.assertEqual(payload["pprk_release"]["status"], "REVIEW")
+        self.assertEqual(restored.pprk_release, project.pprk_release)
+
     def test_project_json_persists_selected_scenario_and_verification_summaries(self):
         project = sample_project()
         scenarios = [{"status": "PASS"}, {"status": "BLOCKED"}]
