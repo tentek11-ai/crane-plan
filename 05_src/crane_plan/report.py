@@ -23,7 +23,7 @@ from reportlab.pdfgen.pathobject import PDFPathObject
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from reportlab.lib.utils import ImageReader, simpleSplit
 
-from .geometry import distance_to_polygon, offset_polygon, polygon_bounds, polygon_centroid
+from .geometry import distance_to_polygon, offset_polygon, polygon_bounds, polygon_centroid, normalize_angular_sector
 from .models import ProjectInput, ScenarioResult
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 from .pdf_workspace import render_page
@@ -171,26 +171,22 @@ def _draw_sector_overlay(canvas, center, radius, placement, color, exclusion_inn
     """Разрешённый сектор, запретная дуга и блокировка подхода к соседней башне."""
     if placement.allowed_sector_start_deg is None or placement.allowed_sector_end_deg is None:
         return
-    x,y=center; start=placement.allowed_sector_start_deg; end=placement.allowed_sector_end_deg
-    def angular_extent(first, last):
-        delta = last - first
-        return 360.0 if abs(delta) >= 360.0 else delta % 360.0
-    extent=angular_extent(start,end)
+    x,y=center
+    start,end,extent=normalize_angular_sector(placement.allowed_sector_start_deg,placement.allowed_sector_end_deg)
     canvas.setStrokeColor(color); canvas.setLineWidth(2.2); canvas.setDash()
     if extent:
         canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=start,extent=extent)
     for angle in (start,end):
         rad=angle*pi/180; canvas.line(x,y,x+radius*cos(rad),y+radius*sin(rad))
-    if extent<359.5:
+    if extent<360.0:
         canvas.setStrokeColor(RED); canvas.setLineWidth(1.5); canvas.setDash(4,2)
         canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=end,extent=360-extent)
         canvas.setDash()
     if placement.tower_exclusion_start_deg is not None and placement.tower_exclusion_end_deg is not None:
-        ex_start=placement.tower_exclusion_start_deg; ex_end=placement.tower_exclusion_end_deg
+        ex_start,ex_end,ex_extent=normalize_angular_sector(placement.tower_exclusion_start_deg,placement.tower_exclusion_end_deg)
         canvas.setStrokeColor(RED); canvas.setFillColor(colors.HexColor("#F8CECC")); canvas.setLineWidth(1.2); canvas.setDash(3,2)
         for angle in (ex_start,ex_end):
             rad=angle*pi/180; canvas.line(x+exclusion_inner_radius*cos(rad),y+exclusion_inner_radius*sin(rad),x+radius*cos(rad),y+radius*sin(rad))
-        ex_extent=angular_extent(ex_start,ex_end)
         if ex_extent:
             canvas.arc(x-exclusion_inner_radius,y-exclusion_inner_radius,x+exclusion_inner_radius,y+exclusion_inner_radius,startAng=ex_start,extent=ex_extent)
             canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=ex_start,extent=ex_extent)

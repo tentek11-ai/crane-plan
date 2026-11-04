@@ -10,6 +10,16 @@ from .models import Point
 EPS = 1e-9
 
 
+def normalize_angular_sector(start: float, end: float) -> tuple[float, float, float]:
+    """Shared planner/drawing convention: only positive full turns mean 360°.
+
+    A reverse whole turn (360→0) is a single bearing, while e.g. 400→30
+    is the positive sweep from 40° to 30° (350°), not a full circle.
+    """
+    sweep = 360.0 if end - start >= 360.0 - EPS else (end % 360.0 - start % 360.0) % 360.0
+    return start % 360.0, end % 360.0, sweep
+
+
 def distance(a: Point, b: Point) -> float:
     return hypot(a[0] - b[0], a[1] - b[1])
 

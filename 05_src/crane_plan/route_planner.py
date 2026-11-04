@@ -11,6 +11,7 @@ from typing import Callable, Sequence
 
 from .geometry import (
     EPS,
+    normalize_angular_sector,
     arc_intersects_polygon_exact,
     arc_inside_polygon_with_clearance,
     distance_point_to_segment,
@@ -76,9 +77,9 @@ def _angle_in_sectors(angle: float, sectors: tuple[tuple[float, float], ...]) ->
         return True
     angle %= 360.0
     for start, end in sectors:
-        if end - start >= 360.0 - EPS:
+        start, end, sweep = normalize_angular_sector(start, end)
+        if sweep == 360.0:
             return True
-        start %= 360.0; end %= 360.0
         if (start <= end and start-EPS <= angle <= end+EPS) or (start > end and (angle >= start-EPS or angle <= end+EPS)):
             return True
     return False

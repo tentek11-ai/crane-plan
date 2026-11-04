@@ -1,6 +1,6 @@
 import sys
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -170,17 +170,20 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertIn("НЕ ДЛЯ ВЫПУСКА", calls[0][3]["document_status"])
 
     def test_save_is_blocked_before_files_for_expert_status(self):
-        scenario = ScenarioResult("PASS", [], [], [], total_active_lifts=1, accounted_lifts=1)
-        expert = SimpleNamespace(
+        project, scenario, verified = _fixture()
+        expert = replace(verified,
             status=IntegrationStatus.EXPERT_REVIEW_REQUIRED,
             release_allowed=False,
             messages=("LOGISTICS_SOURCE_REQUIRED: нанесите склад.",),
+            protocol=None,
         )
         app = object.__new__(CranePlanApp)
         app.scenarios = [scenario]
         app.scenario_verifications = [expert]
         app.selected_release_index = 0
         app.release_variant_var = FakeBooleanVar("Вариант 1 — EXPERT_REVIEW_REQUIRED")
+        app._project = lambda: project
+        app.calculation_input_snapshot = app._project_snapshot(project)
         warnings = []
         with patch.object(app_module.messagebox, "showwarning", side_effect=lambda title, text: warnings.append((title, text))):
             app.save_and_report()

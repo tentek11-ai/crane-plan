@@ -23,7 +23,6 @@ from .engine import (
     ScenarioVerificationV21,
     default_release_index,
     load_catalog_v3,
-    release_blockers,
     save_protocol_atomic,
     verify_scenarios_v21,
 )
@@ -38,7 +37,7 @@ from .pprk_merge import verify_external_revision
 from .pprk_templates import load_template_catalog
 from .pprk_release_workflow import (
     RELEASE_FIELDS, approval_rows, edit_release_fields, issue_action, prepare_release,
-    publish_release, release_fingerprint, require_selected_protocol, source_digest,
+    publish_release, release_fingerprint, require_selected_protocol, require_saveable_release, source_digest,
 )
 from .report import generate_report
 from .restricted_zones import validate_zone
@@ -2536,18 +2535,11 @@ class CranePlanApp(tk.Tk):
         try:
             if not self.scenarios:
                 self.run_calculation()
-            index = self._selected_release_index()
-            blockers = release_blockers(self.scenario_verifications, index)
-            if blockers:
-                messagebox.showwarning("Выпуск ППРк заблокирован", "\n".join(blockers))
-                return
             inputs = self._current_release_inputs()
             project, scenario, verification, index = inputs
             fingerprint = release_fingerprint(*inputs)
             view = prepare_release(project, scenario, verification)
-            view.require_requested_status()
-            if verification.protocol is None:
-                raise ValueError("Для выпуска выполните расчёт с протоколом проверки.")
+            require_saveable_release(view, verification)
             folder = create_project_folder(self.project_root, project)
             names = {ReleaseStatus.PRELIMINARY: "предварительный", ReleaseStatus.REVIEW: "на_проверку",
                      ReleaseStatus.COORDINATION: "на_согласование", ReleaseStatus.APPROVED: "утверждённый",

@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .engine.protocol import sha256_hex
+from .engine.integration import IntegrationStatus, release_blockers
+from .engine.verification import VerificationStatus
 from .models import ProjectInput, ScenarioResult
 from .pprk_appendices import apply_appendix_completeness, plan_asset_appendices
 from .pprk_assets import ASSET_ROOT, load_asset_manifest
@@ -127,6 +129,27 @@ class ReleaseView:
         if self.bundle.requested_status != self.bundle.effective_status or any(i.blocking for i in self.issues):
             reasons = "\n".join(i.message for i in self.issues if i.blocking)
             raise ValueError(f"Запрошенный статус недоступен. Исправьте замечания комплектности.\n{reasons}")
+
+
+def require_saveable_release(release, verification):
+    """Resolve status once for GUI saves; diagnostic previews stay available.
+
+    A genuine expert protocol may accompany an explicit preliminary draft.
+    Rejected/failed calculations and missing protocols never enter that path.
+    Requested/effective status gates remain owned by the prepared release.
+    """
+    release.require_requested_status()
+    report = verification.engine_result.verification if verification.engine_result else None
+    if (verification.status == IntegrationStatus.REJECTED
+            or (report and (report.status == VerificationStatus.INVALID
+                            or any(not c.passed and not c.review_required for c in report.checks)))):
+        raise ValueError("Вариант отклонён независимой проверкой и не может быть сохранён как ППРк.")
+    if verification.protocol is None:
+        raise ValueError("Для сохранения выполните расчёт с протоколом проверки; экспертный вариант без протокола недоступен.")
+    expert_draft = (verification.status == IntegrationStatus.EXPERT_REVIEW_REQUIRED
+                    and release.bundle.requested_status == ReleaseStatus.PRELIMINARY and report is not None)
+    if not verification.release_allowed and not expert_draft:
+        raise ValueError("\n".join(release_blockers((verification,), 0)))
 
 
 def _pending_drawings(bundle, project, scenario):

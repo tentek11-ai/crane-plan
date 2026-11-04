@@ -1,7 +1,7 @@
 """Real release workflow: deterministic fixture, physical PDF and raster QA.
 
 Run directly to retain PDF/PNGs/contact sheets under ignored tmp/task11-evidence.
-No reference PDF, network, synthetic protocol or UI mocks are used.
+No reference PDF, network, synthetic protocol, engine or PDF mocks are used.
 """
 from pathlib import Path
 from dataclasses import replace
@@ -10,6 +10,8 @@ import io
 import hashlib
 import json
 import re
+import shutil
+import shutil
 import sys
 import zipfile
 from tempfile import TemporaryDirectory
@@ -44,6 +46,231 @@ from crane_plan.pprk_appendices import plan_asset_appendices
 
 CATALOG = load_catalog_v3(ROOT / "02_processed_data/cranes/crane_configurations_v3.json")
 EVIDENCE = ROOT / "tmp/task11-evidence"
+
+
+class DisplayValue:
+    def __init__(self, value=""):
+        self.value = value
+    def set(self, value):
+        self.value = value
+    def get(self):
+        return self.value
+
+
+def save_via_gui(project, scenario, verification, directory, before_save=None):
+    """Public GUI save with actual engine/project/PDF IO and dialog capture only."""
+    from crane_plan.app import CranePlanApp
+    import crane_plan.app as app_module
+    ui = object.__new__(CranePlanApp)
+    ui.scenarios, ui.scenario_verifications = [scenario], [verification]
+    ui.selected_release_index = 0
+    ui._project = lambda: deepcopy(project)
+    ui.calculation_input_snapshot = ui._project_snapshot(project)
+    ui.project_root = directory / "gui-projects"
+    ui.report_path_var, ui.status = DisplayValue(), DisplayValue()
+    if before_save:
+        before_save(ui)
+    warnings, errors = [], []
+    with (patch.object(app_module.messagebox, "showwarning", side_effect=lambda *args: warnings.append(args)),
+          patch.object(app_module.messagebox, "showerror", side_effect=lambda *args: errors.append(args)),
+          patch.object(app_module.messagebox, "showinfo")):
+        ui.save_and_report()
+    if warnings or errors:
+        raise AssertionError(f"GUI save blocked: {warnings or errors}")
+    path = Path(ui.report_path_var.get().removeprefix("Готово: "))
+    if not path.is_file():
+        raise AssertionError("GUI save did not publish a PDF")
+    return path
+
+
+EXPECTED_PAGE_MAP = (
+    ("service.title", "Титульный лист", 1),
+    ("service.approvals", "Лист согласований", 2),
+    ("service.familiarization", "Лист регистрации ознакомления", 3),
+    ("service.contents", "Состав проекта / итоговый", 4),
+    ("section.general", "Общие данные и назначение ППРк", 5),
+    ("section.basis_and_regulations", "Основания для разработки и нормативные документы", 6),
+    ("section.object_characteristics", "Характеристика объекта", 7),
+    ("section.crane_characteristics", "Характеристика крана и принятой конфигурации", 8),
+    ("section.preparatory_measures", "Подготовительные мероприятия", 9),
+    ("section.work_procedure", "Порядок производства работ", 10),
+    ("section.construction_stages", "Этапы строительства и изменения конфигурации крана", 11),
+    ("section.safe_crane_operations", "Организация безопасного производства работ с применением ПС", 12),
+    ("section.safe_crane_operations.continuation", "Организация безопасного производства работ с применением ПС / продолжение", 13),
+    ("section.lifting_accessories", "Грузозахватные приспособления и тара", 14),
+    ("section.loading_operations", "Погрузочно-разгрузочные работы", 15),
+    ("section.long_loads", "Перемещение длинномерных грузов", 16),
+    ("section.storage", "Складирование и хранение материалов и конструкций", 17),
+    ("section.concrete_bucket", "Работа с бетонной бадьей", 18),
+    ("section.receiving_platforms", "Выносные приемные площадки", 19),
+    ("section.opening_delivery", "Подача грузов через проемы", 20),
+    ("section.joint_operations", "Совместная работа кранов, механизмов и производственных зон", 21),
+    ("section.fire_safety", "Пожарная безопасность", 22),
+    ("section.storm_and_weather", "Штормовое предупреждение и погодные ограничения", 23),
+    ("section.work_at_height", "Безопасное производство работ на высоте", 24),
+    ("section.electrical_safety", "Электробезопасность и заземление", 25),
+    ("section.environmental_protection", "Охрана окружающей среды", 26),
+    ("section.external_documents", "Перечень внешних специальных проектов и подтверждений", 27),
+    ("external.register", "Реестр внешних документов", 28),
+    ("drawing.SITE_PLAN", "СТРОЙГЕНПЛАН. Вариант ГЧ-01: расположение башенных кранов", 29),
+    ("drawing.VERTICAL_SECTION", "ВЫСОТНАЯ ПРИВЯЗКА. Вариант ГЧ-02", 30),
+    ("drawing.LOAD_SCHEDULE", "ГРУЗОВАЯ ВЕДОМОСТЬ И РАСЧЁТНЫЕ МАССЫ", 31),
+    ("drawing.ROUTE_PLAN.1", "МАРШРУТЫ ПОДАЧИ И СОЗР. К1 130 EC-B 6. Координаты точек ограничения", 32),
+    ("drawing.ROUTE_PLAN.2", "МАРШРУТЫ ПОДАЧИ И СОЗР. К2 130 EC-B 6. Координаты точек ограничения", 33),
+    ("drawing.SOZR_PLAN.1", "СОЗР. К1 130 EC-B 6. Координаты точек ограничения", 34),
+    ("drawing.SOZR_PLAN.2", "СОЗР. К2 130 EC-B 6. Координаты точек ограничения", 35),
+    ("drawing.JOINT_WORK_PLAN", "СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ. ВАРИАНТ 1", 36),
+    ("drawing.JOINT_WORK_SCHEDULE", "ГРАФИК СОВМЕСТНОЙ РАБОТЫ К1 И К2. ВАРИАНТ 1", 37),
+    ("appendix.FENCING", "Инвентарные ограждения опасных зон", 38),
+    ("appendix.SAFETY_SIGNS", "Знаки безопасности", 39),
+    ("appendix.HAND_SIGNALS", "Знаковая сигнализация при перемещении грузов", 40),
+    ("appendix.SLINGING_CARDS.load-1", "Строповка: Бадья", 41),
+    ("appendix.SLINGING_CARDS.load-2", "Строповка: Арматура", 42),
+    ("appendix.STORAGE_SCHEMES", "Складирование арматуры", 43),
+    ("service.contents.continuation", "Состав проекта / продолжение", 44),
+    ("external.foundation_project.1", "Испытательный проект основания / foundation_project / лист 1", 45),
+    ("external.tie_in_project.1", "Испытательный проект пристёжек / tie_in_project / лист 1", 46),
+    ("external.tie_in_project.2", "Испытательный проект пристёжек / tie_in_project / лист 2", 47),
+    ("external.tie_in_project.3", "Испытательный проект пристёжек / tie_in_project / лист 3", 48),
+    ("external.tie_in_project.4", "Испытательный проект пристёжек / tie_in_project / лист 4", 49),
+)
+
+
+def assert_final_page_map(case, texts):
+    case.assertEqual(len(texts), 49)
+    rows = [(" ".join(title.split()), int(page))
+            for text in (texts[3], texts[43])
+            for title, page in re.findall(r"(.+?)\s+стр\. (\d+)", "\n".join(text.splitlines()[3:]), re.S)]
+    case.assertEqual(rows, [(title, page) for _, title, page in EXPECTED_PAGE_MAP])
+    # Bind each stable part/sheet identity to actual physical content too: a
+    # correct-looking contents page cannot hide reordered physical PDF pages.
+    services = {"service.title": "ППРк: испытательный корпус",
+                "service.approvals": "ЛИСТ СОГЛАСОВАНИЙ",
+                "service.familiarization": "ЛИСТ РЕГИСТРАЦИИ ОЗНАКОМЛЕНИЯ",
+                "service.contents": "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ",
+                "service.contents.continuation": "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ"}
+    external = {45: "FOUNDATION-LAST", 46: "TIE-PORTRAIT", 47: "TIE-LANDSCAPE", 48: "TIE-ROTATED", 49: "TIE-CROP"}
+    for identity, title, page in EXPECTED_PAGE_MAP:
+        compact = " ".join(texts[page - 1].split())
+        if identity in services:
+            case.assertIn(services[identity], compact, identity)
+            case.assertIn(f"Лист {page} ", compact + " ", identity)
+        elif page in external:
+            case.assertEqual(compact, external[page], identity)
+        elif identity == "section.safe_crane_operations.continuation":
+            case.assertTrue(compact.startswith("ППРк Лист 13 выключателями в качестве рабочих органов"), identity)
+        elif identity.startswith(("drawing.", "appendix.")):
+            case.assertTrue(compact.startswith(title), identity)
+        else:
+            prefix = f"ППРк Лист {page} " + ("ПОЯСНИТЕЛЬНАЯ ЗАПИСКА " if page == 5 else "")
+            case.assertTrue(compact.startswith(prefix + title), identity)
+    register = " ".join(texts[27].split())
+    bindings = [(document_id, title.strip(), (int(start), int(end or start)))
+                for document_id, title, start, end in re.findall(
+                    r"(foundation_project|tie_in_project) — (.*?) Номер: .*?проверка: VERIFIED; стр\. (\d+)(?:–(\d+))?", register)]
+    case.assertEqual(bindings, [("foundation_project", "Испытательный проект основания", (45, 45)),
+                                ("tie_in_project", "Испытательный проект пристёжек", (46, 49))])
+
+
+class SectorArcRegressionTests(unittest.TestCase):
+    def test_allowed_and_excluded_arcs_match_route_planner_semantics(self):
+        from crane_plan.report import _draw_sector_overlay
+        from crane_plan.route_planner import _angle_in_sectors
+        from reportlab.lib import colors
+
+        class Drawing(Canvas):
+            def __init__(self):
+                super().__init__(io.BytesIO(), pagesize=A4, invariant=1)
+                self.arcs = []
+            def arc(self, x1, y1, x2, y2, startAng=0, extent=90):
+                self.arcs.append((self._strokeColorObj, startAng, extent))
+                return super().arc(x1, y1, x2, y2, startAng, extent)
+
+        cases = [(0, 0, 0), (0, 360, 360), (360, 0, 0), (400, 30, 350),
+                 (260, 30, 130), (350, 10, 20), (.3, .1, 359.8)]
+        for start, end, sweep in cases:
+            with self.subTest(start=start, end=end):
+                placement = Placement("test", "test", 0, 0, [], 10, 10,
+                    allowed_sector_start_deg=start, allowed_sector_end_deg=end)
+                drawing = Drawing()
+                _draw_sector_overlay(drawing, (200, 200), 100, placement, colors.blue, 10)
+                allowed = [(a % 360, e) for color, a, e in drawing.arcs if color == colors.blue]
+                forbidden = [(a % 360, e) for color, a, e in drawing.arcs if color == colors.HexColor("#C00000")]
+                self.assertEqual(len(allowed), int(sweep > 0))
+                if allowed:
+                    self.assertAlmostEqual(allowed[0][0], start % 360)
+                    self.assertAlmostEqual(allowed[0][1], sweep)
+                self.assertEqual(len(forbidden), int(sweep < 360))
+                if forbidden:
+                    self.assertAlmostEqual(forbidden[0][0], end % 360)
+                    self.assertAlmostEqual(forbidden[0][1], 360 - sweep)
+                for angle in (0, .05, .1, .2, .3, .4, 10, 20, 30, 40, 180, 260, 350, 359.99):
+                    rendered = (sweep == 360 or (angle - start % 360) % 360 <= sweep + 1e-9)
+                    self.assertEqual(rendered, _angle_in_sectors(angle, ((start, end),)))
+                # Explicit tower-exclusion arcs use the identical semantics.
+                placement.allowed_sector_start_deg, placement.allowed_sector_end_deg = 0, 360
+                placement.tower_exclusion_start_deg, placement.tower_exclusion_end_deg = start, end
+                drawing = Drawing()
+                _draw_sector_overlay(drawing, (200, 200), 100, placement, colors.blue, 10)
+                excluded = [(a % 360, e) for color, a, e in drawing.arcs if color == colors.HexColor("#C00000")]
+                self.assertEqual(len(excluded), 2 * int(sweep > 0))
+                for angle, extent in excluded:
+                    self.assertAlmostEqual(angle, start % 360)
+                    self.assertAlmostEqual(extent, sweep)
+
+
+class GuiReleaseRegressionTests(unittest.TestCase):
+    def test_public_gui_saves_preliminary_tie_scenario_with_warning_and_protocol(self):
+        (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:
+            directory = Path(tmp)
+            project, scenario = build_fixture(directory)
+            verification = verify(project, scenario)
+            path = save_via_gui(project, scenario, verification, directory)
+            self.assertEqual(path.name, "ППРк_предварительный.pdf")
+            title = PdfReader(path).pages[0].extract_text()
+            self.assertIn("предварительная автоматизированная редакция", title)
+            self.assertIn("НЕ ДЛЯ ВЫПУСКА", title)
+            protocol = json.loads((path.parent / "calculation_protocol_v21.json").read_text(encoding="utf-8"))
+            self.assertEqual(protocol["input_sha256"], verification.protocol.input_sha256)
+
+    def test_preliminary_gui_save_still_requires_current_inputs_and_selected_protocol(self):
+        (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:
+            directory = Path(tmp)
+            project, scenario = build_fixture(directory)
+            verification = verify(project, scenario)
+            def change_after_calculation(ui):
+                changed = deepcopy(project)
+                changed.loads[0].load_kg += 10
+                ui._project = lambda: changed
+            with self.assertRaisesRegex(AssertionError, "изменились после расчёта"):
+                save_via_gui(project, scenario, verification, directory, change_after_calculation)
+            with self.assertRaisesRegex(AssertionError, "другому варианту"):
+                save_via_gui(project, scenario, replace(verification, scenario_index=1), directory)
+            self.assertFalse((directory / "gui-projects").exists())
+
+    def test_expert_draft_does_not_bypass_rejected_fatal_or_missing_protocol(self):
+        (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:
+            directory = Path(tmp)
+            project, scenario = build_fixture(directory)
+            verification = verify(project, scenario)
+            report = verification.engine_result.verification
+            failed = replace(report, checks=(replace(report.checks[0], passed=False, review_required=False), *report.checks[1:]))
+            for invalid in (replace(verification, status=IntegrationStatus.REJECTED),
+                            replace(verification, protocol=None),
+                            replace(verification, engine_result=replace(verification.engine_result, verification=failed))):
+                with self.subTest(status=invalid.status, protocol=invalid.protocol is not None):
+                    with self.assertRaisesRegex(AssertionError, "GUI save blocked"):
+                        save_via_gui(project, scenario, invalid, directory)
+                    self.assertFalse((directory / "gui-projects").exists())
+            for status in (ReleaseStatus.REVIEW, ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
+                with self.subTest(requested_status=status):
+                    project.pprk_release.status = status
+                    with self.assertRaisesRegex(AssertionError, "GUI save blocked"):
+                        save_via_gui(project, scenario, verification, directory)
+                    self.assertFalse((directory / "gui-projects").exists())
 
 
 def external_fixture(path, markers):
@@ -231,10 +458,7 @@ def check_portable_release(directory):
     smoke = directory.parent / "portable-smoke"
     project, scenario = build_fixture(smoke)
     checked = verify(project, scenario)
-    release = prepare_release(project, scenario, checked)
-    digest = release_fingerprint(project, scenario, checked, 0)
-    pdf = publish_release(smoke / "portable-pprk.pdf", release, digest,
-        lambda: release_fingerprint(project, scenario, checked, 0))
+    pdf = save_via_gui(project, scenario, checked, smoke)
     if len(PdfReader(pdf).pages) != 49:
         raise AssertionError("Portable PDF composition differs")
     for number in (0, 40, 48):
@@ -254,10 +478,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         cls.project, cls.scenario = build_fixture(cls.directory)
         cls.verification = verify(cls.project, cls.scenario)
         cls.release = prepare_release(cls.project, cls.scenario, cls.verification)
-        cls.path = cls.directory / "full-pprk.pdf"
-        fingerprint = release_fingerprint(cls.project, cls.scenario, cls.verification, 0)
-        publish_release(cls.path, cls.release, fingerprint,
-            lambda: release_fingerprint(cls.project, cls.scenario, cls.verification, 0))
+        cls.path = save_via_gui(cls.project, cls.scenario, cls.verification, cls.directory)
         cls.reader = PdfReader(cls.path)
         cls.texts = [page.extract_text() or "" for page in cls.reader.pages]
 
@@ -325,13 +546,26 @@ class FullPPRkEndToEndTests(unittest.TestCase):
             "Знаковая сигнализация", "Строповка: Бадья", "Строповка: Арматура", "Складирование арматуры"), 38):
             self.assertIn(title, self.texts[page - 1])
         self.assertIn("СОСТАВ ПРОЕКТА / ИТОГОВЫЙ", self.texts[43])
-        contents = self.texts[3] + self.texts[43]
-        self.assertEqual(sorted(map(int, re.findall(r"стр\. (\d+)", contents))), list(range(1, 50)))
+        assert_final_page_map(self, self.texts)
         self.assertIn("стр. 45", self.texts[27])
         self.assertIn("стр. 46–49", self.texts[27])
         self.assertEqual([text.strip() for text in self.texts[-5:]],
             ["FOUNDATION-LAST", "TIE-PORTRAIT", "TIE-LANDSCAPE", "TIE-ROTATED", "TIE-CROP"])
         self.assertNotIn("ОЖИДАЕТ РАСЧЁТА", "\n".join(self.texts))
+
+    def test_page_map_rejects_service_permutation_and_swapped_external_ranges(self):
+        permuted = list(self.texts)
+        permuted[0], permuted[1] = permuted[1], permuted[0]
+        with self.assertRaises(AssertionError):
+            assert_final_page_map(self, permuted)
+        swapped = list(self.texts)
+        swapped[27] = swapped[27].replace("стр. 45", "TEMP-RANGE").replace("стр. 46–49", "стр. 45").replace("TEMP-RANGE", "стр. 46–49")
+        with self.assertRaises(AssertionError):
+            assert_final_page_map(self, swapped)
+        wrong_contents = list(self.texts)
+        wrong_contents[3] = wrong_contents[3].replace("Титульный лист", "TEMP-TITLE").replace("Лист согласований", "Титульный лист").replace("TEMP-TITLE", "Лист согласований")
+        with self.assertRaises(AssertionError):
+            assert_final_page_map(self, wrong_contents)
 
     def test_external_pages_keep_exact_boxes_rotation_and_content(self):
         sources = sorted(self.project.pprk_release.external_documents, key=lambda d: d.document_id)
@@ -514,10 +748,9 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--evidence":
         project, scenario = build_fixture(EVIDENCE)
         checked = verify(project, scenario)
-        release = prepare_release(project, scenario, checked)
-        digest = release_fingerprint(project, scenario, checked, 0)
-        output = publish_release(EVIDENCE / "full-pprk.pdf", release, digest,
-            lambda: release_fingerprint(project, scenario, checked, 0))
+        saved = save_via_gui(project, scenario, checked, EVIDENCE)
+        output = EVIDENCE / "full-pprk.pdf"
+        shutil.copy2(saved, output)
         metrics = raster_qa(output, EVIDENCE / "raster")
         print(json.dumps({"pdf": str(output), "pages": len(metrics)}, ensure_ascii=False))
     elif len(sys.argv) > 2 and sys.argv[1] == "--portable":
