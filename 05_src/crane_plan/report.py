@@ -1037,6 +1037,36 @@ def generate_report(
     document_status: str | None = None,
     bundle: "PPRKBundle | None" = None,
 ) -> Path:
+    """Publish only a scanned PDF; preserve legacy API and prior destinations."""
+    from tempfile import TemporaryDirectory
+    from .pprk_release_validation import validate_release_inputs, validate_release_pdf
+    validate_release_inputs(project, scenarios, bundle)
+    if bundle is not None:
+        return _generate_report(path, project, scenarios, selected_pages,
+                                document_status=document_status, bundle=bundle)
+    from .pprk_merge import _aliases
+    output = Path(path)
+    for source in (project.source_plan_pdf, project.source_section_pdf):
+        if source and _aliases(Path(source), output):
+            raise ValueError("Выходной PDF совпадает с исходной подложкой")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent, prefix=".pprk-legacy-") as directory:
+        staged = Path(directory) / "report.pdf"
+        _generate_report(staged, project, scenarios, selected_pages, document_status=document_status)
+        validate_release_pdf(staged)
+        staged.replace(output)
+    return output
+
+
+def _generate_report(
+    path: str | Path,
+    project: ProjectInput,
+    scenarios: list[ScenarioResult],
+    selected_pages: list[int] | None = None,
+    *,
+    document_status: str | None = None,
+    bundle: "PPRKBundle | None" = None,
+) -> Path:
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
     if bundle is not None:
         from .pprk_composer import effective_render_project

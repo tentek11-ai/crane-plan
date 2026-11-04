@@ -284,7 +284,7 @@ class ReportTests(unittest.TestCase):
     def test_joint_crane_sheet_contains_calculated_sectors(self):
         project=sample_project()
         p1=Placement("c1","130 EC-B 6",-25,0,[0],25,55,60,[0,1],58,320,410,345,375)
-        p2=Placement("c2","130 EC-B 6",25,0,[],25,55,60,[2,3],59,130,220,165,195)
+        p2=Placement("c2","130 EC-B 6",25,0,[],25,55,60,[2,3],61,130,220,165,195)
         joint=JointCranePlan(50,5,2,3,2,2,True,2200,[(-10,-20),(10,-20),(10,20),(-10,20)],[],2,2,4,["Этап 1","Этап 2","Этап 3","Этап 4"])
         scenario=ScenarioResult("PASS_WITH_CONDITIONS",[p1,p2],[],[],3.5,1,joint)
         with tempfile.TemporaryDirectory() as tmp:

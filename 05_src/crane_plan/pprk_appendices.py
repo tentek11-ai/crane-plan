@@ -150,6 +150,7 @@ def plan_asset_appendices(bundle: PPRKBundle, assets) -> tuple[AssetAppendix, ..
             identity = next((item for item in sheet.asset_identities if item.asset_id == category), None)
             plans = (AssetAppendix(sheet.sheet_id, sheet.sheet_id, part.title, category, category, identity),)
         for plan in plans:
+            record = None
             if plan.asset_id:
                 try:
                     record, _ = _verified_bytes(plan, assets)
@@ -158,6 +159,8 @@ def plan_asset_appendices(bundle: PPRKBundle, assets) -> tuple[AssetAppendix, ..
                 except (OSError, ValueError) as exc:
                     message = f"НЕ ЗАПОЛНЕНО: {exc}"
                     plan = replace(plan, asset_id="", placeholder=message, issues=(*plan.issues, _missing(plan.sheet_id, message)))
+                    record = None
+            _appendix_layout(plan, record)
             result.append(plan)
     return tuple(result)
 
@@ -188,17 +191,20 @@ def expand_bundle_appendices(bundle: PPRKBundle, plans: tuple[AssetAppendix, ...
     return replace(apply_appendix_completeness(bundle, plans), parts=tuple(parts), contents=contents)
 
 
-def draw_asset_appendix(canvas, appendix: AssetAppendix, assets) -> AppendixRenderResult:
-    """Embed the exact decoded PNG pixels; all generated text is outside it."""
+def _appendix_layout(appendix, record):
+    """Measure exactly the title, image destination and table used in printing."""
     from .report import _font, _table
-    from .pprk_text_report import _draw_wrapped
-
-    record, data = _verified_bytes(appendix, assets) if appendix.asset_id else (None, None)
-    page_size = A1 if appendix.category == "slinging" and data else A4
-    canvas.setPageSize(page_size)
+    from html import escape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph
+    page_size = A1 if appendix.category == "slinging" and record else A4
     width, height = page_size
     left, usable = 20 * mm, width - 35 * mm
-    top = _draw_wrapped(canvas, appendix.title, left, height - 15 * mm, usable, font_size=12, leading=15)
+    def wrapped_height(text, size, leading):
+        paragraph = Paragraph(escape(text).replace("\n", "<br/>"),
+                              ParagraphStyle("AppendixMeasure", fontName=_font(), fontSize=size, leading=leading))
+        return paragraph.wrap(usable, 70 * mm)[1]
+    top = height - 15 * mm - wrapped_height(appendix.title, 12, 15)
     image_box = None
     if record:
         # A1 keeps the full board readable near its original physical size.
@@ -207,16 +213,36 @@ def draw_asset_appendix(canvas, appendix: AssetAppendix, assets) -> AppendixRend
         shown_w, shown_h = record.pixel_width * scale, record.pixel_height * scale
         bottom = top - 5 * mm - shown_h
         image_box = (left + (usable - shown_w) / 2, bottom, shown_w, shown_h)
-        canvas.drawImage(ImageReader(io.BytesIO(data)), *image_box)
         top = bottom - 7 * mm
+    placeholder_top = top - 5 * mm
     if appendix.placeholder:
-        top = _draw_wrapped(canvas, appendix.placeholder, left, top - 5 * mm, usable, placeholder=True) - 5 * mm
+        top = placeholder_top - wrapped_height(appendix.placeholder, 9, 11) - 5 * mm
+    table = None
+    table_height = 0
     if appendix.fields:
         table = _table(appendix.fields, _font(), [usable * .35, usable * .65], 9, False)
         _, table_height = table.wrap(usable, height)
         if top - table_height < 18 * mm:
             raise ValueError(f"Таблица приложения {appendix.sheet_id} не помещается на листе")
-        table.drawOn(canvas, left, top - table_height)
+    return page_size, image_box, placeholder_top, top - table_height, table
+
+
+def draw_asset_appendix(canvas, appendix: AssetAppendix, assets) -> AppendixRenderResult:
+    """Embed the exact decoded PNG pixels; all generated text is outside it."""
+    from .report import _font
+    from .pprk_text_report import _draw_wrapped
+    record, data = _verified_bytes(appendix, assets) if appendix.asset_id else (None, None)
+    page_size, image_box, placeholder_top, table_bottom, table = _appendix_layout(appendix, record)
+    canvas.setPageSize(page_size)
+    width, height = page_size
+    left, usable = 20 * mm, width - 35 * mm
+    _draw_wrapped(canvas, appendix.title, left, height - 15 * mm, usable, font_size=12, leading=15)
+    if image_box:
+        canvas.drawImage(ImageReader(io.BytesIO(data)), *image_box)
+    if appendix.placeholder:
+        _draw_wrapped(canvas, appendix.placeholder, left, placeholder_top, usable, placeholder=True)
+    if table:
+        table.drawOn(canvas, left, table_bottom)
     canvas.setFont(_font(), 8)
     canvas.drawRightString(width - 15 * mm, 10 * mm, f"ППРк / стр. {appendix.page_number or '—'}")
     canvas.showPage()

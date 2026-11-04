@@ -1,0 +1,111 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-11-04-full-pprk-master-template.md
+
+Workspace: `C:/Users/Владимир/Documents/Codex/2026-09-30/files-pasted-by-the-user-senior/crane_plan/.worktrees/full-pprk-master-template`
+Branch: `codex/full-pprk-master-template`
+Baseline: `a0fd87d`; 257 unittest tests passed, 0 failures, with TEMP/TMP set to `tmp/test-temp`.
+
+## Pre-flight conflict scan
+
+| Scope | Producer / test | Consumer / code | Finding / ruling |
+|---|---|---|---|
+| Task 1 | Asset manifest and validator | Task 8 appendix renderer | Clean: Task 8 consumes stable asset IDs and checksums from Task 1. |
+| Task 2 | Release dataclasses and schema v4 | Tasks 3, 5, 9, 10 | Clean: serialization precedes all consumers. |
+| Task 3 | Template catalog and overrides | Tasks 5 and 6 | Clean: composer selects sections; renderer only lays them out. |
+| Task 4 | Traceable `PPRKContext` | Tasks 5 and 7 | Clean: no engineering recalculation is allowed downstream. |
+| Task 5 | Immutable bundle and numbering | Tasks 6–10 | Clean: bundle is the single composition source. |
+| Tasks 6/7/8/9 | All modify `report.py` | Sequential integration | Ruling: keep `generate_report()` backward compatible and have each task rebase on prior task; do not parallelize implementers. |
+| Tasks 6/7 | Text report and calculated sheets | Task 10 preview UI | Clean: UI consumes finished bundle/report API. |
+| Task 8 | Exact clips and dynamic tables | Task 11 visual QA | Clean: checksum/proportion checks are repeated end to end. |
+| Task 9 | External PDF merge | Task 11 mixed-format fixture | Clean: Task 11 verifies actual integrated output. |
+| Task 10 | Preview hash and release guards | Task 11 end-to-end release | Clean: stale-preview behavior is pinned before final fixture. |
+| Task 1 self-check | Tests require OCR forbidden-string scan | Validator implementation | Ruling: OCR is best-effort; deterministic filename/manifest/checksum and visual QA remain mandatory. Do not add a new OCR dependency. |
+| Task 2 self-check | Dataclass tests vs schema migration | `ProjectInput` change | Clean: defaults preserve current callers. |
+| Task 3 self-check | Full catalog vs strict placeholders | JSON resource and renderer | Clean: stable paragraph IDs prevent override loss. |
+| Task 4 self-check | Traces required for every numeric output | Existing verification protocol | Ruling: when the engine lacks a source field, emit an explicit missing trace and completeness issue; never invent provenance. |
+| Task 5 self-check | Exact first-four-page order | Composer implementation | Clean. |
+| Task 6 self-check | PDF order/text tests | A4 service-page renderer | Clean. |
+| Task 7 self-check | A3/A2/A1 selection | Existing report supports A3/A4 only | Ruling: introduce A2/A1 through ReportLab page-size tuples without changing existing drawing geometry APIs. |
+| Task 8 self-check | Exact clip checksums | PDF embedding may decode/re-encode | Ruling: validate source asset bytes before rendering; final PDF verifies dimensions/visual identity, not embedded-stream byte identity. |
+| Task 9 self-check | Preserve mixed page sizes | pypdf atomic merge | Clean. |
+| Task 10 self-check | UI tests and release guards | Existing report tab | Clean: extend current tab, do not create a second workflow. |
+| Task 11 self-check | Full regression and portable build | All prior tasks | Clean. |
+| Test runner | Plan says `pytest` | Bundled runtime has no pytest | Ruling: use `python -m unittest` equivalents and always set TEMP/TMP inside the worktree; no network dependency installation is needed. The GUI integration save test also pins its own temporary project directory under `tmp/test-temp` and captures `showerror`, preventing Windows Sandbox temp failures from opening a misleading real dialog. |
+| Reference PDF | Task 1 needs source outside repo | Read-only extraction | Ruling: use `F:/работа/аспирантура/апробация/ППРк_Труженников пер (1).pdf`; do not modify or package the source PDF. |
+
+## Task status
+
+- Task 1: complete; implementation `63215bf`, fix round 1 `17e0530`; scoped re-review found no Critical/Important/Minor issues; focused 12/12 and full 267/267 passed
+- Task 2: complete; implementation `4806b56`; fresh review found no Critical/Important/Minor issues; focused 34/34 and full 274/274 passed
+- Task 3: complete; implementation `7311276`, fix rounds `b6d3f76`, `ce58a05`, `0803784`; final scoped review found no Critical/Important/Minor issues; 14/14 focused and 288/288 full tests passed
+- Task 4: complete; implementation `1d54b8a`, fix rounds `be0e43c`, `312d568`, `6bc851a`; final scoped review found no Critical/Important/Minor issues; 39/39 integration and 299/299 full tests passed
+- Task 5: complete; implementation `104c259`, fix rounds `a372c82`, `5386e0b`, `1fb4b18`; final scoped review found no Critical/Important/Minor issues; 319/319 full tests passed
+- Task 6: complete; implementation `c1f62cc`, fix rounds `6b1bfb3`, `427c1db`; final scoped review found no Critical/Important/Minor issues; 330/330 full tests passed
+- Task 7: complete; implementation `743a8c3`, fix rounds through `fb29121`; scoped review clean; 355/355 full tests passed
+- Task 8: complete; implementation `b310b20`, fix round `0a08bb7`; scoped review clean; 374/374 full tests passed
+- Task 9: complete; implementation `3593969`, fix round `f1d9659`; scoped review clean; 393/393 full tests passed
+- Task 10: complete; implementation `1a16600`, fix round `0025795`; scoped re-review clean; 411/411 full tests passed
+- Task 11: implementation `1e4e116`, fix rounds `41534e0`, `dff1c04`; round 2 canonical-protocol Important addressed; targeted 38/38 + 25/25 and full 428/428 passed; portable rebuilt with 49-page GUI-save smoke; scoped re-review pending
+
+## Pause checkpoint — 2026-11-04
+
+User requested an immediate pause before shutting down the laptop. Worktree is clean at `b857c37` (`fix: bind and expand calculated PPRk sheets`); no round-2 partial edits exist.
+
+Resume Task 7 fix round 2 from the accepted review findings:
+
+1. Store and enforce a canonical hash/snapshot of every `ScenarioResult` field consumed by drawings; reject changed status, accepted height, sectors, ties, routes, SOZR or joint-work data.
+2. Include the actual section contour in vertical-format bounds and fail closed beyond A1.
+3. Split load schedules from measured wrapped ReportLab row heights, not fixed row counts.
+4. In bundle mode, transfer the verified danger-zone envelope from `PPRKContext`; do not call the legacy normative recalculation helper.
+5. Measure and split/fail-close long SOZR point tables as well as load schedules.
+6. Feed the physical-sheet page map into the rendered contents/references, not only an assertion.
+7. Unknown legacy graphical references must be preserved or rejected explicitly; never silently disappear during expansion.
+
+After implementation: rerun focused/full tests, visual QA, scoped re-review, then mark Task 7 complete. Do not start Task 8 before Task 7 is clean.
+
+Task 7: fix round 2/5 (5 addressed, 2 open — appendix references incorrectly validated against drawing-only page map; vertical planner omits rendered free-standing elevation and calibrated coordinates; commits b857c37..902201c)
+Task 7: fix round 3/5 (1 addressed, 1 open — calibrated vertical preflight omits crane-symbol/offset/dimension envelope; commits 902201c..c4b4f5d)
+Task 7: fix round 4/5 (1 addressed, 1 open — calibrated lower note intersects mast; commits c4b4f5d..7b035d2)
+Task 7: fix round 5/5 (1 addressed, 0 open; commits 7b035d2..fb29121)
+Task 7: complete (commits 743a8c3..fb29121, final scoped review clean; 355/355 full tests passed)
+Task 8: fix round 1/5 (3 addressed, 0 open; commits b310b20..0a08bb7)
+Task 8: complete (commits b310b20..0a08bb7, scoped review clean; 374/374 full tests passed)
+Task 9: fix round 1/5 (2 addressed, 0 open; commits 3593969..f1d9659)
+Task 9: complete (commits 3593969..f1d9659, scoped review clean; 393/393 full tests passed)
+Task 10: fix round 1/5 (4 addressed, 0 open; commits 1a16600..0025795)
+Task 10: complete (commits 1a16600..0025795, scoped re-review clean; 411/411 full tests passed)
+
+Task 11: Ruling: real gui_adapter intentionally marks every tie-in scenario TIE_INS_NOT_VERIFIED; primary E2E therefore asserts a real independent VALID two-crane protocol plus integration EXPERT_REVIEW_REQUIRED and full preliminary output; a companion case without ties is VERIFIED_WITH_CONDITIONS. Do not forge VERIFIED or relax engineering policy for the fixture.
+Task 11: implementation ready (commits 0025795..1e4e116; focused 102/102, full unittest 420/420, compileall and staged/worktree diff checks passed; 49-page PDF / all PNGs / six contact sheets reviewed; portable 8362 files and six assets verified and own runtime generated 49 pages; scoped review pending)
+
+Task 11: fix round 1/5 (3 Important addressed, 0 unaddressed; commit 41534e0): shared planner/PDF sector normalization including reverse/full/tiny arcs RED→GREEN; actual GUI preliminary tie-in save RED→GREEN with fatal/rejected/protocol/stale/scenario guards; exact ordered 49-part/page map and external ID/range binding RED→GREEN with physical/title/range mutation negatives.
+Task 11: fix round 1 verified — focused 144/144, full unittest 425/425, compileall, staged/worktree diff-check passed; GUI-save artifact 49 pages, all PNGs/contact sheets re-rendered and inspected; rebuilt tmp/task11-portable-review1/CranePlan_Portable_3.0.1_Windows.zip (174658679 bytes, SHA256 c092e6525519b37125148481bff31faf8d6ca54bfa1c6fb7d71813748745e226); own runtime 8362 files/6 assets and 49-page GUI-save smoke passed; scoped re-review pending.
+
+Task 11: fix round 2/5 (1 Important addressed, 0 unaddressed; commit dff1c04): saving now compares all serialized protocol fields with the canonical engine-result protocol using the existing canonical snapshot serializer; foreign real index-1 protocol on index-0 verification RED→GREEN, prior output/sidecars preserved, all 17 field mutations + nested mass/crane-ID mutations rejected, typed canonical JSON-roundtrip equivalent accepted.
+Task 11: fix round 2 verified — targeted 38/38 + 25/25, full unittest 428/428 (233.290 s), compileall and staged/worktree diff-check passed; new tmp/task11-portable-review2/CranePlan_Portable_3.0.1_Windows.zip (174658935 bytes, SHA256 66ea731f5a7dee7330b7796fb30a8cb211f60da107a4411b8134076567dd755f), own runtime 8362 files/6 assets/49-page GUI-save smoke passed; scoped re-review pending.
+
+## Final integration hardening — complete after user-authorized resume
+
+Checkpoint `92a00fc` retained unchanged; completion is a new commit above it. The following list closes the nine Important findings in `final-hardening-brief.md`; report: `final-hardening-report.md`.
+
+- Final: fixed vertical geometry — actual 32.4/42.4 m mast axes, physical PDF rectangles and section/schedule clearance equation RED→GREEN.
+- Final: fixed mandatory external evidence — three unconditional IDs plus conditional tie/screen IDs; immutable required-ID set reapplied during actual assembly, including a disappeared file with `required=False` RED→GREEN.
+- Final: fixed screen mitigation transfer — canonical passed mitigation selects verified screen sheet and requires its external project; physical preliminary sheet/register and advanced status blockers checked.
+- Final: fixed normative registry — immutable metadata/validity records, actual names in PDF, exact issue date and unverified/expired gates RED→GREEN; real registry statuses unchanged.
+- Final: fixed forbidden reference leakage — inputs + physical text/Info/XMP, bundle and public legacy API, before atomic replacement; old-output preservation RED→GREEN.
+- Final: fixed rigging completeness — explicit defaulted persisted/editor fields, source/protocol evidence, physical confirmed production card without missing markers; legacy load stays unconfirmed.
+- Final: fixed selected variant identity — canonical scenario number plus protocol identity on all nine calculated pages; nonfirst physical scenario checked.
+- Final: fixed requisites — frozen release-card snapshot shared by planning/stamps/SOZR; physical old/new tokens and original-project immutability checked.
+- Final: fixed internal-only contents — 38 active loads, multiple continuation leaves and exact physical page map; production text, expanded card titles and appendix layouts measured during preparation. Oversized cases RED→GREEN with exact blockers.
+
+Ruling: additive schema-4 primitive defaults are the minimal compatible migration — no historical issue date or rigging approval is fabricated and loading does not rewrite source files.
+Ruling: advanced external-document gating means COORDINATION/APPROVED/PRODUCTION — REVIEW can retain pending external records, while missing rigging/appendix data keeps the pre-existing preliminary-only rule.
+Ruling: implementation/catalog/reference registry labels do not prove legal verification — actual unresolved rows remain blockers; controlled verified copies exist only in isolated tests.
+Ruling: the final portable folder was shortened to `tmp/pprk-final` after the Windows DLL loader rejected the long intermediate path — identical archive bytes were retained, then the actual packaged runtime passed.
+
+Fresh verification: focused `python -m unittest test_pprk_final_hardening test_app_engine_integration test_pprk_merge -v` → 53/53, 84.851 s; full `python -m unittest discover -s 06_tests -v` → 446/446, 342.410 s, no failures/errors/skips. Bundled Python, worktree-local TEMP/TMP and PYTHONPATH=05_src;06_tests. Compileall and staged/unstaged whitespace checks passed.
+
+Evidence: 50-page PDF, 50 PNGs / six contact sheets inspected; targeted page 31/38/42 inspection and exact image/page-map assertions. PDF 15,189,892 bytes, SHA-256 `ae878b2b289fe38708175ceebfebdf2d9b94f6ed830baaf25d71623a68923915`.
+
+Final portable: `tmp/pprk-final/CranePlan_Portable_3.0.1_Windows.zip`, 174,667,848 bytes, SHA-256 `3aceaf36c727e5b908e8d1d918f75921bfce2bbf4b0e3217a111d10a7871bd22`. Own runtime: 8364 files / six assets / 50-page GUI-save smoke; CRC, inventory, source-PDF/cache/secret-path exclusions and offline library checks passed. Original local library/source PDF unchanged; temporary library copy moved under tmp after containment verification.
+
+No merge/push/external publication. No subagents. Parent owns independent integration re-review.

@@ -54,10 +54,10 @@ def _read_pdf(path: Path, document_id=""):
         if path.suffix.lower() != ".pdf" or not data.startswith(b"%PDF-"):
             _fail("PPRK_EXTERNAL_NOT_PDF", f"Не PDF: {path}", document_id)
         reader = PdfReader(io.BytesIO(data), strict=True)
-        from .pprk_release_validation import validate_release_inputs
-        validate_release_inputs(dict(reader.metadata or {}))
+        from .pprk_release_validation import validate_release_inputs, validate_pdf_metadata
         if reader.is_encrypted and not reader.decrypt(""):
             _fail("PPRK_EXTERNAL_ENCRYPTED", f"Нет доступа к зашифрованному PDF: {path}", document_id)
+        validate_pdf_metadata(reader)
         if not reader.pages:
             _fail("PPRK_EXTERNAL_EMPTY", f"PDF не содержит страниц: {path}", document_id)
         for page in reader.pages:
@@ -343,6 +343,13 @@ def assemble_pprk_report(output, project, bundle, render_main, *, document_statu
     """Render and finalize in isolation; publish only a verified full assembly."""
     output = Path(output)
     documents = _canonical_documents(bundle, project.pprk_release.external_documents)
+    required_ids = set(bundle.required_external_document_ids)
+    documents = tuple(replace(document, required=document.required or document.document_id in required_ids)
+                      for document in documents)
+    if bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
+        missing = required_ids - {document.document_id for document in documents}
+        if missing:
+            _fail("PPRK_EXTERNAL_MISSING", "ОЖИДАЕТ ВКЛЮЧЕНИЯ: " + ", ".join(sorted(missing)))
     accepted, issues = _documents(documents, (output,))
     if bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION) and any(issue.blocking for issue in issues):
         raise PPRKMergeError(issues)

@@ -198,6 +198,27 @@ def require_selected_protocol(index, verification):
         raise ValueError("Протокол относится к другому варианту. Выполните расчёт повторно.")
 
 
+def _preflight_internal_text(bundle, appendices):
+    """Exercise the production fitters before a release can be called saveable.
+
+    Physical contents paginate independently of the provisional leaf. Check
+    their fixed-size cells individually rather than imposing a one-leaf limit.
+    The service/note proof contains no images or engineering recalculation.
+    """
+    import io
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.lib.units import mm
+    from .pprk_text_report import _draw_cell_text, render_pprk_text_report
+    proof = Canvas(io.BytesIO())
+    for part in bundle.parts:
+        for sheet in part.sheets:
+            _draw_cell_text(proof, sheet.title, 0, 0, 138 * mm, 7 * mm, font_size=7)
+    for appendix in appendices:
+        _draw_cell_text(proof, appendix.title, 0, 0, 138 * mm, 7 * mm, font_size=7)
+    with TemporaryDirectory(prefix=".pprk-text-proof-") as directory:
+        render_pprk_text_report(Path(directory) / "proof.pdf", replace(bundle, contents=()))
+
+
 def prepare_release(project, scenario, verification):
     validate_release_inputs(project, scenario)
     project, scenario = deepcopy((project, scenario))
@@ -224,7 +245,8 @@ def prepare_release(project, scenario, verification):
         bundle = compose_pprk(context, templates, assets, config)
     except (TemplateCatalogError, OSError) as exc:
         raise ValueError(f"Проверьте каталог типовых разделов, иллюстрации и текст ручных правок. {exc}") from exc
-    bundle = apply_appendix_completeness(bundle, plan_asset_appendices(bundle, assets))
+    appendices = plan_asset_appendices(bundle, assets)
+    bundle = apply_appendix_completeness(bundle, appendices)
     bundle, drawing_issues = _pending_drawings(bundle, project, scenario)
     checks = (
         (project.name.strip(), "name", "Заполните название объекта."),
@@ -251,6 +273,7 @@ def prepare_release(project, scenario, verification):
     bundle = replace(bundle, completeness_issues=tuple(issues), effective_status=effective,
                      production_allowed=bundle.production_allowed and not technical_issues
                      and not any(i.blocking for i in external_issues))
+    _preflight_internal_text(bundle, appendices)
     reasons = dict((*bundle.inclusion_reasons, *bundle.exclusion_reasons))
     sections = tuple((s.section_id, s.title, s.section_id in bundle.included_section_ids,
                       _reason(reasons[s.section_id])) for s in templates)

@@ -29,6 +29,69 @@ from crane_plan.models import Load
 
 
 class FinalHardeningTests(unittest.TestCase):
+    def test_legacy_report_cannot_publish_forbidden_reference_code(self):
+        from test_io_pdf_report import sample_project
+        from crane_plan.models import Placement, ScenarioResult
+        project = sample_project()
+        project.project_code = "27.06-23"
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "legacy.pdf"
+            output.write_bytes(b"previous")
+            with self.assertRaisesRegex(ValueError, "[Зз]апрещ|reference"):
+                scenario = ScenarioResult("PASS", [Placement("c1", "130 EC-B 6", 20, 0, [0], 30, 35,
+                    jib_length_m=40, jib_level_m=38)], [], [])
+                generate_report(output, project, [scenario])
+            self.assertEqual(output.read_bytes(), b"previous")
+
+    def test_disappeared_mandatory_pdf_cannot_bypass_required_flag_at_render(self):
+        from test_app_pprk_release import ready_project
+        from crane_plan.pprk_regulations import load_release_regulations
+        from crane_plan.pprk_merge import verify_external_revision
+        project, scenario, verification = ready_project()
+        registry = tuple(replace(r, software_status="VERIFIED_SOURCE") for r in load_release_regulations())
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            documents = []
+            for document in project.pprk_release.external_documents:
+                source = directory / f"{document.document_id}.pdf"
+                source.write_bytes(Path(document.attachment_path).read_bytes())
+                documents.append(verify_external_revision(replace(document, required=False, attachment_path=str(source))))
+            project.pprk_release.external_documents = documents
+            with patch("crane_plan.pprk_composer.load_release_regulations", return_value=registry):
+                release = prepare_release(project, scenario, verification)
+            release.require_requested_status()
+            confirmed = directory / "confirmed.pdf"
+            generate_report(confirmed, release.project, [scenario], bundle=release.bundle)
+            cards = [p.extract_text() for p in PdfReader(confirmed).pages if p.extract_text().startswith("Строповка:")]
+            self.assertEqual(len(cards), 1)
+            self.assertIn("Подтверждение исходных данных\nПОДТВЕРЖДЕНО", cards[0])
+            self.assertIn("4СК-TEST", cards[0])
+            self.assertNotIn("НЕ ЗАПОЛНЕНО", cards[0])
+            Path(documents[0].attachment_path).unlink()
+            output = directory / "production.pdf"
+            output.write_bytes(b"previous")
+            with self.assertRaisesRegex(ValueError, "ОЖИДАЕТ ВКЛЮЧЕНИЯ"):
+                generate_report(output, release.project, [scenario], bundle=release.bundle)
+            self.assertEqual(output.read_bytes(), b"previous")
+
+    def test_unsaveable_internal_text_layout_is_rejected_during_preparation(self):
+        project, scenario, verification = _fixture()
+        project.pprk_release = complete_release(title="Очень длинный заголовок проекта " * 500)
+        with self.assertRaisesRegex(ValueError, "Текст не помещается в ячейке"):
+            prepare_release(project, scenario, verification)
+
+    def test_oversized_rigging_card_is_rejected_during_preparation(self):
+        project, scenario, verification = _fixture()
+        project.loads[0].rigging_evidence = "Паспорт оснастки, подтверждение конкретного груза. " * 600
+        with self.assertRaisesRegex(ValueError, "Таблица приложения .* не помещается на листе"):
+            prepare_release(project, scenario, verification)
+
+    def test_physical_load_card_contents_title_is_checked_during_preparation(self):
+        project, scenario, verification = _fixture()
+        project.loads[0].name = "Очень длинное название груза " * 30
+        with self.assertRaisesRegex(ValueError, "Текст не помещается в ячейке: Строповка:"):
+            prepare_release(project, scenario, verification)
+
     def test_status_matrix_rejects_unverified_expired_or_missing_required_evidence(self):
         from test_pprk_composer import complete_approvals
         from crane_plan.pprk_regulations import load_release_regulations
@@ -106,6 +169,14 @@ class FinalHardeningTests(unittest.TestCase):
             # Distinct physical arrow levels must survive extraction, rather than
             # a corrected label placed on the old equal-height geometry.
             with pdfplumber.open(packet) as pdf:
+                from reportlab.lib.units import mm
+                from crane_plan.pprk_sheets import section_transform_contract
+                transform = section_transform_contract(project, scenario, landscape(A2))
+                masts = [rect for rect in pdf.pages[0].rects
+                         if abs(rect["width"] - 7 * mm) < .01 and rect["height"] > 100 * mm]
+                self.assertEqual(len(masts), 2)
+                self.assertAlmostEqual(masts[0]["y1"], transform.height_point(32.4)[1], places=3)
+                self.assertAlmostEqual(masts[1]["y1"], transform.height_point(42.4)[1], places=3)
                 levels = {round(line["y0"], 2) for line in pdf.pages[0].lines
                           if line.get("stroking_color") in ((0, .298039, .6), (.752941, .313725, 0))
                           and abs(line["y0"] - line["y1"]) < .01 and line["width"] > 20}
@@ -193,6 +264,27 @@ class FinalHardeningTests(unittest.TestCase):
                 publish_release(output, release, "same", lambda: "same", render=contaminated)
             self.assertEqual(output.read_bytes(), b"previous")
 
+    def test_forbidden_xmp_metadata_is_scanned_before_replacement(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, NameObject
+        project, scenario, verification = _fixture()
+        release = prepare_release(project, scenario, verification)
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "result.pdf"
+            output.write_bytes(b"previous")
+            def contaminated(path, *args, **kwargs):
+                writer = PdfWriter()
+                writer.add_blank_page(595, 842)
+                metadata = DecodedStreamObject()
+                metadata.set_data(b'<x:xmpmeta xmlns:x="adobe:ns:meta/">27.06-23</x:xmpmeta>')
+                metadata.update({NameObject("/Type"): NameObject("/Metadata"), NameObject("/Subtype"): NameObject("/XML")})
+                writer.root_object[NameObject("/Metadata")] = writer._add_object(metadata)
+                with open(path, "wb") as stream:
+                    writer.write(stream)
+            with self.assertRaisesRegex(ValueError, "[Зз]апрещ|reference"):
+                publish_release(output, release, "same", lambda: "same", render=contaminated)
+            self.assertEqual(output.read_bytes(), b"previous")
+
     def test_confirmed_mass_does_not_confirm_missing_rigging(self):
         project, scenario, verification = _fixture()
         project.loads[0] = replace(project.loads[0], rigging_type="", rigging_branch_count=None,
@@ -245,6 +337,8 @@ class FinalHardeningTests(unittest.TestCase):
         release = prepare_release(project, scenario, verification)
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "large.pdf"
+            from crane_plan.pprk_release_workflow import require_saveable_release
+            require_saveable_release(release, verification)
             # Exercise the empty-registry adapter even with a caller-supplied
             # bundle that has no implicit pending external rows.
             bundle = replace(release.bundle, completeness_issues=tuple(

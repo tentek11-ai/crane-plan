@@ -126,6 +126,7 @@ class PPRKBundle:
     active_loads: tuple[PPRKActiveLoad, ...] | None = None
     regulations: tuple[PPRKRegulation, ...] = ()
     render_requisites: PPRKRenderRequisites | None = None
+    required_external_document_ids: tuple[str, ...] = ()
 
     def part(self, part_id: str) -> PPRKDocumentPart:
         for item in self.parts:
@@ -808,4 +809,5 @@ def compose_pprk(
         PPRKRenderRequisites(str(config.developer_organization or context.organization),
                             str(config.project_code or context.project_code), config.developer_name,
                             config.manager_name, config.manager_name, config.issue_date),
+        (*mandatory, *(("tie_in_project",) if tie_levels else ())),
     )

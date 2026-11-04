@@ -19,6 +19,15 @@ from crane_plan.zone_editor import ZoneEditorResult  # noqa: E402
 from test_pprk_context import _fixture
 
 
+def render_stub_pdf(path, *_args, **_kwargs):
+    from reportlab.pdfgen.canvas import Canvas
+    canvas = Canvas(str(path), invariant=1)
+    canvas.drawString(50, 500, "Controlled publication test")
+    canvas.showPage()
+    canvas.save()
+    return path
+
+
 class FakeBooleanVar:
     def __init__(self, value=True, **_kwargs):
         self.value = value
@@ -221,7 +230,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
             def render(path, _project, scenarios, *, bundle, **_kwargs):
                 self.assertEqual(dict(bundle.sheet("service.title").fields)["title"], "Изменено после предпросмотра")
                 events.append("report")
-                path.write_bytes(b"rebuilt")
+                render_stub_pdf(path)
                 return path
             with (
                 patch.object(app_module, "save_project") as save_project_mock,
@@ -254,9 +263,10 @@ class AppEngineIntegrationTests(unittest.TestCase):
             prior = folder / "reports" / "ППРк_предварительный.pdf"
             prior.write_bytes(b"previous")
             with (
-                patch.object(app_module, "generate_report", side_effect=lambda path, *a, **kw: path.write_bytes(b"new")),
+                patch.object(app_module, "generate_report", side_effect=render_stub_pdf),
                 patch.object(app_module, "save_protocol_atomic", side_effect=OSError("Ошибка записи протокола")),
                 patch.object(app_module.messagebox, "showwarning"),
+                patch.object(app_module.messagebox, "showerror"),
             ):
                 app.save_and_report()
             self.assertEqual(prior.read_bytes(), b"previous")

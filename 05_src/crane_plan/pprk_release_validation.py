@@ -2,7 +2,6 @@
 from dataclasses import fields, is_dataclass
 from enum import Enum
 from collections.abc import Mapping
-from pathlib import Path
 import unicodedata
 
 from pypdf import PdfReader
@@ -45,6 +44,20 @@ def validate_release_inputs(*values):
 def validate_release_pdf(path):
     """Reopen the physical PDF before any destination or sidecar is replaced."""
     reader = PdfReader(path)
-    validate_release_inputs(dict(reader.metadata or {}))
+    validate_pdf_metadata(reader)
     for page in reader.pages:
+        _validate_metadata_stream(page.get("/Metadata"))
         validate_release_inputs(page.extract_text())
+
+
+def _validate_metadata_stream(metadata):
+    if metadata is not None:
+        data = metadata.get_object().get_data()
+        encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        text = data.decode(encoding)
+        validate_release_inputs(text)
+
+
+def validate_pdf_metadata(reader):
+    validate_release_inputs(dict(reader.metadata or {}))
+    _validate_metadata_stream(reader.trailer["/Root"].get("/Metadata"))
