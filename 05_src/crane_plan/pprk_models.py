@@ -30,11 +30,7 @@ class ApprovalSlot:
 _EVIDENCE_LABELS = ("типоснастки", "тип", "номерстропа", "номер", "паспорт", "строп", "документ", "passport")
 _EVIDENCE_SEPARATOR = r"[\W_]*"
 _WORD_START, _WORD_END = r"(?<![^\W_])", r"(?![^\W_])"
-_RIGGING_FIELD_LABELS = {
-    "rigging_type": ("типоснастки", "тип", "оснастка"),
-    "sling_identification": ("номерстропа", "номер", "строп", "идентификатор"),
-    "rigging_evidence": ("подтверждающийдокумент", "документ", "паспорт", "passport", "осмотр", "акт"),
-}
+
 
 
 def _evidence_phrase_pattern(value):
@@ -56,9 +52,11 @@ _EVIDENCE_SENTINEL_PATTERN = re.compile(
 # These statements negate defects, not the existence/verification of evidence.
 # Remove only the bounded quality phrase: independent missing references are
 # still checked, and the selected field must retain identifying information.
-_QUALITY_NOUN = r"(?:дефект|замечани|повреждени|недостатк|нарушени)[а-я]*"
+_QUALITY_NOUN = (r"(?:дефект(?:а|у|ом|е|ы|ов|ам|ами|ах)?"
+    + r"|(?:замечани|повреждени|нарушени)(?:е|я|ю|ем|и|й|ям|ями|ях)"
+    + r"|недостаток|недостатк(?:а|у|ом|е|и|ов|ам|ами|ах))" + _WORD_END)
 _QUALITY_GAP = r"[^\w.,:;!?\n]*"
-_QUALITY_PREFIX_GAP = r"[^\S\r\n]*"
+_QUALITY_PREFIX_GAP = r"[^\S\r\n]+"
 _ABSENCE_QUALIFIER = r"(?:пока|еще|уже|вообще|совсем|также)"
 _QUALITY_ABSENCE_GAP = _QUALITY_GAP + "(?:" + _ABSENCE_QUALIFIER + _QUALITY_GAP + ")*"
 _QUALITY_PREFIX_ABSENCE_GAP = _QUALITY_PREFIX_GAP + "(?:" + _ABSENCE_QUALIFIER + _QUALITY_PREFIX_GAP + ")*"
@@ -71,49 +69,134 @@ _QUALITY_COMMENT_PATTERN = re.compile(_WORD_START + r"(?:"
     # punctuation can instead terminate a missing passport/equipment clause.
     + r"|отсутств[а-я]*" + _QUALITY_PREFIX_ABSENCE_GAP + _QUALITY_NOUN_LIST
     + r"|не\s*применим[а-я]*" + _QUALITY_GAP + r"элемент[а-я]*" + _QUALITY_GAP + r"нет"
-    + ")" + _WORD_END)
-_EVIDENCE_TARGET = r"(?:схем|оснастк|строп|паспорт|документ|ведомост|идентификатор|номер|тип|сведени|данн|подтверждени)[а-я]*"
-_EVIDENCE_TARGET_PHRASE = _EVIDENCE_TARGET + r"(?:\s+строповк[а-я]*)?"
-_QUALITY_REMAINDER_LABELS = re.compile(_WORD_START + "(?:" + _EVIDENCE_TARGET
-    + r"|к|по|на|для|от|и|или|с|в|при)" + _WORD_END)
+    + ")" + _WORD_END, re.IGNORECASE)
+# Positive identity is role-specific. A non-placeholder remainder is not an
+# equipment type, a sling identifier or an identified evidence document.
+_DOCUMENT_CASE = r"(?:а|у|ом|е|ы|ов|ам|ами|ах)?"
+_DOCUMENT_KIND = r"(?:(?:паспорт|акт|сертификат|протокол)" + _DOCUMENT_CASE + r"|свидетельств(?:о|а|у|ом|е|ам|ами|ах))"
+_DOCUMENT_KIND_PATTERN = re.compile(_WORD_START + _DOCUMENT_KIND + _WORD_END, re.IGNORECASE)
+_EVIDENCE_TARGET_PATTERN = re.compile(_WORD_START + r"(?:"
+    + r"(?:схем|оснастк|строп|документ|ведомост|идентификатор|номер|тип|сведени|данн|подтверждени)[а-я]*"
+    + "|" + _DOCUMENT_KIND + ")" + _WORD_END)
+_NET_PATTERN = re.compile(_WORD_START + _evidence_phrase_pattern("нет") + _WORD_END)
+_ROLE_ABSENCE_PATTERN = re.compile(r"(?<![^\W\d_])" + _evidence_phrase_pattern("нет") + r"(?![^\W\d_])", re.IGNORECASE)
 _ABSENCE_FILLER_PATTERN = re.compile(_WORD_START + _ABSENCE_QUALIFIER + _WORD_END)
-_TARGET_ABSENCE_GAP = _EVIDENCE_SEPARATOR + "(?:" + _ABSENCE_QUALIFIER + _EVIDENCE_SEPARATOR + ")*"
-_TARGETED_NET_PATTERN = re.compile(_WORD_START + r"(?:"
-    + _EVIDENCE_TARGET_PHRASE + _TARGET_ABSENCE_GAP + _evidence_phrase_pattern("нет")
-    + "|" + _evidence_phrase_pattern("нет") + _TARGET_ABSENCE_GAP + _EVIDENCE_TARGET_PHRASE
-    + ")" + _WORD_END)
-_FIELD_LABEL_PATTERNS = {
-    field_id: re.compile(_WORD_START + "(?:" + "|".join(map(_evidence_phrase_pattern, labels)) + ")" + _WORD_END)
-    for field_id, labels in _RIGGING_FIELD_LABELS.items()
+_ID_TOKEN = r"[A-Za-zА-Яа-яЁё0-9]+(?:[-/.,_][A-Za-zА-Яа-яЁё0-9]+)*"
+_ID_TOKEN_PATTERN = re.compile(_ID_TOKEN)
+_SLING_IDENTITY_PATTERN = re.compile(
+    r"\s*(?:(?P<label>строп(?:а)?|марка|номер(?:\s*стропа)?|идентификатор(?:\s*стропа)?|бирка|инвентарный\s*номер|инв|no)"
+    + r"\b\s*[:#=-]?\s*)?(?:#\s*)?(?P<mark>" + _ID_TOKEN + r")(?:\s*#\s*(?P<number>" + _ID_TOKEN + r"))?\s*",
+    re.IGNORECASE)
+_KNOWN_SLING_FAMILY = r"(?:\d+с[кц]|уск\d*|ст[пк]|вк)"
+_TYPE_ADJECTIVE_CASE = r"(?:ый|ая|ое|ые|ого|ой|ому|ым|ом|ыми|ых|ую)"
+_EQUIPMENT_TYPE_TERM = (r"(?:канатн|цепн|текстильн|ленточн|круглопрядн|петлев|кольцев)" + _TYPE_ADJECTIVE_CASE
+    + r"|траверс(?:а|ы|у|ой|е|ам|ами|ах)|(?:грузо)?захват" + _DOCUMENT_CASE)
+_TYPE_IDENTITY_PATTERN = re.compile(
+    r"\s*(?:(?:тип(?:\s*оснастки)?|оснастка)\s*[:=-]?\s*)?(?:строп" + _DOCUMENT_CASE + r"\s+)?(?:"
+    + _EQUIPMENT_TYPE_TERM
+    + "|" + _KNOWN_SLING_FAMILY + ")" + _WORD_END, re.IGNORECASE)
+
+
+def _rigging_clauses(value: str) -> tuple[str, ...]:
+    """Keep decimal marks/dates intact, but never span sentence/clause stops."""
+    # Number abbreviations are not sentence stops (No.42, инв. №123).
+    value = re.sub(r"\b(no|инв|зав|рег|сер)\.", r"\1", value, flags=re.IGNORECASE)
+    value = re.sub(r"\s+-\s+", ":", value)
+    clauses = []
+    for sentence in re.split(r"[;!?\r\n]+|(?<!\d)[.,]|[.,](?!\d)", value):
+        fragments = sentence.split(":")
+        current = fragments[0]
+        for fragment in fragments[1:]:
+            label = (_EVIDENCE_TARGET_PATTERN.search(current.casefold().replace("ё", "е"))
+                     or re.fullmatch(r"\s*(?:марка|бирка|no|инв)\s*", current, re.IGNORECASE))
+            identified = any(_concrete_identifier(token[0], labeled=True, document=True)
+                             for token in _ID_TOKEN_PATTERN.finditer(current))
+            if label and not identified:
+                current += ":" + fragment  # Паспорт: №123, Марка: TR-ABC
+            else:
+                clauses.append(current)
+                current = fragment
+        clauses.append(current)
+    return tuple(clause.strip() for clause in clauses if clause.strip())
+
+
+def _concrete_identifier(value: str, *, labeled: bool = False, document: bool = False) -> bool:
+    if not _ID_TOKEN_PATTERN.fullmatch(value):
+        return False
+    letters, digits = any(char.isalpha() for char in value), any(char.isdigit() for char in value)
+    if value.isdecimal() or (letters and digits):
+        return True
+    if document and digits and not letters:
+        return True  # document number/date; a sling narrative date is not a mark
+    return bool(labeled and letters and value.isupper() and any(char in value for char in "-/_"))
+
+
+def _sling_identity(clause: str) -> bool:
+    match = _SLING_IDENTITY_PATTERN.fullmatch(clause)
+    return bool(match and _concrete_identifier(match["mark"], labeled=bool(match["label"]))
+                and (match["number"] is None or _concrete_identifier(match["number"], labeled=True)))
+
+
+def _document_identity(clause: str) -> bool:
+    return any(_concrete_identifier(token[0], labeled=True, document=True)
+               for kind in _DOCUMENT_KIND_PATTERN.finditer(clause)
+               for token in _ID_TOKEN_PATTERN.finditer(clause, kind.end()))
+
+
+def _type_identity(clause: str) -> bool:
+    return bool(_TYPE_IDENTITY_PATTERN.match(clause) and not _DOCUMENT_KIND_PATTERN.search(clause))
+
+
+_RIGGING_IDENTITY_PREDICATES = {
+    "rigging_type": _type_identity,
+    "sling_identification": _sling_identity,
+    "rigging_evidence": _document_identity,
 }
 
 
+def _rigging_semantic_text(value: str) -> str:
+    # Semantic words do not become identifiers by touching a number. Positive
+    # identity and rendering retain the case and format of the original mark.
+    return re.sub(r"(?<=[а-я])(?=[0-9])|(?<=[0-9])(?=[а-я])", " ", value.casefold().replace("ё", "е"))
+
+
 def meaningful_evidence_text(value: object, *, field_id: str = "") -> bool:
-    """Check identity and missing-data semantics in the selected field's scope."""
+    """Require a concrete role identity and reject missing data in its clause."""
     if not isinstance(value, str):
         return False
     normalized = unicodedata.normalize("NFKC", value).casefold().replace("ё", "е")
-    cleaned = "".join(c for c in normalized if c.isalnum())
+    cleaned = "".join(char for char in normalized if char.isalnum())
     if not cleaned or cleaned in {"нет", "нд", "na", "none", "null", "no"}:
         return False
     if not field_id:
-        # Approval names are not inspection statements; keep their strict
-        # generic placeholder check without rigging quality allowances.
-        return (_EVIDENCE_SENTINEL_PATTERN.search(normalized) is None
-                and re.search(_WORD_START + _evidence_phrase_pattern("нет") + _WORD_END, normalized) is None)
-    if field_id not in _FIELD_LABEL_PATTERNS:
+        return _EVIDENCE_SENTINEL_PATTERN.search(normalized) is None and _NET_PATTERN.search(normalized) is None
+    identity_predicate = _RIGGING_IDENTITY_PREDICATES.get(field_id)
+    if identity_predicate is None:
         return False
-    evidence, quality_comments = _QUALITY_COMMENT_PATTERN.subn(" ", normalized)
-    if _EVIDENCE_SENTINEL_PATTERN.search(evidence) or _TARGETED_NET_PATTERN.search(evidence):
+    # Preserve the number marker before NFKC expands № into the letters No.
+    original = unicodedata.normalize("NFKC", value.replace("№", "#")).translate(str.maketrans("‐‑‒–—−", "------"))
+    # Normalize only the reserved absence word, including dotted/number-touching
+    # forms. Parse clause/label bindings once, before case-folding can alter an
+    # uppercase code's identity and make positive/negative scopes disagree.
+    clause_source = _ROLE_ABSENCE_PATTERN.sub(" нет ", original)
+    # Recognize quality predicates before a spaced dash can be interpreted as
+    # a clause boundary (Дефектов — нет). Only whole quality words are removed;
+    # malformed words must never erase a missing-document predicate.
+    clause_source = _QUALITY_COMMENT_PATTERN.sub(" ", clause_source)
+    clauses = _rigging_clauses(clause_source)
+    evidence = _rigging_semantic_text(clause_source)
+    if _EVIDENCE_SENTINEL_PATTERN.search(evidence):
         return False
-    identity = _FIELD_LABEL_PATTERNS[field_id].sub(" ", evidence)
-    identity = _ABSENCE_FILLER_PATTERN.sub(" ", identity)
-    if quality_comments:
-        # A remark or its generic subject/field label does not identify a
-        # particular type, sling or evidence document on its own.
-        identity = _QUALITY_REMAINDER_LABELS.sub(" ", identity)
-    cleaned = "".join(c for c in identity if c.isalnum())
-    return bool(cleaned and cleaned not in {"нет", "нд", "na", "none", "null", "no"})
+    for clause in clauses:
+        semantic_clause = _rigging_semantic_text(clause)
+        if not _NET_PATTERN.search(semantic_clause):
+            continue
+        essential = "".join(char for char in _ABSENCE_FILLER_PATTERN.sub(" ", semantic_clause) if char.isalnum())
+        implicit_subject = identity_predicate(_ROLE_ABSENCE_PATTERN.sub(" ", clause))
+        if essential == "нет" or _EVIDENCE_TARGET_PATTERN.search(semantic_clause) or implicit_subject:
+            return False
+    return any(identity_predicate(clause) for clause in clauses)
+
 
 @dataclass
 class ExternalDocument:

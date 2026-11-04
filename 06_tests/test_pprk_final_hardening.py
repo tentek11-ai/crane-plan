@@ -82,7 +82,7 @@ class FinalHardeningTests(unittest.TestCase):
 
     def test_oversized_rigging_card_is_rejected_during_preparation(self):
         project, scenario, verification = _fixture()
-        project.loads[0].rigging_evidence = "Паспорт оснастки, подтверждение конкретного груза. " * 600
+        project.loads[0].rigging_evidence = "Паспорт оснастки №123, подтверждение конкретного груза. " * 600
         with self.assertRaisesRegex(ValueError, "Таблица приложения .* не помещается на листе"):
             prepare_release(project, scenario, verification)
 

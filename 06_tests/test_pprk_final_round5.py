@@ -86,7 +86,13 @@ class Round5Tests(unittest.TestCase):
                         changed = deepcopy(project)
                         setattr(changed.loads[0], field, identity + ". " + comment)
                         self.assertTrue(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
-            self.assert_corpus(project, scenario, ("НЕТТО-42", "No.42", "Уточнённый паспорт №42"), True)
+            # These identities belong to their respective roles, not every field.
+            for field, value in (("sling_identification", "НЕТТО-42"), ("sling_identification", "No.42"),
+                                 ("rigging_evidence", "Уточнённый паспорт №42")):
+                with self.subTest(field=field, value=value):
+                    changed = deepcopy(project)
+                    setattr(changed.loads[0], field, value)
+                    self.assertTrue(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
 
     def test_quality_statements_alone_do_not_identify_rigging_or_document(self):
         with TemporaryDirectory() as tmp:
