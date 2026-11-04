@@ -700,20 +700,9 @@ def generate_report(
     if bundle is not None:
         from .pprk_text_report import render_pprk_text_report
 
-        render_pprk_text_report(path, bundle, author=project.author or "")
         if selected_pages is not None:
-            from pypdf import PdfReader, PdfWriter
-
-            reader=PdfReader(str(path)); page_count=len(reader.pages)
-            if not selected_pages:
-                raise ValueError("Для итогового ППРк должен быть выбран хотя бы один лист")
-            if len(set(selected_pages))!=len(selected_pages) or any(index<0 or index>=page_count for index in selected_pages):
-                raise ValueError("Некорректный состав или порядок листов ППРк")
-            selected_writer=PdfWriter()
-            for index in selected_pages: selected_writer.add_page(reader.pages[index])
-            selected_path=path.with_name(path.stem+"_selected.pdf")
-            with selected_path.open("wb") as stream: selected_writer.write(stream)
-            selected_path.replace(path)
+            raise ValueError("Состав и порядок bundle-ППРк фиксированы; выбор отдельных листов недопустим")
+        render_pprk_text_report(path, bundle, author=project.author or "")
         if document_status:
             _apply_document_status(path, document_status)
         return path

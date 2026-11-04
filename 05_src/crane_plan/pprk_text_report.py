@@ -8,6 +8,7 @@ recalculates engineering values.
 from __future__ import annotations
 
 import io
+import re
 from html import escape
 from pathlib import Path
 from typing import Iterable, Mapping
@@ -117,6 +118,43 @@ def _draw_wrapped(
     return y - height
 
 
+def _draw_cell_text(
+    canvas: Canvas,
+    text: str,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    *,
+    font_size: float,
+    alignment: int = TA_LEFT,
+    placeholder: bool = False,
+) -> None:
+    """Fit complete text into a bounded cell without slicing its value."""
+
+    safe_text = escape(text).replace("\n", "<br/>")
+    for candidate in (font_size, font_size - 0.6, font_size - 1.2, font_size - 1.8, 4.2):
+        candidate = max(4.2, candidate)
+        style = ParagraphStyle(
+            "CellFit",
+            fontName=_font(),
+            fontSize=candidate,
+            leading=candidate + 0.8,
+            alignment=alignment,
+            textColor=colors.HexColor("#C00000") if placeholder else colors.black,
+        )
+        paragraph = Paragraph(safe_text, style)
+        _, wrapped_height = paragraph.wrap(max(1, width - 2.4 * mm), max(1, height - 1.4 * mm))
+        if wrapped_height <= height - 1.4 * mm:
+            paragraph.drawOn(
+                canvas,
+                x + 1.2 * mm,
+                y + (height - wrapped_height) / 2,
+            )
+            return
+    raise ValueError(f"Текст не помещается в ячейке: {text}")
+
+
 def draw_title_page(
     canvas: Canvas,
     sheet: PPRKSheet,
@@ -129,8 +167,18 @@ def draw_title_page(
     fields = dict(sheet.fields)
     width, height = A4
     _frame(canvas, page_number, total_pages)
-    canvas.setFont(_font(), 9)
-    canvas.drawCentredString(width / 2, height - 25 * mm, fields.get("organization") or "________________")
+    organization, organization_missing = _field_text(fields.get("organization"))
+    _draw_cell_text(
+        canvas,
+        organization,
+        35 * mm,
+        height - 31 * mm,
+        width - 70 * mm,
+        13 * mm,
+        font_size=9,
+        alignment=TA_CENTER,
+        placeholder=organization_missing,
+    )
     canvas.setFont(_font(), 10)
     canvas.drawString(24 * mm, height - 42 * mm, "УТВЕРЖДАЮ")
     canvas.drawRightString(width - 24 * mm, height - 42 * mm, "СОГЛАСОВАНО")
@@ -158,21 +206,30 @@ def draw_title_page(
         ("Шифр проекта", "project_code"),
         ("Разработчик", "developer_position"),
         ("Ф.И.О. разработчика", "developer_name"),
+        ("Дата разработчика", "developer_date"),
         ("Руководитель", "manager_position"),
         ("Ф.И.О. руководителя", "manager_name"),
+        ("Дата руководителя", "manager_date"),
     )
     y = height - 112 * mm
     canvas.setLineWidth(0.35)
     for label, key in rows:
-        canvas.rect(27 * mm, y - 8 * mm, 55 * mm, 8 * mm)
-        canvas.rect(82 * mm, y - 8 * mm, width - 109 * mm, 8 * mm)
-        canvas.setFont(_font(), 7.5)
-        canvas.drawString(29 * mm, y - 5.3 * mm, label)
+        row_height = 9 * mm
+        canvas.rect(27 * mm, y - row_height, 55 * mm, row_height)
+        canvas.rect(82 * mm, y - row_height, width - 109 * mm, row_height)
+        _draw_cell_text(canvas, label, 27 * mm, y - row_height, 55 * mm, row_height, font_size=7.2)
         value, missing = _field_text(fields.get(key))
-        canvas.setFillColor(colors.HexColor("#C00000") if missing else colors.black)
-        canvas.drawString(84 * mm, y - 5.3 * mm, value[:74])
-        canvas.setFillColor(colors.black)
-        y -= 8 * mm
+        _draw_cell_text(
+            canvas,
+            value,
+            82 * mm,
+            y - row_height,
+            width - 109 * mm,
+            row_height,
+            font_size=7.2,
+            placeholder=missing,
+        )
+        y -= row_height
     city, city_missing = _field_text(fields.get("issue_city"))
     year, year_missing = _field_text(fields.get("issue_year"))
     canvas.setFillColor(colors.HexColor("#C00000") if city_missing or year_missing else colors.black)
@@ -211,13 +268,19 @@ def draw_approval_page(
         canvas.setFont(_font(), 8.5)
         canvas.drawCentredString(x + cell_w / 2, y + cell_h - 10 * mm, "СОГЛАСОВАНО")
         for field_index, (label, raw_value) in enumerate(zip(labels, values)):
-            field_y = y + cell_h - (18 + field_index * 7.4) * mm
+            field_y = y + cell_h - (24 + field_index * 8.0) * mm
             value, missing = _field_text(raw_value)
-            canvas.setFont(_font(), 6.5)
-            canvas.setFillColor(colors.black)
-            canvas.drawString(x + 3 * mm, field_y, label)
-            canvas.setFillColor(colors.HexColor("#C00000") if missing else colors.black)
-            canvas.drawString(x + 28 * mm, field_y, value[:32])
+            _draw_cell_text(canvas, label, x + 2 * mm, field_y, 23 * mm, 8 * mm, font_size=6.0)
+            _draw_cell_text(
+                canvas,
+                value,
+                x + 25 * mm,
+                field_y,
+                cell_w - 27 * mm,
+                8 * mm,
+                font_size=6.0,
+                placeholder=missing,
+            )
     canvas.setFillColor(colors.black)
     canvas.showPage()
 
@@ -261,7 +324,7 @@ def _draw_contents_page(
     *,
     page_number: int = 4,
     total_pages: int | None = None,
-    page_overrides: Mapping[str, int] | None = None,
+    page_overrides: Mapping[str, int | str] | None = None,
 ) -> None:
     width, height = A4
     _frame(canvas, page_number, total_pages)
@@ -290,18 +353,68 @@ def _draw_contents_page(
         values = (str(index), entry.title, number)
         for value, column_width in zip(values, widths):
             canvas.rect(x, y - row_h, column_width, row_h)
-            canvas.drawString(x + 1.4 * mm, y - row_h * 0.68, str(value)[:92])
+            _draw_cell_text(
+                canvas,
+                str(value),
+                x,
+                y - row_h,
+                column_width,
+                row_h,
+                font_size=max(5.0, min(7.0, row_h / mm - 0.7)),
+                alignment=TA_CENTER if column_width != widths[1] else TA_LEFT,
+            )
             x += column_width
         y -= row_h
     canvas.showPage()
 
 
 def _paragraph_markup(text: str) -> str:
-    escaped = escape(text)
-    if text.strip().startswith(_PLACEHOLDER_PREFIX):
-        cleaned = escaped.replace("⟦", "").replace("⟧", "")
-        return f'<font color="#C00000">{cleaned}</font>'
-    return escaped
+    result: list[str] = []
+    position = 0
+    for match in re.finditer(r"⟦НЕ ЗАПОЛНЕНО:\s*([^⟧]+)⟧", text):
+        result.append(escape(text[position : match.start()]))
+        marker = escape(f"НЕ ЗАПОЛНЕНО: {match.group(1).strip()}")
+        result.append(f'<font color="#C00000">{marker}</font>')
+        position = match.end()
+    result.append(escape(text[position:]))
+    return "".join(result)
+
+
+def build_contents_page_map(
+    bundle: PPRKBundle,
+    rendered_note_pages: Mapping[str, int],
+    *,
+    rendered_page_count: int,
+    pending_label: str = "ОЖИДАЕТ ВКЛЮЧЕНИЯ",
+) -> dict[str, int | str]:
+    """Map current rendered pages without fabricating future appendix pages."""
+
+    result: dict[str, int | str] = {}
+    part_by_id = {part.part_id: part for part in bundle.parts}
+    for entry in bundle.contents:
+        part = part_by_id[entry.part_id]
+        if part.kind == "service":
+            page = next(
+                sheet.page_number
+                for sheet in part.sheets
+                if sheet.sheet_id == entry.target_id
+            )
+            if page is None or page > rendered_page_count:
+                raise ValueError(f"Некорректный номер служебного листа: {entry.target_id}")
+            result[entry.target_id] = page
+        elif part.kind == "note":
+            page = rendered_note_pages.get(entry.target_id)
+            if page is None:
+                sheet = next(sheet for sheet in part.sheets if sheet.sheet_id == entry.target_id)
+                page = sheet.page_number
+            if page is None or page > rendered_page_count:
+                raise ValueError(f"Не определена фактическая страница раздела: {entry.target_id}")
+            result[entry.target_id] = page
+        elif part.kind == "graphical":
+            result[entry.target_id] = entry.number if entry.number.startswith("ГЧ-") else pending_label
+        else:
+            result[entry.target_id] = pending_label
+    return result
 
 
 def build_explanatory_note_story(
@@ -396,6 +509,12 @@ def render_pprk_text_report(
         onFirstPage=note_frame,
         onLaterPages=note_frame,
     )
+    rendered_page_count = 4 + len(PdfReader(str(note_path)).pages)
+    contents_page_map = build_contents_page_map(
+        bundle,
+        document.section_pages,
+        rendered_page_count=rendered_page_count,
+    )
     service_sheets = [bundle.part(part_id).sheets[0] for part_id in _SERVICE_ORDER]
     front_buffer = io.BytesIO()
     front = Canvas(front_buffer, pagesize=A4)
@@ -406,7 +525,7 @@ def render_pprk_text_report(
         front,
         bundle,
         page_number=4,
-        page_overrides=document.section_pages,
+        page_overrides=contents_page_map,
     )
     front.save()
     front_buffer.seek(0)

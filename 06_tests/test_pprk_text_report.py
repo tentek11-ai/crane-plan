@@ -12,17 +12,22 @@ sys.path.insert(0, str(ROOT / "05_src"))
 from pypdf import PdfReader  # noqa: E402
 
 from crane_plan.models import ProjectInput, SiteInput  # noqa: E402
+from crane_plan.pprk_assets import load_asset_manifest  # noqa: E402
 from crane_plan.pprk_composer import (  # noqa: E402
     PPRKBundle,
     PPRKContentsEntry,
     PPRKDocumentPart,
     PPRKSheet,
+    compose_pprk,
 )
-from crane_plan.pprk_models import CompletenessIssue, ReleaseStatus  # noqa: E402
+from crane_plan.pprk_context import PPRKContext  # noqa: E402
+from crane_plan.pprk_models import CompletenessIssue, PPRKReleaseConfig, ReleaseStatus  # noqa: E402
 from crane_plan.pprk_text_report import (  # noqa: E402
+    build_contents_page_map,
     build_explanatory_note_story,
     render_pprk_text_report,
 )
+from crane_plan.pprk_templates import load_template_catalog  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
 
 
@@ -163,6 +168,62 @@ def sample_project():
     )
 
 
+def real_composed_bundle():
+    values = {
+        "object_name": "Жилой дом",
+        "object_address": "г. Москва, ул. Проектная, д. 1",
+        "crane_model": "Liebherr 130 EC-B 6",
+        "crane_count": 1,
+        "crane_configurations": ("Liebherr 130 EC-B 6; стрела 60 м",),
+        "building_height_m": 61.0,
+        "floors": 20,
+        "jib_length_m": (60.0,),
+        "hook_height_m": (63.4,),
+        "max_capacity_t": 6.0,
+        "work_radii_m": (42.0,),
+        "tower_sections": (4,),
+        "tie_levels_m": (),
+        "active_loads": ("Опалубка",),
+        "load_masses_kg": (1800.0,),
+        "rigging_masses_kg": (120.0,),
+        "lift_counts": (120,),
+        "max_load_length_m": 2.5,
+        "storage_zone_count": 1,
+        "unloading_zone": ((0.0, 0.0), (3.0, 0.0), (3.0, 5.0)),
+        "sozr_points": ("Т1", "Т2"),
+        "route_register": ("OP-W1-L1",),
+        "project_basis": "Задание заказчика",
+        "plan_sheet_refs": "ГЧ-01, ГЧ-02",
+        "responsible_fire_safety": "назначается приказом",
+        "max_wind_speed_m_s": 10.0,
+        "fall_protection_system": "страховочная система с анкерной линией",
+        "power_supply_scheme": "от ВРУ по самостоятельной линии",
+        "waste_plan": "контейнерный вывоз по графику",
+        "external_document_register": "паспорта и акты по ведомости",
+    }
+    context = PPRKContext(
+        object_name=values["object_name"],
+        object_address=values["object_address"],
+        organization="ООО Проект",
+        project_code="ППРК-01",
+        verification_status="VERIFIED",
+        protocol_run_id="RUN-1",
+        protocol_input_sha256="a" * 64,
+        protocol_result_sha256="b" * 64,
+        crane_ids=("CRANE-1",),
+        operation_ids=("OP-W1-L1",),
+        values=values,
+        traces=(),
+        completeness_issues=(),
+    )
+    return compose_pprk(
+        context,
+        load_template_catalog(),
+        load_asset_manifest(),
+        PPRKReleaseConfig(),
+    )
+
+
 class PPRKTextReportTests(unittest.TestCase):
     def test_bundle_pdf_renders_exact_front_matter_order_and_eight_approvals(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -253,6 +314,38 @@ class PPRKTextReportTests(unittest.TestCase):
             re.compile(re.escape(safety_title) + r"\s+" + str(actual_page)),
         )
 
+    def test_real_bundle_marks_unrendered_parts_without_false_numeric_pages(self):
+        bundle = real_composed_bundle()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = render_pprk_text_report(Path(temporary) / "real.pdf", bundle)
+            reader = PdfReader(str(path))
+            page_count = len(reader.pages)
+            contents_text = reader.pages[3].extract_text() or ""
+
+        page_map = build_contents_page_map(bundle, {}, rendered_page_count=page_count)
+        rendered_ids = {
+            sheet.sheet_id
+            for part in bundle.parts
+            if part.kind in {"service", "note"}
+            for sheet in part.sheets
+        }
+        for entry in bundle.contents:
+            if entry.target_id in rendered_ids:
+                continue
+            marker = page_map[entry.target_id]
+            if entry.kind == "graphical":
+                self.assertTrue(str(marker).startswith("ГЧ-"))
+            else:
+                self.assertEqual(marker, "ОЖИДАЕТ ВКЛЮЧЕНИЯ")
+        self.assertIn("ОЖИДАЕТ ВКЛЮЧЕНИЯ", contents_text)
+        self.assertTrue(
+            all(
+                not isinstance(page_map[entry.target_id], int)
+                or page_map[entry.target_id] <= page_count
+                for entry in bundle.contents
+            )
+        )
+
     def test_story_is_bundle_driven_and_keeps_each_included_section(self):
         story = build_explanatory_note_story(sample_bundle())
         rendered = " ".join(
@@ -278,6 +371,77 @@ class PPRKTextReportTests(unittest.TestCase):
         self.assertIn("ПРОЕКТ ПРОИЗВОДСТВА РАБОТ КРАНАМИ", text)
         self.assertIn("ПОЯСНИТЕЛЬНАЯ ЗАПИСКА", text)
         self.assertNotIn("None", text)
+
+    def test_bundle_mode_rejects_legacy_page_selection_before_writing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "incomplete.pdf"
+            with self.assertRaisesRegex(ValueError, "фиксирован"):
+                generate_report(
+                    path,
+                    sample_project(),
+                    [],
+                    selected_pages=[4],
+                    bundle=sample_bundle(),
+                )
+            self.assertFalse(path.exists())
+
+    def test_long_title_approval_and_contents_values_are_not_silently_sliced(self):
+        bundle = sample_bundle()
+        long_organization = "Общество с ограниченной ответственностью Проектирование высотных строительных систем"
+        long_developer = "Иванов-Константинопольский Владимир Александрович"
+        long_manager = "Петрова-Сидорова Екатерина Михайловна"
+        long_approval = "Акционерное общество Генеральный подрядчик и технический заказчик строительства"
+        long_contents = "Приложение с полным юридическим наименованием документа и контрольной ведомостью оборудования"
+        title = bundle.sheet("service.title")
+        fields = dict(title.fields)
+        fields.update(
+            organization=long_organization,
+            developer_name=long_developer,
+            developer_date="04 ноября 2026 года",
+            manager_name=long_manager,
+            manager_date="05 ноября 2026 года",
+        )
+        approvals = list(bundle.sheet("service.approvals").approval_slots)
+        approvals[0] = (long_approval, "Главный инженер проекта", long_developer, "Подпись", "04.11.2026")
+        parts = list(bundle.parts)
+        parts[0] = replace(parts[0], sheets=(replace(title, fields=tuple(fields.items())),))
+        parts[1] = replace(
+            parts[1],
+            sheets=(replace(parts[1].sheets[0], approval_slots=tuple(approvals)),),
+        )
+        contents = list(bundle.contents)
+        contents[-1] = replace(contents[-1], title=long_contents)
+        bundle = replace(bundle, parts=tuple(parts), contents=tuple(contents))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = render_pprk_text_report(Path(temporary) / "long-values.pdf", bundle)
+            pages = [page.extract_text() or "" for page in PdfReader(str(path)).pages]
+        normalized = " ".join("\n".join(pages[:4]).split())
+
+        for value in (
+            long_organization,
+            long_developer,
+            long_manager,
+            long_approval,
+            long_contents,
+            "04 ноября 2026 года",
+            "05 ноября 2026 года",
+        ):
+            self.assertIn(" ".join(value.split()), normalized)
+
+    def test_inline_missing_marker_is_emphasized_without_exposing_markup(self):
+        bundle = sample_bundle()
+        general = bundle.part("section.general")
+        marked = replace(
+            general,
+            rendered_text="До значения ⟦НЕ ЗАПОЛНЕНО: clearance_m⟧ после значения.",
+        )
+        parts = tuple(marked if part.part_id == general.part_id else part for part in bundle.parts)
+        story = build_explanatory_note_story(replace(bundle, parts=parts))
+        markup = " ".join(getattr(item, "text", "") for item in story)
+
+        self.assertIn('<font color="#C00000">НЕ ЗАПОЛНЕНО: clearance_m</font>', markup)
+        self.assertNotIn("⟦", markup)
 
 
 if __name__ == "__main__":
