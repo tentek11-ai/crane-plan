@@ -7,6 +7,7 @@ from html import escape
 from math import atan2, cos, hypot, pi, radians, sin
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
 from reportlab.lib.pagesizes import A3, A4, landscape
@@ -24,6 +25,9 @@ from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 from .pdf_workspace import render_page
 from .sozr_report import build_route_explanation, draw_sozr_sheet
 from .tieins import horizontal_intersections
+
+if TYPE_CHECKING:
+    from .pprk_composer import PPRKBundle
 
 NAVY = colors.HexColor("#17365D")
 RED = colors.HexColor("#C00000")
@@ -690,8 +694,30 @@ def generate_report(
     selected_pages: list[int] | None = None,
     *,
     document_status: str | None = None,
+    bundle: "PPRKBundle | None" = None,
 ) -> Path:
-    path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); font=_font(); styles=getSampleStyleSheet()
+    path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
+    if bundle is not None:
+        from .pprk_text_report import render_pprk_text_report
+
+        render_pprk_text_report(path, bundle, author=project.author or "")
+        if selected_pages is not None:
+            from pypdf import PdfReader, PdfWriter
+
+            reader=PdfReader(str(path)); page_count=len(reader.pages)
+            if not selected_pages:
+                raise ValueError("Для итогового ППРк должен быть выбран хотя бы один лист")
+            if len(set(selected_pages))!=len(selected_pages) or any(index<0 or index>=page_count for index in selected_pages):
+                raise ValueError("Некорректный состав или порядок листов ППРк")
+            selected_writer=PdfWriter()
+            for index in selected_pages: selected_writer.add_page(reader.pages[index])
+            selected_path=path.with_name(path.stem+"_selected.pdf")
+            with selected_path.open("wb") as stream: selected_writer.write(stream)
+            selected_path.replace(path)
+        if document_status:
+            _apply_document_status(path, document_status)
+        return path
+    font=_font(); styles=getSampleStyleSheet()
     for style in styles.byName.values(): style.fontName=font
     title=ParagraphStyle("PPRKTitle",parent=styles["Title"],fontName=font,fontSize=17,leading=21,textColor=colors.black,alignment=TA_CENTER,spaceAfter=8*mm)
     h1=ParagraphStyle("PPRKH1",parent=styles["Heading1"],fontName=font,fontSize=13,leading=16,textColor=colors.black,spaceBefore=2*mm,spaceAfter=4*mm)
