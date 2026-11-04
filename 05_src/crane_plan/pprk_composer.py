@@ -13,7 +13,7 @@ import hashlib
 import re
 from typing import Mapping, Sequence
 
-from .pprk_assets import ASSET_ROOT, PPRKAssetRecord, safe_asset_path
+from .pprk_assets import ASSET_ROOT, PPRKAssetRecord, load_asset_manifest, safe_asset_path
 from .pprk_context import PPRKContext
 from .pprk_models import (
     CompletenessIssue,
@@ -138,7 +138,16 @@ def _condition_met(condition: str, values: Mapping[str, object]) -> bool:
 
 def _approval_rows(config: PPRKReleaseConfig) -> tuple[tuple[str, str, str, str, str], ...]:
     rows = [
-        (slot.organization, slot.position, slot.full_name, slot.signature, slot.date)
+        tuple(
+            str(value).strip()
+            for value in (
+                slot.organization,
+                slot.position,
+                slot.full_name,
+                slot.signature,
+                slot.date,
+            )
+        )
         for slot in config.approvals[:8]
     ]
     rows.extend(("", "", "", "", "") for _ in range(8 - len(rows)))
@@ -392,9 +401,31 @@ def compose_pprk(
                 f"overrides/{conflict.paragraph_id}",
             )
 
+    try:
+        canonical_assets = {asset.asset_id: asset for asset in load_asset_manifest()}
+    except (OSError, ValueError, TypeError):
+        canonical_assets = {}
+        issue(
+            "PPRK_ASSET_LIBRARY_INVALID",
+            "Не удалось прочитать авторитетный реестр типовых приложений.",
+            "assets/manifest",
+        )
     valid_assets: dict[str, PPRKAssetIdentity] = {}
     for asset in assets:
         valid = True
+        canonical = canonical_assets.get(asset.asset_id)
+        if canonical is None or any(
+            supplied != approved
+            for supplied, approved in (
+                (asset.file_name, canonical.file_name if canonical else None),
+                (asset.sha256, canonical.sha256 if canonical else None),
+                (asset.pixel_width, canonical.pixel_width if canonical else None),
+                (asset.pixel_height, canonical.pixel_height if canonical else None),
+                (asset.category, canonical.category if canonical else None),
+                (asset.quality_status, canonical.quality_status if canonical else None),
+            )
+        ):
+            valid = False
         if (
             not re.fullmatch(r"[0-9a-f]{64}", str(asset.sha256))
             or asset.quality_status != "verified"
@@ -422,11 +453,12 @@ def compose_pprk(
                 f"assets/{asset.asset_id}",
             )
             continue
+        approved = canonical_assets[asset.asset_id]
         valid_assets[asset.asset_id] = PPRKAssetIdentity(
-            asset.asset_id,
-            asset.sha256,
-            asset.category,
-            asset.quality_status,
+            approved.asset_id,
+            approved.sha256,
+            approved.category,
+            approved.quality_status,
         )
     section_parts: list[PPRKDocumentPart] = []
     sheet_link_order: list[str] = []

@@ -312,6 +312,33 @@ class PPRKComposerTests(unittest.TestCase):
         self.assertEqual(identity.category, "slinging")
         self.assertEqual(identity.quality_status, "verified")
 
+    def test_asset_id_cannot_be_rebound_to_another_verified_clip(self):
+        records = load_asset_manifest()
+        slinging = next(record for record in records if record.asset_id == "slinging")
+        storage = next(record for record in records if record.asset_id == "storage")
+        rebound = replace(
+            slinging,
+            file_name=storage.file_name,
+            sha256=storage.sha256,
+            pixel_width=storage.pixel_width,
+            pixel_height=storage.pixel_height,
+        )
+        supplied = tuple(rebound if item.asset_id == "slinging" else item for item in records)
+
+        bundle = compose_pprk(
+            make_context(),
+            load_template_catalog(),
+            supplied,
+            complete_release(
+                status=ReleaseStatus.PRODUCTION,
+                approvals=complete_approvals(),
+            ),
+        )
+
+        self.assertIn("PPRK_ASSET_INVALID", {issue.code for issue in check_completeness(bundle)})
+        self.assertFalse(bundle.production_allowed)
+        self.assertFalse(bundle.sheet("appendix.SLINGING_CARDS").asset_identities)
+
     def test_tie_project_reference_resolves_to_verified_external_document(self):
         config = complete_release(
             external_documents=[
@@ -351,6 +378,17 @@ class PPRKComposerTests(unittest.TestCase):
         self.assertIn("PPRK_APPROVALS_INCOMPLETE", {issue.code for issue in check_completeness(incomplete)})
         self.assertNotEqual(incomplete.effective_status, ReleaseStatus.APPROVED)
         self.assertEqual(complete.effective_status, ReleaseStatus.APPROVED)
+
+    def test_whitespace_only_approval_slots_do_not_unlock_final_status(self):
+        whitespace = [ApprovalSlot(" ", "\t", "  ", "\n", " ") for _ in range(8)]
+        for status in (ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
+            with self.subTest(status=status):
+                bundle = compose(config=complete_release(status=status, approvals=whitespace))
+                self.assertIn(
+                    "PPRK_APPROVALS_INCOMPLETE",
+                    {issue.code for issue in check_completeness(bundle)},
+                )
+                self.assertNotEqual(bundle.effective_status, status)
 
     def test_status_matrix_separates_technical_approval_and_external_guards(self):
         expected_technical = {
