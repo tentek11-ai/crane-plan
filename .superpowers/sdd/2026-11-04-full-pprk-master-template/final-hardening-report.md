@@ -193,3 +193,48 @@ tmp/pprk-r3-final/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full
 ```
 
 No new persisted fields or migration are needed. Snapshot paths are transient; source JSON, approval roles, exact dates, real regulation flags, canonical assets and ordinary rigging evidence remain intact. Raster-only forbidden markings still require visual review; no OCR or network dependency was added. Independent integration re-review remains with the parent.
+
+## Integration re-review: round 4
+
+Base: `a9d36c458d162fcb1a0a0e4e9920da6ddb459160`. Three Important findings; one new completion commit, no delegation/merge/push/publication. This section extends round 3's source-snapshot, XML-declaration and semantic-evidence guarantees.
+
+1. **Absent underlays are immutable absence:** the copied rendering project clears each underlay path before checking/capturing it. If the selected path does not resolve to a file, no live path survives in the rendering snapshot. A later file creation cannot be read by either layout or raster/vector rendering. Four actual staging-thread races cover plan/section × bundle/legacy: the newly created forbidden black PDF exists at the original path, but the physical drawing has no background image, the prior destination is untouched at the swap and the caller's project is unchanged. Two GUI races additionally preserve all prior actual status-report filenames, project, protocol and revision sidecars. Existing background/completeness requirements remain; optional backgrounds can stay absent without importing later bytes.
+2. **Encoding-aware pre-parser XML rejection:** a byte-normalized declaration guard runs first. BOM (UTF-32 before UTF-16), byte-order signatures and the XML encoding declaration then select a strict text decoder; contradictory/unknown encodings fail closed. A second Unicode declaration guard runs before namespace-aware `ET.iterparse`, which receives decoded Unicode rather than original bytes. Thus the parser cannot reinterpret BOM-less bytes and expand hidden internal declarations. Eleven encoding/BOM configurations × page/nested Form are audited using real parser-entry profiling (`sys.setprofile`), with no function patched. Safe XML and decoded forbidden numeric/hex entity values are separately checked for the same 22 configurations, preventing a blanket encoding rejection. The exact UTF-16LE/no-BOM/declaration/DTD nested-Form repro is fatal in preparation, prepared saveability and public save across all five statuses; both underlay types also reject it at public/legacy boundaries atomically.
+3. **Bounded semantic phrases anywhere:** evidence checks find meaningful missing/unverified phrases after field labels and within categorical text, not only at position zero. NFKC/case/whitespace/punctuation variants, common joined labels and Russian grammatical forms are covered. Word/phrase boundaries prevent accidental matches inside ordinary identifiers such as `НЕТТО-42`; `No.42`, clarified and checked passports remain valid. Physical cards with `Номер: НЕ ЗАПОЛНЕНО`, `Паспорт: НЕ ПРОВЕРЕНО` and `Тип оснастки отсутствует` remain unconfirmed and cannot reach production. A positive real-GUI production card with valid labeled evidence is confirmed and contains no missing marker; its normative prerequisites use an isolated registry data-path fixture, without changing a production function or any shipped registry row.
+
+Round-4 status matrix (other independent requirements still apply):
+
+| Condition | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+|---|---|---|---|---|---|
+| Underlay absent at capture, then created | remains absent | remains absent | remains absent | remains absent | remains absent |
+| GUI input bytes change after capture | stale/rejected | stale/rejected | stale/rejected | stale/rejected | stale/rejected |
+| Encoded DTD/ENTITY or conflicting/unsafe XML encoding | fatal | fatal | fatal | fatal | fatal |
+| Labeled/inflected missing rigging evidence | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Valid exact labeled evidence | eligible | eligible | eligible | eligible | eligible |
+
+RED: `tmp/hardening-r4-red.log`, **9 tests / 260.578 s / 69 assertion failures**, no fixture errors. Core/earlier sentinel compatibility then **5/5 / 18.814 s**; first full new module **9/9 / 177.507 s**.
+
+Author self-review found a bounded-matching regression for grammatical missing forms such as `НЕПРОВЕРЕННЫЙ`. Added a separate test before extending the inflection vocabulary: **1 test / 2.271 s / seven failures** (`hardening-r4-grammar-red.log`), then **4/4 / 20.852 s** including prior sentinel compatibility and positive clarified/checked evidence (`hardening-r4-grammar-green.log`). Early focused/full runs were deliberately interrupted before completion so the final suites/build could restart from the corrected source. Eleven new round-4 methods total; all actual report-status targets are seeded by the shared atomic helper.
+
+The parent agreed to fold an adjacent original forbidden-metadata gap into this round: ElementTree removes `xmlns` attributes and expands namespace URIs into tag/attribute names. Namespace RED (`tmp/hardening-r4-namespaces-red.log`) reproduced **nine failures / 19.862 s** across decimal/hex used, default, attribute and unused declarations on page/nested Form plus public publication. Guarded Unicode is now parsed with `start` and `start-ns` events, scanning namespace declarations (including unused), expanded names, attribute keys/values and complete text. GREEN **4/4 / 42.617 s** also proves safe namespaces survive public GUI save with byte-identical original metadata. The parser-entry profiler now watches both parser APIs and C parser methods, with final audit **1/1 / 0.077 s**. Prior active final runs/builds were superseded and restarted after this source edit.
+
+- Final focused: **85/85 / 736.591 s / OK**, exit 0 (`tmp/hardening-r4-focused-namespace-final.log`).
+- Final full: **478/478 / 980.882 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r4-full-namespace-final.log`).
+- Compileall and staged/unstaged diff checks: **exit 0**, final frozen source, after namespace extension.
+- Evidence: **50 pages / 50 rendered PNGs / six inspected contact sheets**, no new clipping/overlap; literal page map and canonical image identities retained. `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`; namespace-final regeneration is byte-identical to the inspected artifact, minimum ink `0.008339601257019215`.
+- Portable: `tmp/pprk-r4-ns/CranePlan_Portable_3.0.1_Windows.zip`, **174,675,022 bytes**, SHA-256 `0d8e36323b95df733f363a1c5804e2d8137bde73dd79357e799ff008fa61df39`. Own-runtime smoke **passed / exit 0**, **8364 files / six assets / 50 public-GUI pages**, CRC/inventory/offline-library/source/cache/secret exclusions passed (`tmp/hardening-r4-portable-namespace-smoke.log`). All **44 Python modules + README + guide + registry (47 files)** match. Temporary 19-file library input moved to `tmp/hardening-r4-ns-library-input` after containment checks; original library/source unchanged; earlier round-4 ZIPs superseded.
+
+Commands use the same bundled Python, `PYTHONPATH=05_src;06_tests`, UTF-8 and worktree-local TEMP/TMP:
+
+```text
+python -m unittest test_pprk_final_round4 test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+git diff --check
+git diff --cached --check
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r4-ns
+tmp/pprk-r4-ns/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r4-ns/CranePlan_Portable_3.0.1
+```
+
+No persisted schema fields, invented confirmation, regulatory promotion, network or OCR dependency. Caller/source paths remain unchanged; controlled temporary copies never enter project JSON. Author self-review covers the exact three reviewer repros, real races, parser entry, physical cards and valid production control. Independent integration re-review remains with the parent.

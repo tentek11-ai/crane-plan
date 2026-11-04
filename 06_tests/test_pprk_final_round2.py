@@ -79,6 +79,8 @@ class Round2Tests(unittest.TestCase):
         folder = create_project_folder(directory / "gui-projects", project)
         (folder / "reports/ППРк_предварительный.pdf").write_bytes(b"previous")
         (folder / "reports/ППРк.pdf").write_bytes(b"previous-production")
+        for name in ("на_проверку", "на_согласование", "утверждённый", "в_производство"):
+            (folder / f"reports/ППРк_{name}.pdf").write_bytes(b"previous-status-output")
         (folder / "reports/calculation_protocol_v21.json").write_bytes(b"previous-protocol")
         (folder / "revisions/previous.json").write_bytes(b"previous-revision")
         (folder / "project.json").write_bytes(b"previous-project")

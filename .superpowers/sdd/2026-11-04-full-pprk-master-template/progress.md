@@ -153,3 +153,21 @@ Evidence: 50 pages / 50 fresh PNGs / six inspected contact sheets; literal physi
 Final portable: `tmp/pprk-r3-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,672,845 bytes**, SHA-256 `f07345408ff1b23617f6d83a09e00e85c891b81a296a6c69d68f6198cc8ddb3a`. Own runtime **8364 files / six assets / 50 GUI-save pages**, exit 0. CRC/inventory/offline library/exclusions and all 47 payload-file byte matches passed. Temporary library input moved under `tmp/hardening-r3-final-library-input` after containment checks. Earlier `tmp/pprk-r3` build superseded. No original library/source changes, schema changes, network or OCR dependency.
 
 No subagents, merge, push or external publication. Parent owns independent integration re-review.
+
+## Final integration hardening — round 4
+
+Base `a9d36c4`; three Important reviewer repros addressed with eleven new test methods.
+
+- Missing-source absence is captured explicitly by clearing only the copied rendering project's path. Four actual late-creation thread races prove no background image enters plan/section bundle/legacy output; original caller unchanged. GUI races retain all prior actual status reports and project/protocol/revision sidecars.
+- XML raw-byte and decoded-Unicode guards reject DTD/ENTITY before any parser. BOM/byte order/declaration are decoded consistently, including UTF-16LE/BE and UTF-32 without BOM. Eleven configurations × page/Form parser-entry audit plus safe/numeric-entity controls; exact nested UTF-16LE/no-BOM DTD fatal across five statuses and both underlays.
+- Bounded sentinel phrases work after labels and in grammatical forms without confusing ordinary identifiers. Physical missing cards stay unconfirmed; valid labeled evidence retains a confirmed real-GUI production card under isolated verified normative data.
+
+Initial RED 9 / 260.578 s / 69 failures, no fixture errors; core GREEN 5/5 / 18.814 s; new-module GREEN 9/9 / 177.507 s. Self-review grammatical extension RED seven cases, then GREEN 4/4 / 20.852 s. Early final runs interrupted before completion and restarted after that last source fix; no function patched for races/parser audits, no shipped registry data changed.
+
+Parent-approved namespace extension: RED nine cases / 19.862 s, then GREEN 4/4 / 42.617 s; start/start-ns scans used/unused namespaces, expanded names, attrs and text. Safe namespaces preserve exact physical metadata in public GUI output. Parser-entry audit updated/passed 1/1 / 0.077 s. Prior final runs/builds superseded; all restarted after source edit.
+
+Final focused: **85/85 / 736.591 s / OK**, exit 0 (`tmp/hardening-r4-focused-namespace-final.log`). Full: **478/478 / 980.882 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r4-full-namespace-final.log`). Checks: **exit 0**, final frozen source, after namespace extension.
+Evidence: **50 pages / 50 rendered PNGs / six inspected contact sheets**, no new clipping/overlap; literal page map and canonical image identities retained. `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`; namespace-final regeneration is byte-identical to the inspected artifact, minimum ink `0.008339601257019215`.
+Portable: `tmp/pprk-r4-ns/CranePlan_Portable_3.0.1_Windows.zip`, **174,675,022 bytes**, SHA-256 `0d8e36323b95df733f363a1c5804e2d8137bde73dd79357e799ff008fa61df39`. Own-runtime smoke **passed / exit 0**, **8364 files / six assets / 50 public-GUI pages**, CRC/inventory/offline-library/source/cache/secret exclusions passed (`tmp/hardening-r4-portable-namespace-smoke.log`). All **44 Python modules + README + guide + registry (47 files)** match. Temporary 19-file library input moved to `tmp/hardening-r4-ns-library-input` after containment checks; original library/source unchanged; earlier round-4 ZIPs superseded.
+
+No schema change, fabricated evidence, merge, push, publication or subagents. Parent owns independent integration re-review.

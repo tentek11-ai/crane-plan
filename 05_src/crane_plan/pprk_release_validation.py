@@ -3,8 +3,10 @@ from dataclasses import fields, is_dataclass
 from enum import Enum
 from collections.abc import Mapping
 from copy import deepcopy
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
+import codecs
+import re
 import unicodedata
 import xml.etree.ElementTree as ET
 
@@ -80,6 +82,9 @@ def snapshot_underlays(project, directory):
     captured = {}
     for kind in ("plan", "section"):
         source = getattr(project, f"source_{kind}_pdf")
+        # Absence is part of the snapshot too. Never retain a mutable path
+        # which could start resolving to unvalidated bytes after capture.
+        setattr(snapshot, f"source_{kind}_pdf", "")
         if not source or not Path(source).is_file():
             continue
         path = Path(source)
@@ -95,18 +100,69 @@ def snapshot_underlays(project, directory):
     return snapshot
 
 
+def _metadata_xml_text(data):
+    """Decode to Unicode and reject declarations before reaching any XML parser."""
+    # ASCII declaration characters in UTF-16/32 retain their order after NUL
+    # removal. This check also covers a misleading/malformed encoding label.
+    raw = data.replace(b"\x00", b"").upper()
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        raise UnsafePDFMetadataError("Небезопасные XML-метаданные PDF: DTD/ENTITY не допускается")
+    encoding, offset = None, 0
+    for bom, candidate in ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"),
+                           (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"),
+                           (b"\xef\xbb\xbf", "utf-8")):
+        if data.startswith(bom):
+            encoding, offset = candidate, len(bom)
+            break
+    body = data[offset:]
+    prefix = body[:4]
+    leading = {9, 10, 13, 32, 60}  # XML whitespace or '<'
+    if encoding is None and len(prefix) == 4:
+        if prefix[0] in leading and prefix[1:] == b"\x00\x00\x00":
+            encoding = "utf-32-le"
+        elif prefix[:3] == b"\x00\x00\x00" and prefix[3] in leading:
+            encoding = "utf-32-be"
+        elif prefix[0] in leading and prefix[1] == 0 and prefix[3] == 0:
+            encoding = "utf-16-le"
+        elif prefix[0] == 0 and prefix[1] in leading and prefix[2] == 0:
+            encoding = "utf-16-be"
+    declaration = re.match(br"\s*<\?xml\b[^>]*?\bencoding\s*=\s*['\"]([A-Za-z][A-Za-z0-9._-]*)['\"]",
+                           body.replace(b"\x00", b""), re.IGNORECASE)
+    declared = codecs.lookup(declaration[1].decode("ascii")).name if declaration else None
+    if encoding and declared:
+        compatible = {encoding}
+        if encoding.startswith("utf-16-"):
+            compatible.add("utf-16")
+        elif encoding.startswith("utf-32-"):
+            compatible.add("utf-32")
+        elif encoding == "utf-8":
+            compatible.add("utf-8-sig")
+        if declared not in compatible:
+            raise UnsafePDFMetadataError("Противоречащие кодировки XML-метаданных PDF")
+    text = body.decode(encoding or declared or "utf-8")
+    if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+        raise UnsafePDFMetadataError("Небезопасные XML-метаданные PDF: DTD/ENTITY не допускается")
+    return text
+
+
 def _validate_metadata_stream(metadata):
     if metadata is not None:
         try:
             data = metadata.get_object().get_data()
-            encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-            text = data.decode(encoding)
+            text = _metadata_xml_text(data)
             validate_release_inputs(text)
-            if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
-                raise UnsafePDFMetadataError("Небезопасные XML-метаданные PDF: DTD/ENTITY не допускается")
-            root = ET.fromstring(data)
-            validate_release_inputs("".join(root.itertext()),
-                                    tuple(value for node in root.iter() for value in node.attrib.values()))
+            # The parser sees only the decoded, declaration-checked Unicode;
+            # it must not independently reinterpret the original byte encoding.
+            with StringIO(text) as source:
+                parsed = ET.iterparse(source, events=("start", "start-ns"))
+                for event, value in parsed:
+                    if event == "start-ns":
+                        # ElementTree removes xmlns attributes; declarations,
+                        # including unused ones, need their own decoded event.
+                        validate_release_inputs(value)
+                    else:
+                        validate_release_inputs(value.tag, tuple(value.attrib.items()))
+                validate_release_inputs("".join(parsed.root.itertext()))
         except ForbiddenReferenceError:
             raise
         except Exception as error:

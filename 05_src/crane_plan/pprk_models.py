@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 import unicodedata
+import re
 from typing import Any, TypeVar
 
 
@@ -26,16 +27,43 @@ class ApprovalSlot:
     role: str = ""
 
 
+_EVIDENCE_SENTINELS = {
+    "нет", "нд", "na", "none", "null", "tbd", "pending", "unknown", "unverified",
+    "notfilled", "notspecified", "notprovided", "notapplicable", "notverified",
+    "отсутствует", "отсутствуют", "нетданных", "нетсведений", "ожидается", "ожидает", "ожидание",
+    "уточнить", "уточняется", "уточнение", "требуется",
+    *(stem + ending for stem in ("незаполнен", "неуказан", "неподтвержден", "непроверен", "неприменим", "непредоставлен")
+      for ending in ("", "о", "а", "ы")),
+    *(stem + ending for stem in ("незаполнен", "неуказан", "неподтвержден", "непроверен", "непредоставлен")
+      for ending in ("ный", "ная", "ное", "ные", "ного", "ной", "ному", "ным", "ными", "ных")),
+    *("неприменим" + ending for ending in ("ый", "ая", "ое", "ые", "ого", "ой", "ому", "ым", "ыми", "ых")),
+    *(stem + ending for stem in ("отсутствующ", "ожидающ")
+      for ending in ("ий", "ая", "ее", "ие", "его", "ей", "ему", "им", "ими", "их")),
+    "подлежитуточнению",
+}
+_EVIDENCE_LABELS = ("типоснастки", "тип", "номерстропа", "номер", "паспорт", "строп", "документ", "passport")
+_EVIDENCE_SEPARATOR = r"[\W_]*"
+
+
+def _evidence_phrase_pattern(value):
+    return _EVIDENCE_SEPARATOR.join(re.escape(char) for char in value)
+
+
+_EVIDENCE_SENTINEL_PATTERN = re.compile(
+    r"(?<![^\W_])(?:(?:" + "|".join(map(_evidence_phrase_pattern, _EVIDENCE_LABELS)) + ")" + _EVIDENCE_SEPARATOR + r")?(?:"
+    + "|".join(_evidence_phrase_pattern(word) for word in sorted(_EVIDENCE_SENTINELS, key=lambda word: (-len(word), word)))
+    + r")(?![^\W_])")
+
+
 def meaningful_evidence_text(value: object) -> bool:
     """A confirmation cannot turn an empty/sentinel value into evidence."""
     if not isinstance(value, str):
         return False
-    cleaned = "".join(c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum())
+    normalized = unicodedata.normalize("NFKC", value).casefold().replace("ё", "е")
+    cleaned = "".join(c for c in normalized if c.isalnum())
     if not cleaned or cleaned in {"нет", "нд", "na", "none", "null", "no"}:
         return False
-    return not any(cleaned.startswith(prefix) for prefix in (
-        "незаполн", "неуказ", "неподтвержд", "непровер", "непримен", "отсутств", "нетданных", "ожида", "уточн", "требуется",
-        "tbd", "pending", "unknown", "notfilled", "notspecified", "unverified"))
+    return _EVIDENCE_SENTINEL_PATTERN.search(normalized) is None
 
 
 @dataclass
