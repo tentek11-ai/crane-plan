@@ -110,9 +110,13 @@ def _sheet_frame_rect(width, height):
     return 20 * mm, 5 * mm, width - 25 * mm, height - 10 * mm
 
 
-def _sheet_frame(canvas, project: ProjectInput, sheet_title: str, sheet_number: str = ""):
+def _sheet_border(canvas):
     width,height=canvas._pagesize; canvas.setStrokeColor(colors.black); canvas.setLineWidth(SHEET_FRAME_LINE_WIDTH)
     canvas.rect(*_sheet_frame_rect(width, height))
+
+
+def _sheet_frame(canvas, project: ProjectInput, sheet_title: str, sheet_number: str = ""):
+    _sheet_border(canvas)
     _project_stamp(canvas,project,sheet_title,sheet_number)
 
 
@@ -362,6 +366,21 @@ class _SectionRecorder:
         return bottom
 
 
+def _section_ink_bounds(page_size, commands):
+    """Measure recorded objects, including stroke widths and positioned text."""
+    import pypdfium2 as pdfium
+
+    packet = io.BytesIO()
+    proof = Canvas(packet, pagesize=page_size)
+    for command in commands:
+        command(proof)
+    proof.showPage()
+    proof.save()
+    with pdfium.PdfDocument(packet.getvalue()) as document:
+        page = document[0]
+        return [obj.get_bounds() for obj in page.get_objects(max_depth=1)]
+
+
 @dataclass(frozen=True)
 class SectionDrawing:
     """Final page-space commands used both for ink measurement and PDF output."""
@@ -376,6 +395,8 @@ class SectionDrawing:
     def draw(self, canvas, *, draw_source=True):
         if canvas._pagesize != self.page_size:
             raise ValueError("Размер листа разреза не соответствует проверенному формату")
+        if not self.notes_fit:
+            raise ValueError("Примечания разреза не помещаются с требуемым зазором")
         canvas.saveState()
         if self.background_rect is not None and draw_source:
             image = ImageReader(self.background_image())
@@ -387,8 +408,6 @@ class SectionDrawing:
 
     def fits_frame(self):
         """Measure the same vectors, positioned glyphs, table cells and stamp as output."""
-        import pypdfium2 as pdfium
-
         if not self.table_clears_inset or not self.notes_fit:
             return False
         width, height = self.page_size
@@ -407,33 +426,37 @@ class SectionDrawing:
             if not inside((left, bottom, left + image_width, bottom + image_height)):
                 return False
 
-        packet = io.BytesIO()
-        proof = Canvas(packet, pagesize=self.page_size)
-        self.draw(proof, draw_source=False)
-        proof.save()
-        with pdfium.PdfDocument(packet.getvalue()) as document:
-            page = document[0]
-            return all(inside(obj.get_bounds()) for obj in page.get_objects(max_depth=1))
+        return all(inside(bounds) for bounds in _section_ink_bounds(self.page_size, self.commands))
 
 
-def _uncalibrated_section_notes(canvas, page_width, font, notes):
-    """Stack complete notes to the left of the stamp, below the crane bases."""
+def _section_notes(canvas, font, notes):
+    """Fit complete notes into a free interval beside the stamp on either section."""
+    # The footer sits inside the frame and below the calibrated source/inset.
+    # One extra point covers glyph side bearings and PDF coordinate rounding.
+    gap = 3 * mm + 1
     left = 22 * mm
-    available_width = _stamp_left(page_width) - 3 * mm - left
-    size = 7
-    lines = [(color, line) for color, note in notes for line in simpleSplit(note, font, size, available_width)]
-    leading = 4 * mm
-    baseline = 8 * mm + (len(lines) - 1) * leading
-    ascent, _ = pdfmetrics.getAscentDescent(font, size)
-    fits = baseline + ascent <= 20 * mm and all(
-        pdfmetrics.stringWidth(line, font, size) <= available_width for _, line in lines
+    right = _stamp_left(canvas._pagesize[0]) - gap
+    bottom, top = 6 * mm, 20 * mm
+    blocked = sorted(
+        (x0 - gap, x1 + gap)
+        for x0, y0, x1, y1 in _section_ink_bounds(canvas._pagesize, canvas.commands)
+        if y0 < top + gap and y1 > bottom - gap and x1 + gap > left and x0 - gap < right
     )
-    canvas.setFont(font, size)
-    for color, line in lines:
-        canvas.setFillColor(color)
-        canvas.drawString(left, baseline, line)
-        baseline -= leading
-    return fits
+    size, leading = 7, 4 * mm
+    for start, end in [*blocked, (right, right)]:
+        width = start - left
+        if width > 0:
+            lines = [(color, line) for color, note in notes for line in simpleSplit(note, font, size, width)]
+            baseline = 8 * mm + (len(lines) - 1) * leading
+            if baseline + size <= top and all(pdfmetrics.stringWidth(line, font, size) <= width for _, line in lines):
+                canvas.setFont(font, size)
+                for color, line in lines:
+                    canvas.setFillColor(color)
+                    canvas.drawString(left, baseline, line)
+                    baseline -= leading
+                return True
+        left = max(left, end)
+    return False
 
 
 def build_section_drawing(project, scenario, number, page_size, transform_contract, stage_label=""):
@@ -527,10 +550,7 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
         joint = scenario.joint_plan
         joint_note = (f"Разность осей стрел {joint.vertical_separation_m:.1f} м = "
                       f"высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор 1.0 м.")
-        if calibrated:
-            canvas.drawString(22*mm,53*mm,joint_note)
-        else:
-            notes.append((RED, joint_note))
+        notes.append((RED, joint_note))
         if len(scenario.placements)>=2:
             higher_index=joint.higher_crane_index-1; lower_index=1-higher_index
             low=scenario.placements[lower_index].jib_level_m or scenario.placements[lower_index].required_hook_height_m; high=scenario.placements[higher_index].jib_level_m or scenario.placements[higher_index].required_hook_height_m
@@ -540,14 +560,10 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     note="Привязка выполнена по двум точкам PDF-разреза. Схема пристёжек предварительная; узлы и нагрузки - отдельный проект." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
     passport_note = "Проверить по паспорту крана и проекту пристёжек"
-    notes_fit = True
-    if calibrated:
-        canvas.drawString(105*mm,49*mm,note)
-        canvas.drawRightString(width-7*mm,49*mm,passport_note)
-    else:
-        notes.extend(((colors.black, note), (colors.black, passport_note)))
-        notes_fit = _uncalibrated_section_notes(canvas, width, font, notes)
-    _sheet_frame(canvas,project,"Высотная привязка башенного крана",str(number))
+    notes.extend(((colors.black, note), (colors.black, passport_note)))
+    _project_stamp(canvas,project,"Высотная привязка башенного крана",str(number))
+    notes_fit = _section_notes(canvas, font, notes)
+    _sheet_border(canvas)
     return SectionDrawing(page_size, tuple(canvas.commands), background_rect, background_image, table_clears_inset, notes_fit)
 
 

@@ -226,3 +226,38 @@ Measured minimum stroke-to-text clearances were 16.87, 20.87 and 24.87 mm,
 respectively. All four targeted tests and all 90 focused tests passed.
 Full unittest discovery passed 353 tests in 81.460 s. compileall for 05_src
 and 06_tests and git diff --check passed.
+
+## Fix round 5 — calibrated section-note clearance
+
+RED reproduced the issued A2 with a 300 × 200 pt source, render factor 1.5,
+0.5 m/px, vertical axis (0, −1), origin (200, 300) and a 20 × 30 m contour.
+The calibration note crossed a mast stroke by 3.133 mm. The passport note
+also came within 3 mm of the reserved inset area.
+
+Both section modes now select a free horizontal interval within the footer.
+The planner measures the recorded engineering drawing and stamp, expands the
+occupied intervals by the required 3 mm plus a one-point printing allowance,
+and places complete wrapped notes at 7 pt. The accepted proof and issued
+sheet use the same commands. The existing format loop retries larger sheets
+when the complete block does not fit. A controlled stroke across the A2 note
+area forced promotion to A1. Extending the stroke to the stamp on each
+candidate forced rejection even though the stroke stayed inside each frame.
+
+The issued-page regression checks complete note text, font size, every
+crane-colored path, the stamp and the inset. A second origin (65, 323) moves
+the bases into the footer and forces the block 124.29 mm to the right.
+Temporarily ignoring obstacles made that test fail at 0.880 mm.
+
+Poppler previews at 70 dpi showed three clear lines on both requested A2
+sheets and on the displaced-base fixture. Minimum measured glyph-to-tower
+clearance across all three notes was 52.03 mm at (200, 300), 14.87 mm on the
+uncalibrated section, and 3.61 mm at (65, 323). PDF extraction confirmed all
+three captions in full. Poppler emitted optional name-map warnings for
+Bulgarian, Greek and Thai and produced all three PNGs.
+
+GREEN verification passed 92 focused tests in 8.237 s and all 355 tests
+in 80.523 s. Full discovery used the README's worktree-local `05_src` in
+`PYTHONPATH` after an initial run omitted it and could not import
+`test_admissible_area` and `test_admissible_area_study`. Both modules passed
+on the configured run. The 180 dpi footer crops confirmed legibility in
+both requested cases. Compileall and whitespace checks passed.

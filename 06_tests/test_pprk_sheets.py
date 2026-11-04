@@ -562,6 +562,59 @@ class PPRKSheetTests(unittest.TestCase):
                                       mast["top"] - note["bottom"], note["top"] - mast["bottom"])
                             self.assertGreaterEqual(gap - mast["linewidth"] / 2, 3 * mm)
 
+    def test_calibrated_section_notes_clear_printed_towers_stamp_and_inset(self):
+        self.assert_calibrated_note_clearance(200, 300)
+
+    def test_calibrated_section_moves_notes_when_tower_bases_occupy_footer(self):
+        self.assert_calibrated_note_clearance(65, 323)
+
+    def assert_calibrated_note_clearance(self, origin_x, origin_y):
+        import pdfplumber
+        from reportlab.lib.units import mm
+        from crane_plan.pprk_sheets import CalculatedSheetRenderContext, draw_calculated_sheet, plan_calculated_sheets
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self.calibrated_section(tmp, origin_x)
+            project.section_origin_y_px = origin_y
+            scenario = _scenario()
+            sheet, = plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, scenario)
+            self.assertEqual(sheet.sheet_format.name, "A2")
+            path = Path(tmp) / "section-notes.pdf"
+            canvas = Canvas(str(path))
+            draw_calculated_sheet(canvas, sheet, CalculatedSheetRenderContext(project, scenario))
+            canvas.save()
+            with pdfplumber.open(path) as pdf:
+                page = pdf.pages[0]
+                masts = [r for r in page.rects if abs(r["width"] - 7 * mm) < 0.01 and r["height"] > 100 * mm]
+                self.assertEqual(len(masts), 2)
+                tower_colors = {r["stroking_color"] for r in masts}
+                obstacles = [obj for obj in page.rects + page.lines + page.curves
+                             if obj["stroking_color"] in tower_colors]
+                # Reserve the full stamp and tie-detail area, including its caption.
+                obstacles.extend([
+                    dict(x0=page.width - 190 * mm, x1=page.width - 5 * mm, y0=5 * mm, y1=45 * mm, linewidth=.5),
+                    dict(x0=page.width - 90 * mm, x1=page.width - 5 * mm, y0=50 * mm, y1=94 * mm, linewidth=1.2),
+                ])
+                # Content-stream order also finds text obscured by other page objects.
+                chars = [char for char in page.chars if not char["text"].isspace()]
+                content = "".join(char["text"] for char in chars)
+                for note in (
+                    "Разность осей стрел 3.0 м = высота конструкции 2.0 м + свободный зазор 1.0 м.",
+                    "Привязка выполнена по двум точкам PDF-разреза. Схема пристёжек предварительная; узлы и нагрузки - отдельный проект.",
+                    "Проверить по паспорту крана и проекту пристёжек",
+                ):
+                    with self.subTest(note=note):
+                        expected = "".join(note.split())
+                        self.assertEqual(content.count(expected), 1)
+                        start = content.index(expected)
+                        glyphs = chars[start:start + len(expected)]
+                        self.assertAlmostEqual(min(c["size"] for c in glyphs), 7, places=5)
+                        clearance = min(
+                            max(o["x0"] - c["x1"], c["x0"] - o["x1"], o["y0"] - c["y1"], c["y0"] - o["y1"])
+                            - o["linewidth"] / 2 for c in glyphs for o in obstacles
+                        )
+                        self.assertGreaterEqual(clearance / mm, 3)
+
     def test_section_refuses_overwide_text_even_when_all_anchor_coordinates_fit(self):
         from crane_plan.pprk_sheets import plan_calculated_sheets
 
