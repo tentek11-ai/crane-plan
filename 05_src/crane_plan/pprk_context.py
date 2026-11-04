@@ -7,9 +7,9 @@ checks into a uniform evidence ledger for the PPRk composer.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import Enum
-from math import isfinite
+from math import isclose, isfinite
 import re
 from typing import Any, Mapping
 
@@ -56,6 +56,9 @@ class PPRKActiveLoad:
     confirmed: bool
     warnings: tuple[str, ...] = ()
     sling_fields: tuple[tuple[str, str], ...] = ()
+    lifts: int | None = None
+    verified_total_kg: float | None = None
+    capacity_evidence: tuple[PPRKValueTrace, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -660,6 +663,54 @@ def build_pprk_context(
         require("PPRK_ZONES_UNVERIFIED", "Не все опасные зоны подтверждены.", "restricted_zones")
 
     render_snapshot = scenario_render_snapshot(scenario)
+    # A project checkbox confirms input collection, not correspondence to the
+    # independently verified operation. Match every assigned operation against
+    # the authoritative protocol's capacity check in kg, within 0.001 kg (1 g).
+    active_payload = []
+    protocol_checks = tuple(getattr(getattr(protocol, "verification", None), "checks", ()) or ())
+    for index, load in active_load_rows:
+        related = tuple(sorted(set(operation_ids_by_load.get(index, ()))))
+        assignments = sorted(pair for pair in expected_assignments if pair[0] in related)
+        warnings = []
+        evidence = []
+        if not related or {pair[0] for pair in assignments} != set(related):
+            warnings.append("Груз не связан со всеми проверенными назначениями операций.")
+        if not project.loads_verified:
+            warnings.append("Исходные данные груза не подтверждены разработчиком.")
+        if not verified_result:
+            warnings.append("Протокол не разрешён независимой проверкой.")
+        for operation_id, crane_id in assignments:
+            matching = [check for check in protocol_checks if check.code == "CAPACITY_INSUFFICIENT" and check.operation_id == operation_id and check.crane_id == crane_id]
+            check = matching[0] if len(matching) == 1 else None
+            numeric = check is not None and all(type(value) in (float, int) and isfinite(value) and value >= 0 for value in (check.measured_value, check.limit))
+            valid = bool(numeric and check.passed and not check.review_required and check.units == "kg" and check.measured_value <= check.limit + .001)
+            matches = bool(valid and type(load.total_kg) in (int, float) and isfinite(load.total_kg) and isclose(load.total_kg, check.measured_value, rel_tol=0, abs_tol=.001))
+            if not matches:
+                measured = f"{check.measured_value} {check.units}" if check else "проверка отсутствует или неоднозначна"
+                warnings.append(f"{operation_id}/{crane_id}: масса проекта {load.total_kg:g} кг не подтверждена протоколом ({measured}); допуск 0.001 кг.")
+            if numeric:
+                trace = PPRKValueTrace(
+                    "load.verified_total_kg", check.measured_value, check.units,
+                    f"CalculationProtocol[{getattr(protocol, 'run_id', '')}].verification/{operation_id}/{crane_id}/CAPACITY_INSUFFICIENT",
+                    "Passed assigned capacity evidence in kg; project total matches within 0.001 kg (absolute, 1 g)",
+                    algorithm_version, operation_id, crane_id, bool(matches and verified_result),
+                )
+                evidence.append(trace)
+                traces.append(trace)
+        confirmed = bool(not warnings and assignments and project.loads_verified)
+        if warnings:
+            require("PPRK_LOAD_EVIDENCE_REQUIRED", f"Груз «{load.name}»: " + "; ".join(warnings), f"loads[{index}]")
+        # Existing input traces must not retain a misleading verified checkbox.
+        load_source = f"ProjectInput.loads[{index}]"
+        traces = [replace(trace, verified=confirmed) if trace.source == load_source and trace.field_id.startswith("load.") else trace for trace in traces]
+        active_payload.append(PPRKActiveLoad(
+            index, load.name, load.active, load.load_kg, load.rigging_kg,
+            load.total_kg, (load.length_m, load.width_m, load.height_m), related,
+            confirmed, tuple(warnings), lifts=load.lifts,
+            verified_total_kg=float(evidence[0].value) if confirmed else None,
+            capacity_evidence=tuple(evidence),
+        ))
+
     return PPRKContext(
         project.name,
         str(values["object_address"]),
@@ -676,13 +727,5 @@ def build_pprk_context(
         tuple(issues),
         render_snapshot,
         scenario_render_sha256(scenario),
-        tuple(
-            PPRKActiveLoad(
-                index, load.name, load.active, load.load_kg, load.rigging_kg,
-                load.total_kg, (load.length_m, load.width_m, load.height_m),
-                tuple(operation_ids_by_load.get(index, ())), project.loads_verified,
-                (() if operation_ids_by_load.get(index) else ("Груз не связан с проверенной операцией.",)),
-            )
-            for index, load in active_load_rows
-        ),
+        tuple(active_payload),
     )

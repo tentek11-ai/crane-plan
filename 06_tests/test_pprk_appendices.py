@@ -32,6 +32,42 @@ def composed(loads=None):
 
 
 class AppendixTests(unittest.TestCase):
+    def render_mixed_packet(self, directory, status=None):
+        _, source = composed()
+        base = _bundle(("LOAD_SCHEDULE",))
+        appendix = source.part("appendix.SLINGING_CARDS")
+        from crane_plan.pprk_composer import PPRKContentsEntry
+        bundle = replace(base, parts=(*base.parts, appendix), contents=(*base.contents, PPRKContentsEntry(appendix.part_id, appendix.part_id, appendix.title, "", "appendix")), active_loads=source.active_loads)
+        path = Path(directory) / "mixed.pdf"
+        generate_report(path, _project(), [_scenario()], bundle=bundle, document_status=status)
+        return path
+
+    def test_status_is_visible_but_never_intersects_reference_image(self):
+        import pdfplumber
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.render_mixed_packet(tmp, "REFERENCE STATUS")
+            for page in PdfReader(path).pages:
+                self.assertIn("REFERENCE STATUS", page.extract_text())
+            with pdfplumber.open(path) as pdf:
+                page = pdf.pages[-1]
+                image, = page.images
+                # Check every generated glyph, including rotated overlay text.
+                for char in page.chars:
+                    intersects = char["x0"] < image["x1"] and char["x1"] > image["x0"] and char["y0"] < image["y1"] and char["y1"] > image["y0"]
+                    self.assertFalse(intersects, char)
+
+    def test_every_bundle_load_table_uses_frozen_mass_not_current_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pages = PdfReader(self.render_mixed_packet(tmp)).pages
+            schedule = pages[5].extract_text()
+            appendix = pages[6].extract_text()
+            for text in (schedule, appendix):
+                self.assertIn("1920", text)
+                self.assertIn("Щит опалубки", text)
+                self.assertNotIn("1320", text)
+                self.assertNotIn("1200", text)
+                self.assertNotIn("2.4", text)
+
     def api(self):
         self.assertIsNotNone(importlib.util.find_spec("crane_plan.pprk_appendices"), "exact appendix renderer is missing")
         return importlib.import_module("crane_plan.pprk_appendices")

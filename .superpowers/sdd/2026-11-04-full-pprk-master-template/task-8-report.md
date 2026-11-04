@@ -179,3 +179,121 @@ The supplied reference artwork's faint strokes are preserved exactly. Missing
 sling/branch data is displayed for developer confirmation; the current source
 model has no such fields. External/nonasset document attachment work remains
 outside Task 8, with its existing pending references preserved.
+
+## Fix round 1 - review findings
+
+Addressed all three Important findings without delegation. Read the receiving
+review and systematic debugging skills, traced each faulty data path, reproduced
+each finding before its fix, then implemented and verified it independently.
+
+1. `generate_report(bundle=..., document_status=...)` previously merged the
+   legacy diagonal overlay onto the already embedded reference image. The
+   actual generated-PDF regression observed a rotated status glyph intersecting
+   the slinging image (first glyph bounds x=756.00..778.25,
+   y=1140.67..1166.46 pt). Status now stays diagonal on pre-appendix pages and
+   uses a bounded red footer on reference pages: y=5..13 mm, ending below all
+   reference images and the generated tables. The right footer remains reserved
+   for page numbering. Status is still present on every page; legacy calls
+   retain their original behavior.
+2. The calculated load schedule previously read `project.loads` while the card
+   read immutable bundle evidence. Planning and measured pagination now use
+   `bundle.active_loads`, and every calculated sheet plan retains that frozen
+   tuple. Drawing reads the plan, including names, source/rigging/total masses,
+   dimensions and lift count. Missing bundle evidence renders a required
+   placeholder, never values taken from the current ProjectInput. Public legacy
+   table measurement and the nonbundle report path remain compatible.
+3. Load confirmation previously copied only `loads_verified`. Context creation
+   now checks every related assigned operation/crane against exactly one passed
+   authoritative protocol `CAPACITY_INSUFFICIENT` check. Both measured mass and
+   limit must be finite nonnegative numbers, units must be exactly `kg`, review
+   must not be pending, measured mass must be within capacity, and project
+   `Load.total_kg` must match measured lifted mass with absolute tolerance
+   **0.001 kg (1 gram), zero relative tolerance**. Every valid measurement is
+   transferred as an immutable trace with operation/crane, units, protocol path,
+   rule and algorithm version. Matched payloads carry `verified_total_kg` and
+   `capacity_evidence`; missing/mismatched evidence creates
+   `PPRK_LOAD_EVIDENCE_REQUIRED`, false confirmation, visible warnings and
+   unverified input traces. A developer checkbox alone cannot confirm the card.
+
+### Round 1 RED and GREEN
+
+Same bundled Python, PYTHONPATH and worktree-local TEMP/TMP setup as above.
+Before production fixes:
+
+```powershell
+& $python -m unittest discover -s 06_tests -p test_pprk_appendices.py -k status_is_visible -v
+# Ran 1; FAILED (failures=1): actual rotated R glyph intersects reference image
+& $python -m unittest discover -s 06_tests -p test_pprk_appendices.py -k every_bundle -v
+# Ran 1; FAILED (failures=1): schedule contains 1320, not immutable bundle 1920
+& $python -m unittest discover -s 06_tests -p test_pprk_context.py -k load_confirmation -v
+# Ran 2; FAILED (failures=6): stale input plus missing/wrong-unit/failed/wrong-crane/nonfinite protocol evidence wrongly confirmed
+& $python -m unittest discover -s 06_tests -p test_pprk_context.py -k every_operation -v
+# Ran 1; FAILED (failures=2): missing authoritative traces and inconsistent second operation wrongly confirmed
+```
+
+The initial status test used pdfplumber's reading-order text for rotated
+pre-appendix watermarks and stopped before geometry. Corrected it to extract
+status with pypdf and independently check geometry with pdfplumber, then reran
+RED and observed the actual intersecting glyph. Logs are
+`tmp/task8-fix1-red-status.txt`, `-red-masses.txt`, `-red-evidence.txt` and
+`-red-multi.txt`.
+
+After their individual fixes the status and stale-table regressions passed.
+The context suite passed 16 tests in 0.017s and appendix suite passed 16 tests
+in 20.885s. Initial sheet regression run exposed two fixture assumptions:
+`test_one_hundred_loads_are_split_into_listed_physical_sheets` and
+`test_long_load_names_split_by_measured_wrapped_height_and_fit_each_sheet`
+created synthetic bundles without loads and expected mutable ProjectInput to
+supply them. Updated test fixtures to explicitly freeze the intended source
+loads into the bundle, preserving all original split/fit assertions. The
+50-load contents fixture was updated for the same immutable boundary.
+
+```powershell
+& $python -m unittest discover -s 06_tests -p 'test_pprk*.py' -v
+# Ran 114 tests in 30.350s; OK
+& $python -m unittest discover -s 06_tests -p test_io_pdf_report.py -v
+# Ran 23 tests in 3.239s; OK
+& $python -m unittest discover -s 06_tests -v
+# Ran 374 tests in 103.895s; OK
+& $python -m compileall -q 05_src 06_tests
+# Exit 0
+git diff --check
+# Exit 0; only existing LF-to-CRLF notices
+```
+
+Logs: `tmp/task8-fix1-focused.txt`, `tmp/task8-fix1-io.txt`,
+`tmp/task8-fix1-full.txt`.
+
+### Round 1 physical and visual QA
+
+Generated a real 12-page report with four service pages, explanatory page,
+calculated schedule and all six canonical references, passing the actual
+`document_status='ПРЕДВАРИТЕЛЬНО - НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ'` argument.
+`tmp/task8_fix1_qa.py` compares all six extracted images to the canonical PNGs
+after the status operation and checks every generated glyph against each image
+rectangle. Evidence in `tmp/task8-fix1-qa.txt`:
+
+```text
+page 7 slinging status visible; image pixel-identical; glyph intersections = 0
+page 8 fencing status visible; image pixel-identical; glyph intersections = 0
+page 9 safety_signs status visible; image pixel-identical; glyph intersections = 0
+page 10 hand_signals status visible; image pixel-identical; glyph intersections = 0
+page 11 storage status visible; image pixel-identical; glyph intersections = 0
+page 12 protective_screens status visible; image pixel-identical; glyph intersections = 0
+Schedule + appendix: immutable 1920 kg; stale project 1320 kg excluded
+Pages: 12
+```
+
+Rendered pages 7..12 with Poppler at 55 dpi and inspected all six PNGs. The red
+status footer is outside each canonical clip and outside the slinging project
+table. Complete artwork, readable page numbering and proportions are preserved.
+A raster footer check found 408 red status pixels on every rendered reference
+page. Poppler returned exit 0 with the same three environment-specific Unicode
+installation path lookup warnings documented above; all PNGs were produced.
+
+Round-1 self-review checked that the renderer has no mutable project fallback
+for bundle load tables, mass checks use the authoritative protocol instead of
+unrelated engine evidence, all assigned operations must match, old input traces
+lose verified status on mismatch, footer bounds avoid all canonical rectangles,
+and existing legacy report/status APIs stay compatible. No new scheme names,
+source assets, project persistence changes or approval behavior were added.

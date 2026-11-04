@@ -846,17 +846,28 @@ def _restamp_page_numbers(path: Path) -> None:
     temporary.replace(path)
 
 
-def _apply_document_status(path: Path, text: str) -> None:
+def _apply_document_status(path: Path, text: str, *, reference_page_start: int | None = None) -> None:
     from pypdf import PdfReader, PdfWriter
 
     reader = PdfReader(str(path))
     writer = PdfWriter()
     font = _font()
-    for page in reader.pages:
+    for page_number, page in enumerate(reader.pages, 1):
         width = float(page.mediabox.width)
         height = float(page.mediabox.height)
         packet = io.BytesIO()
         overlay = Canvas(packet, pagesize=(width, height))
+        if reference_page_start is not None and page_number >= reference_page_start:
+            from .pprk_text_report import _draw_cell_text
+            # Reserve the right footer for the physical page number. Reference
+            # images start above 18 mm; this bounded status cell ends at 13 mm.
+            _draw_cell_text(overlay, text, 20 * mm, 5 * mm, width - 75 * mm, 8 * mm,
+                            font_size=10, placeholder=True)
+            overlay.save()
+            packet.seek(0)
+            writer.add_page(page)
+            writer.pages[-1].merge_page(PdfReader(packet).pages[0])
+            continue
         overlay.saveState()
         try:
             overlay.setFillAlpha(0.2)
@@ -994,7 +1005,7 @@ def generate_report(
                 writer.write(stream)
             temporary.replace(path)
         if document_status:
-            _apply_document_status(path, document_status)
+            _apply_document_status(path, document_status, reference_page_start=(len(text_pages) + len(plans) + 1) if appendices else None)
         return path
     font=_font(); styles=getSampleStyleSheet()
     for style in styles.byName.values(): style.fontName=font

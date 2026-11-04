@@ -178,6 +178,52 @@ def _fixture():
 
 
 class PPRKContextTests(unittest.TestCase):
+    def test_load_confirmation_rejects_stale_project_mass(self):
+        project, scenario, verification = _fixture()
+        project.loads[0].load_kg = 9000
+        context = build_pprk_context(project, scenario, verification)
+        load, = context.active_loads
+        self.assertFalse(load.confirmed)
+        self.assertTrue(load.warnings)
+        self.assertTrue(any(i.blocking and i.code == "PPRK_LOAD_EVIDENCE_REQUIRED" for i in context.completeness_issues))
+        self.assertFalse(context.trace("load.mass_kg", "OP-W1-L1").verified)
+
+    def test_load_confirmation_requires_protocol_capacity_check_in_kg(self):
+        for mode in ("missing", "wrong_units", "failed", "wrong_crane", "nonfinite"):
+            with self.subTest(mode=mode):
+                project, scenario, verification = _fixture()
+                checks = verification.protocol.verification.checks
+                capacity = next(c for c in checks if c.code == "CAPACITY_INSUFFICIENT")
+                changed = {
+                    "wrong_units": replace(capacity, units="t"),
+                    "failed": replace(capacity, passed=False),
+                    "wrong_crane": replace(capacity, crane_id="OTHER"),
+                    "nonfinite": replace(capacity, measured_value=float("inf")),
+                }.get(mode)
+                checks = tuple(c for c in checks if c.code != "CAPACITY_INSUFFICIENT") + ((changed,) if changed else ())
+                report = replace(verification.protocol.verification, checks=checks)
+                verification = replace(verification, protocol=SimpleNamespace(**{**verification.protocol.__dict__, "verification": report}))
+                load, = build_pprk_context(project, scenario, verification).active_loads
+                self.assertFalse(load.confirmed)
+
+    def test_every_operation_must_match_mass_and_transfers_authoritative_trace(self):
+        for second_mass, confirmed in ((1920, True), (2000, False)):
+            with self.subTest(second_mass=second_mass):
+                project, scenario, verification = _fixture()
+                protocol = verification.protocol
+                capacity = next(c for c in protocol.verification.checks if c.code == "CAPACITY_INSUFFICIENT")
+                checks = protocol.verification.checks + (replace(capacity, operation_id="OP-W2-L1", measured_value=second_mass),)
+                stage, = protocol.solution.stages
+                stage = SimpleNamespace(**{**stage.__dict__, "assignments": (*stage.assignments, SimpleNamespace(operation_id="OP-W2-L1", placement_id="CR-1"))})
+                protocol = SimpleNamespace(**{**protocol.__dict__, "project": SimpleNamespace(operations=(*protocol.project.operations, SimpleNamespace(id="OP-W2-L1", load=SimpleNamespace(id="LOAD-L1")))), "solution": SimpleNamespace(stages=(stage,)), "verification": replace(protocol.verification, checks=checks)})
+                context = build_pprk_context(project, scenario, replace(verification, protocol=protocol))
+                load, = context.active_loads
+                self.assertEqual(load.confirmed, confirmed)
+                if confirmed:
+                    self.assertTrue(hasattr(load, "capacity_evidence"), "load payload needs authoritative capacity traces")
+                    self.assertEqual([(t.operation_id, t.value, t.unit, t.verified) for t in load.capacity_evidence], [("OP-W1-L1", 1920, "kg", True), ("OP-W2-L1", 1920, "kg", True)])
+                    self.assertEqual(load.verified_total_kg, 1920)
+
     def test_builds_object_identity_and_template_values(self):
         project, scenario, verification = _fixture()
 

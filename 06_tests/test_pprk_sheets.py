@@ -132,7 +132,7 @@ def _scenario():
     return ScenarioResult("PASS", [first, second], [], [], joint_plan=joint)
 
 
-def _bundle(graphical_ids):
+def _bundle(graphical_ids, project=None):
     service = (
         ("service.title", "Титульный лист"),
         ("service.approvals", "Лист согласований"),
@@ -164,7 +164,9 @@ def _bundle(graphical_ids):
         for part in parts
         for sheet in part.sheets
     )
-    return PPRKBundle(tuple(parts), contents, ("general",), (), (), (), ReleaseStatus.PRELIMINARY, ReleaseStatus.PRELIMINARY, False)
+    from crane_plan.pprk_context import PPRKActiveLoad
+    loads = tuple(PPRKActiveLoad(index, load.name, load.active, load.load_kg, load.rigging_kg, load.total_kg, (load.length_m, load.width_m, load.height_m), (), False, lifts=load.lifts) for index, load in enumerate((project or _project()).loads) if load.active)
+    return PPRKBundle(tuple(parts), contents, ("general",), (), (), (), ReleaseStatus.PRELIMINARY, ReleaseStatus.PRELIMINARY, False, active_loads=loads)
 
 
 def _bound_bundle(graphical_ids, scenario=None, danger_offset=9.4):
@@ -346,7 +348,7 @@ class PPRKSheetTests(unittest.TestCase):
             Load(f"Груз {index}", 1000 + index, 100, 2, 1, 1, lifts=1)
             for index in range(100)
         ]
-        bundle = _bundle(("LOAD_SCHEDULE",))
+        bundle = _bundle(("LOAD_SCHEDULE",), project)
         plans = plan_calculated_sheets(bundle, project, _scenario())
         expanded = expand_bundle_graphical_parts(bundle, plans)
 
@@ -401,7 +403,7 @@ class PPRKSheetTests(unittest.TestCase):
             Load(("Сверхдлинное наименование элемента монолитного здания " * 18) + str(index), 1000, 100, 2, 1, 1, lifts=1)
             for index in range(100)
         ]
-        plans = plan_calculated_sheets(_bundle(("LOAD_SCHEDULE",)), project, _scenario())
+        plans = plan_calculated_sheets(_bundle(("LOAD_SCHEDULE",), project), project, _scenario())
         self.assertGreater(len(plans), 5)
         self.assertEqual(sum(plan.item_end - plan.item_start for plan in plans), 100)
         for plan in plans:
@@ -443,7 +445,7 @@ class PPRKSheetTests(unittest.TestCase):
     def test_contents_lists_every_emitted_graphical_designation_once(self):
         project = _project()
         project.loads = [Load(f"Груз {index}", 1000, 100, 2, 1, 1, lifts=1) for index in range(50)]
-        bundle = _bundle(("LOAD_SCHEDULE", "SOZR_PLAN"))
+        bundle = _bundle(("LOAD_SCHEDULE", "SOZR_PLAN"), project)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "expanded.pdf"
             generate_report(path, project, [_scenario()], bundle=bundle)

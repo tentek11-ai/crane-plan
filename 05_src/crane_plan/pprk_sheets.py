@@ -18,6 +18,7 @@ from .geometry import distance_to_polygon, offset_polygon
 from .models import ProjectInput, ScenarioResult
 from .pprk_composer import PPRKBundle, PPRKContentsEntry, PPRKDocumentPart, PPRKSheet
 from .pprk_context import scenario_render_sha256
+from .pprk_context import PPRKActiveLoad
 
 if TYPE_CHECKING:
     from reportlab.pdfgen.canvas import Canvas
@@ -85,6 +86,7 @@ class CalculatedSheetPlan:
     item_start: int = 0
     item_end: int = 0
     section_drawing: SectionDrawing | None = field(default=None, compare=False, repr=False)
+    active_loads: tuple[PPRKActiveLoad, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -106,13 +108,15 @@ _LOAD_WIDTHS = [12 * mm, 80 * mm, 25 * mm, 27 * mm, 25 * mm, 42 * mm, 20 * mm]
 _LOAD_HEADER = ["№", "Груз", "Груз, кг", "Оснастка, кг", "Итого, кг", "Габарит, м", "Подъёмов"]
 
 
-def _load_schedule_rows(project: ProjectInput, item_start: int, item_end: int) -> list[list[str]]:
-    active = [item for item in project.loads if item.active]
+def _load_schedule_rows(source, item_start: int, item_end: int) -> list[list[str]]:
+    if source is None:
+        return [_LOAD_HEADER, ["", "НЕ ЗАПОЛНЕНО: исходные данные грузов в комплекте", "", "", "", "", ""]]
+    active = [item for item in (source.loads if isinstance(source, ProjectInput) else source) if item.active]
     rows = [_LOAD_HEADER]
     for index, load in enumerate(active[item_start:item_end], item_start + 1):
         rows.append([
             str(index), load.name, f"{load.load_kg:g}", f"{load.rigging_kg:g}",
-            f"{load.total_kg:g}", f"{load.length_m:g}×{load.width_m:g}×{load.height_m:g}", str(load.lifts),
+            f"{load.total_kg:g}", "×".join(f"{value:g}" for value in (load.dimensions_m if isinstance(load, PPRKActiveLoad) else (load.length_m, load.width_m, load.height_m))), str(load.lifts) if load.lifts is not None else "НЕ ЗАПОЛНЕНО",
         ])
     return rows
 
@@ -143,11 +147,11 @@ def _measured_ranges(
     return tuple(ranges)
 
 
-def _load_schedule_layout(project: ProjectInput) -> tuple[SheetFormat, tuple[tuple[int, int], ...]]:
-    count = sum(1 for load in project.loads if load.active)
+def _load_schedule_layout(active_loads) -> tuple[SheetFormat, tuple[tuple[int, int], ...]]:
+    count = sum(1 for load in active_loads or () if load.active)
     for sheet_format in _FORMATS:
         available = sheet_format.page_size[1] - 73 * mm
-        ranges = _measured_ranges(count, lambda start, end: load_schedule_table_height(project, start, end), available)
+        ranges = _measured_ranges(count, lambda start, end: load_schedule_table_height(active_loads, start, end), available)
         if ranges is not None:
             return sheet_format, ranges
     raise ValueError("Строка грузовой ведомости не помещается на A1")
@@ -461,7 +465,7 @@ def plan_calculated_sheets(
             sheet_format, section_drawing = _plan_section(project, scenario, source.designation)
             expansions = [("accepted", None, 0, 0, sheet_format)]
         elif render_kind == "load_schedule":
-            sheet_format, ranges = _load_schedule_layout(project)
+            sheet_format, ranges = _load_schedule_layout(bundle.active_loads)
             expansions = [("accepted", None, start, end, sheet_format) for start, end in ranges]
         else:
             expansions = [("accepted", None, 0, 0, _format_for_kind(render_kind, project, scenario, None, verified_danger_offset))]
@@ -488,6 +492,7 @@ def plan_calculated_sheets(
                     item_start=item_start,
                     item_end=item_end,
                     section_drawing=section_drawing,
+                    active_loads=bundle.active_loads,
                 )
             )
     return tuple(result)
@@ -601,7 +606,7 @@ def _draw_load_schedule(canvas: "Canvas", plan: CalculatedSheetPlan, context: Ca
     canvas.setFillColor(colors.HexColor("#17365D"))
     canvas.setFont(font, 14)
     canvas.drawString(22 * mm, height - 14 * mm, "ГРУЗОВАЯ ВЕДОМОСТЬ И РАСЧЁТНЫЕ МАССЫ")
-    rows = _load_schedule_rows(project, plan.item_start, plan.item_end)
+    rows = _load_schedule_rows(plan.active_loads, plan.item_start, plan.item_end)
     table_height = _canvas_table(canvas, rows, 22 * mm, height - 23 * mm, _LOAD_WIDTHS, font, 7)
     if table_height > height - 73 * mm + 0.01:
         raise ValueError("Грузовая ведомость не помещается в выбранный формат листа")
