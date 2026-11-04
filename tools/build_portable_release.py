@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 
 
 APP_DIRECTORIES = ("02_processed_data", "05_src", "library")
 APP_FILES = ("README.md", "requirements-lock.txt")
+REFERENCE_PDF_NAME = "ППРк_Труженников пер (1).pdf".casefold()
+REFERENCE_PDF_SHA256 = "d586d1840d221c96041db449b7d6868824a328e66b25a21c6e6bee0fa4410392"
 
 
 def _ignore_generated(_directory: str, names: list[str]) -> set[str]:
@@ -15,6 +19,10 @@ def _ignore_generated(_directory: str, names: list[str]) -> set[str]:
         name
         for name in names
         if name == "__pycache__"
+        or name.casefold() == REFERENCE_PDF_NAME
+        or (name.lower().endswith('.pdf')
+            and (Path(_directory) / name).is_file()
+            and hashlib.sha256((Path(_directory) / name).read_bytes()).hexdigest() == REFERENCE_PDF_SHA256)
         or name in {".pytest_cache", ".mypy_cache", ".ruff_cache"}
         or name.endswith((".pyc", ".pyo"))
     }
@@ -58,6 +66,13 @@ def build_portable_release(
     missing.extend(path for path in required_files if not path.is_file())
     if missing:
         raise FileNotFoundError(f"Required release input is missing: {missing[0]}")
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "05_src"))
+    from crane_plan.pprk_assets import validate_asset_library
+    issues = validate_asset_library(project_root / "05_src/crane_plan/assets/pprk")
+    if issues:
+        raise ValueError("Invalid PPRk asset library: " + "; ".join(
+            f"{issue.asset_id}: {issue.code}: {issue.message}" for issue in issues))
 
     app_root = release_dir / "app"
     output_root.mkdir(parents=True, exist_ok=True)

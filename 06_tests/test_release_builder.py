@@ -1,4 +1,5 @@
 import sys
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -35,6 +36,19 @@ class PortableReleaseBuilderTests(unittest.TestCase):
             (root / "Запустить КранПлан.bat").write_text("@echo off", encoding="utf-8")
             runtime.mkdir()
             (runtime / "python.exe").write_bytes(b"runtime")
+            assets = root / '05_src/crane_plan/assets/pprk'
+            shutil.copytree(ROOT / '05_src/crane_plan/assets/pprk', assets)
+            source_name = 'ППРк_Труженников пер (1).pdf'
+            (root / 'library' / source_name).write_bytes(b'private source reference')
+
+            # A missing manifest-listed clip must stop the build before output.
+            clip = assets / 'storage.png'
+            original = clip.read_bytes()
+            clip.unlink()
+            with self.assertRaises(ValueError):
+                build_portable_release(root, runtime, output / 'invalid')
+            self.assertFalse((output / 'invalid/CranePlan_Portable_2.1.0').exists())
+            clip.write_bytes(original)
 
             release_dir, archive = build_portable_release(root, runtime, output)
 
@@ -44,6 +58,10 @@ class PortableReleaseBuilderTests(unittest.TestCase):
             self.assertTrue((release_dir / "runtime/python.exe").is_file())
             self.assertTrue((release_dir / "Руководство пользователя.md").is_file())
             self.assertFalse((release_dir / "app/05_src/crane_plan/__pycache__").exists())
+            self.assertFalse((release_dir / 'app/library' / source_name).exists())
+            from crane_plan.pprk_assets import load_asset_manifest, validate_asset_library
+            packaged_assets = release_dir / 'app/05_src/crane_plan/assets/pprk'
+            self.assertEqual(validate_asset_library(packaged_assets), [])
             self.assertTrue(archive.is_file())
             with zipfile.ZipFile(archive) as package:
                 names = set(package.namelist())
@@ -51,6 +69,10 @@ class PortableReleaseBuilderTests(unittest.TestCase):
                 "CranePlan_Portable_2.1.0/app/05_src/main.py",
                 names,
             )
+            for record in load_asset_manifest():
+                self.assertIn('CranePlan_Portable_2.1.0/app/05_src/crane_plan/assets/pprk/'
+                              + record.file_name, names)
+            self.assertFalse(any(name.endswith(source_name) for name in names))
 
     def test_missing_required_input_does_not_leave_partial_release(self):
         with tempfile.TemporaryDirectory() as tmp:
