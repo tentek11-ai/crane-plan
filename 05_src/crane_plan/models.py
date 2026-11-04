@@ -388,6 +388,7 @@ class JointCranePlan:
     tower_protection_radius_m: float = 2.0
     combined_tower_envelope_m: float = 4.0
     schedule_stages: list[str] = field(default_factory=list)
+    minimum_vertical_clearance_m: float = 1.0
 
 
 @dataclass

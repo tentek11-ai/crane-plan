@@ -109,3 +109,27 @@ Evidence: 50-page PDF, 50 PNGs / six contact sheets inspected; targeted page 31/
 Final portable: `tmp/pprk-final/CranePlan_Portable_3.0.1_Windows.zip`, 174,667,848 bytes, SHA-256 `3aceaf36c727e5b908e8d1d918f75921bfce2bbf4b0e3217a111d10a7871bd22`. Own runtime: 8364 files / six assets / 50-page GUI-save smoke; CRC, inventory, source-PDF/cache/secret-path exclusions and offline library checks passed. Original local library/source PDF unchanged; temporary library copy moved under tmp after containment verification.
 
 No merge/push/external publication. No subagents. Parent owns independent integration re-review.
+
+## Final integration hardening — round 2
+
+Independent integration review blocked `bd5ae1b` with 2 Critical + 7 Important. All nine were reproduced RED before production fixes; detailed evidence and status matrix are appended in `final-hardening-report.md`.
+
+1. Critical: finite/nonnegative structural geometry, actual separation ≥ structure + minimum, higher-crane ordering and schedule now gate preparation/public bundle/legacy generation; invalid 32.4/42.4 + structure12 fails atomically. Final boundary RED→GREEN removes the 1 mm minimum-comparison tolerance: 0.9995 m cannot pass a 1 m minimum. A canonical selected-scenario regression prevents unrelated rejected variants from blocking valid output.
+2. Critical: both protected-zone and protected-route `PROTECTIVE_SCREEN` checks require the canonical screen clip and verified external screen project; physical draft/pending and production gate checked.
+3. Plan/section source PDF text/metadata scanned before rasterization for new and legacy output; neutral forbidden source rejects before publication. Raster-only content requires visual review; no OCR.
+4. XMP XML entities/text/attributes decoded and scanned; `27.06&#45;23` page metadata rejects atomically, including a matching attachment hash. Forbidden content is fatal even in drafts.
+5. Explicit nine-column regulation CSV fixes real REG-007/008/009 alignment and retains every note; legal verification and software status are separate. Ambiguous rows fail closed; unresolved source statuses remain unresolved.
+6. Exact issue date is printed and drives normative validity and title year. Conflicting supplied year blocks advanced status; no year-based validity extension.
+7. Explicit persisted/editor approval role (or exact historical role position) supplies checker/approver independently; manager never fills both. Missing/duplicate role stays blank and blocks APPROVED/PRODUCTION.
+8. Rigging sentinel/whitespace/bracket variants never become confirmed evidence. Physical pending card and production rejection checked.
+9. Preparation measures exact external title/ID/page strings with the final contents formatter; 400-W ID fails before any output. Existing large internal/external pagination preserved.
+
+Ruling: additive `ApprovalSlot.role` defaults empty; historical role/evidence is not fabricated. Joint minimum-clearance field is defaulted to the existing 1 m policy. Schema-4 load/release compatibility is retained. Registry normalization records existing explicit source flags only; no normative source was reverified.
+
+Fresh focused after strict-minimum fix: `python -m unittest test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge -v` → **48/48**, 228.090 s. Fresh full discovery after that fix → **457/457**, 488.381 s, no failures/errors/skips. Compileall and staged/unstaged diff checks exit 0. Eleven new round-2 tests cover public GUI, physical PDFs, atomic previous-file preservation and canonical selection.
+
+Evidence: **50 pages / 50 PNGs / six inspected contact sheets**, targeted title/date, registry, section, schedule and rigging pages; minimum ink 0.008339601257019215. PDF **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`.
+
+Round-2 portable: `tmp/pprk-r2-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,671,159 bytes**, SHA-256 `9b58c49a48c5e217ddc8116a0d6a87e3b023f1a1f076d0e7046c78de5367b605`. Rebuilt after strict minimum fix. Own-runtime smoke exit 0: **8364 files / six assets / 50-page GUI save**; CRC/inventory/offline library/exclusion checks passed. Byte match: all 44 Python modules plus README, packaged guide and registry. Temporary library input moved under `tmp/hardening-r2-final-library-input` after absolute containment checks; original source/library unchanged. Earlier round-2 ZIP superseded.
+
+No subagents, merge, push or external publication. Parent owns independent integration re-review.

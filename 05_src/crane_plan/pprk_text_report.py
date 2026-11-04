@@ -250,6 +250,10 @@ def draw_title_page(
     canvas.setFillColor(colors.HexColor("#C00000") if city_missing or year_missing else colors.black)
     canvas.setFont(_font(), 9)
     canvas.drawCentredString(width / 2, 23 * mm, f"{city}, {year}")
+    issue_date, date_missing = _field_text(fields.get("issue_date"))
+    canvas.setFillColor(colors.HexColor("#C00000") if date_missing else colors.black)
+    canvas.setFont(_font(), 7)
+    canvas.drawCentredString(width / 2, 18 * mm, f"Дата выпуска: {issue_date}")
     canvas.setFillColor(colors.black)
     canvas.showPage()
 
@@ -281,7 +285,9 @@ def draw_approval_page(
         y = top - (row + 1) * cell_h
         canvas.rect(x, y, cell_w, cell_h - 3 * mm)
         canvas.setFont(_font(), 8.5)
-        canvas.drawCentredString(x + cell_w / 2, y + cell_h - 10 * mm, "СОГЛАСОВАНО")
+        role = sheet.approval_roles[index] if index < len(sheet.approval_roles) else ""
+        role_label = {"CHECKER": " / ПРОВЕРИЛ", "APPROVER": " / УТВЕРДИЛ"}.get(role, "")
+        canvas.drawCentredString(x + cell_w / 2, y + cell_h - 10 * mm, "СОГЛАСОВАНО" + role_label)
         for field_index, (label, raw_value) in enumerate(zip(labels, values)):
             field_y = y + cell_h - (24 + field_index * 8.0) * mm
             value, missing = _field_text(raw_value)

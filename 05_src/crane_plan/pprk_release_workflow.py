@@ -21,7 +21,7 @@ from .pprk_sheets import plan_calculated_sheets
 from .pprk_models import ApprovalSlot, CompletenessIssue, PPRKReleaseConfig, ReleaseStatus
 from .pprk_templates import DEFAULT_REGISTRY_PATH, TemplateCatalogError, load_template_catalog
 from .report import generate_report
-from .pprk_release_validation import validate_release_inputs, validate_release_pdf
+from .pprk_release_validation import ForbiddenReferenceError, validate_release_inputs, validate_release_pdf, validate_underlays
 
 
 RELEASE_FIELDS = {
@@ -140,6 +140,9 @@ def require_saveable_release(release, verification):
     Requested/effective status gates remain owned by the prepared release.
     """
     release.require_requested_status()
+    if release.scenario.joint_plan is not None:
+        from .report import _joint_vertical_geometry
+        _joint_vertical_geometry(release.scenario)
     report = verification.engine_result.verification if verification.engine_result else None
     if (verification.status == IntegrationStatus.REJECTED
             or (report and (report.status == VerificationStatus.INVALID
@@ -198,7 +201,7 @@ def require_selected_protocol(index, verification):
         raise ValueError("Протокол относится к другому варианту. Выполните расчёт повторно.")
 
 
-def _preflight_internal_text(bundle, appendices):
+def _preflight_internal_text(bundle, appendices, documents):
     """Exercise the production fitters before a release can be called saveable.
 
     Physical contents paginate independently of the provisional leaf. Check
@@ -215,12 +218,22 @@ def _preflight_internal_text(bundle, appendices):
             _draw_cell_text(proof, sheet.title, 0, 0, 138 * mm, 7 * mm, font_size=7)
     for appendix in appendices:
         _draw_cell_text(proof, appendix.title, 0, 0, 138 * mm, 7 * mm, font_size=7)
+    from pypdf import PdfReader
+    from .pprk_merge import external_contents_titles
+    for document in documents:
+        if document.present:
+            for title in external_contents_titles(document, len(PdfReader(document.attachment_path).pages)):
+                _draw_cell_text(proof, title, 0, 0, 138 * mm, 7 * mm, font_size=7)
     with TemporaryDirectory(prefix=".pprk-text-proof-") as directory:
         render_pprk_text_report(Path(directory) / "proof.pdf", replace(bundle, contents=()))
 
 
 def prepare_release(project, scenario, verification):
     validate_release_inputs(project, scenario)
+    validate_underlays(project)
+    if scenario.joint_plan is not None:
+        from .report import _joint_vertical_geometry
+        _joint_vertical_geometry(scenario)
     project, scenario = deepcopy((project, scenario))
     config = project.pprk_release
     external_issues = []
@@ -233,6 +246,8 @@ def prepare_release(project, scenario, verification):
         if path:
             seen_paths.add(path)
         issues = inspect_external_document(doc)
+        if any(i.code == "PPRK_FORBIDDEN_REFERENCE" for i in issues):
+            raise ForbiddenReferenceError("Запрещённые реквизиты reference во внешнем PDF")
         if issues:
             # Render an explicit pending register row. Keep original metadata in the saved project.
             external_issues.extend(issues)
@@ -273,7 +288,7 @@ def prepare_release(project, scenario, verification):
     bundle = replace(bundle, completeness_issues=tuple(issues), effective_status=effective,
                      production_allowed=bundle.production_allowed and not technical_issues
                      and not any(i.blocking for i in external_issues))
-    _preflight_internal_text(bundle, appendices)
+    _preflight_internal_text(bundle, appendices, config.external_documents)
     reasons = dict((*bundle.inclusion_reasons, *bundle.exclusion_reasons))
     sections = tuple((s.section_id, s.title, s.section_id in bundle.included_section_ids,
                       _reason(reasons[s.section_id])) for s in templates)

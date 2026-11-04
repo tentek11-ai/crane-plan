@@ -160,7 +160,7 @@ def assert_final_page_map(case, texts):
         elif page in external:
             case.assertEqual(compact, external[page], identity)
         elif identity == "section.basis_and_regulations.continuation":
-            case.assertTrue(compact.startswith("ППРк Лист 7 наряду-допуску"), identity)
+            case.assertTrue(compact.startswith("ППРк Лист 7 https://publication.pravo.gov.ru/Document/View/0001202502070031"), identity)
         elif identity == "section.safe_crane_operations.continuation":
             case.assertTrue(compact.startswith("ППРк Лист 14 выключателями в качестве рабочих органов"), identity)
         elif identity.startswith(("drawing.", "appendix.")):
@@ -423,7 +423,7 @@ def build_fixture(directory):
         developer_position="Инженер", developer_name="Испытатель И.И.",
         developer_date="2026-11-04", manager_position="Руководитель",
         manager_name="Проверяющий П.П.", manager_date="2026-11-04",
-        issue_city="Москва", issue_year=2026, project_basis="Испытательное задание E2E",
+        issue_city="Москва", issue_year=2026, issue_date="2026-11-04", project_basis="Испытательное задание E2E",
         plan_sheet_refs="По составу проекта", responsible_fire_safety="По приказу E2E",
         max_wind_speed_m_s=10, fall_protection_system="Анкерная линия",
         power_supply_scheme="Отдельная линия ВРУ", waste_plan="Контейнерный вывоз",

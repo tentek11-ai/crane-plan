@@ -146,7 +146,7 @@ def verified_required_documents():
 
 def complete_approvals():
     return [
-        ApprovalSlot("Организация", "Должность", f"Фамилия {index}", "Подпись", "2026-11-04")
+        ApprovalSlot("Организация", {1: "Проверил", 2: "Утвердил"}.get(index, "Должность"), f"Фамилия {index}", "Подпись", "2026-11-04")
         for index in range(1, 9)
     ]
 
@@ -156,7 +156,7 @@ class PPRKComposerTests(unittest.TestCase):
         # Controlled verified normative evidence isolates the approval/external
         # matrix; the real unresolved registry is tested by final hardening.
         from crane_plan.pprk_regulations import load_release_regulations
-        records = tuple(replace(r, software_status="VERIFIED_SOURCE") for r in load_release_regulations())
+        records = tuple(replace(r, verification_status="VERIFIED_SOURCE") for r in load_release_regulations())
         self.registry_patch = patch("crane_plan.pprk_composer.load_release_regulations", return_value=records)
         self.registry_patch.start()
         self.addCleanup(self.registry_patch.stop)
@@ -560,6 +560,7 @@ class PPRKComposerTests(unittest.TestCase):
             "manager_date",
             "issue_city",
             "issue_year",
+            "issue_date",
         }
         self.assertEqual(set(fields), expected)
         self.assertTrue(all(fields[name] for name in expected))

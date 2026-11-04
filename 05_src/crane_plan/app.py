@@ -112,7 +112,7 @@ DRAW_COLORS = {
 }
 
 
-APPROVAL_FIELDS = dict(zip(ApprovalSlot.__dataclass_fields__, ("Организация", "Должность", "ФИО", "Подпись", "Дата")))
+APPROVAL_FIELDS = dict(zip(ApprovalSlot.__dataclass_fields__, ("Организация", "Должность", "ФИО", "Подпись", "Дата", "Роль (Проверил / Утвердил)")))
 EXTERNAL_FIELDS = {"document_id": "ID", "title": "Название", "required": "Обязателен", "present": "В наличии",
                    "number": "Номер", "date": "Дата", "organization": "Организация", "verification_status": "Проверка",
                    "attachment_path": "Локальный PDF", "appendix_order": "Порядок"}
@@ -1039,8 +1039,8 @@ class CranePlanApp(tk.Tk):
         for row, (key, label) in enumerate(RELEASE_FIELDS.items()):
             self.release_vars[key] = self._field(fields, row, label, width=16)
         self.approval_tree = self._release_table(panels["Согласования"],
-            ("№", "Организация", "Должность", "ФИО", "Подпись", "Дата"), 8,
-            (30, 110, 95, 110, 80, 75))
+            ("№", "Организация", "Должность", "ФИО", "Подпись", "Дата", "Роль"), 8,
+            (30, 110, 95, 110, 80, 75, 80))
         bar = ttk.Frame(panels["Согласования"])
         bar.pack(fill="x")
         for action, label in (("edit", "Изменить"), ("add", "Добавить"), ("remove", "Удалить"), ("reset", "Очистить все")):

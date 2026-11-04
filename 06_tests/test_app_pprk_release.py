@@ -192,7 +192,7 @@ def ready_project():
 class ReleaseReviewRegressions(unittest.TestCase):
     def setUp(self):
         from crane_plan.pprk_regulations import load_release_regulations
-        registry = tuple(replace(r, software_status="VERIFIED_SOURCE") for r in load_release_regulations())
+        registry = tuple(replace(r, verification_status="VERIFIED_SOURCE") for r in load_release_regulations())
         control = patch("crane_plan.pprk_composer.load_release_regulations", return_value=registry)
         control.start()
         self.addCleanup(control.stop)

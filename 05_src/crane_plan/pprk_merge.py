@@ -14,6 +14,7 @@ from typing import Iterable
 from pypdf import PdfReader, PdfWriter
 
 from .pprk_models import CompletenessIssue, ExternalDocument, ReleaseStatus
+from .pprk_release_validation import ForbiddenReferenceError
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ def _read_pdf(path: Path, document_id=""):
         if path.suffix.lower() != ".pdf" or not data.startswith(b"%PDF-"):
             _fail("PPRK_EXTERNAL_NOT_PDF", f"Не PDF: {path}", document_id)
         reader = PdfReader(io.BytesIO(data), strict=True)
-        from .pprk_release_validation import validate_release_inputs, validate_pdf_metadata
+        from .pprk_release_validation import validate_pdf_page, validate_pdf_metadata
         if reader.is_encrypted and not reader.decrypt(""):
             _fail("PPRK_EXTERNAL_ENCRYPTED", f"Нет доступа к зашифрованному PDF: {path}", document_id)
         validate_pdf_metadata(reader)
@@ -62,8 +63,10 @@ def _read_pdf(path: Path, document_id=""):
             _fail("PPRK_EXTERNAL_EMPTY", f"PDF не содержит страниц: {path}", document_id)
         for page in reader.pages:
             _fingerprint(page)
-            validate_release_inputs(page.extract_text())
+            validate_pdf_page(page)
         return data, reader
+    except ForbiddenReferenceError as error:
+        _fail("PPRK_FORBIDDEN_REFERENCE", str(error), document_id)
     except PPRKMergeError:
         raise
     except Exception as error:
@@ -274,6 +277,12 @@ def _contents_count(main_count, external_count):
         extra = needed
 
 
+def external_contents_titles(document, page_count):
+    """Shared complete strings for preparation and final physical contents."""
+    return tuple(f"{document.title} / {document.document_id} / лист {index}"
+                 for index in range(1, page_count + 1))
+
+
 def _finalize_contents(main, accepted, extra, output, bundle, document_status=None):
     """List each physical page exactly once, including note continuations."""
     from reportlab.lib.pagesizes import A4
@@ -305,7 +314,7 @@ def _finalize_contents(main, accepted, extra, output, bundle, document_status=No
     titles[3] = "Состав проекта / итоговый"
     titles.extend("Состав проекта / продолжение" for _ in range(extra))
     for document, _, _, source in accepted:
-        titles.extend(f"{document.title} / {document.document_id} / лист {index}" for index in range(1, len(source.pages) + 1))
+        titles.extend(external_contents_titles(document, len(source.pages)))
     buffer = io.BytesIO()
     canvas = Canvas(buffer, pagesize=A4)
     total = len(titles)

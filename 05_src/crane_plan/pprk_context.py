@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from .engine.integration import ScenarioVerificationV21
 from .engine.protocol import canonical_json, sha256_hex
 from .models import ProjectInput, ScenarioResult
-from .pprk_models import CompletenessIssue
+from .pprk_models import CompletenessIssue, meaningful_evidence_text
 
 
 @dataclass(frozen=True)
@@ -606,7 +606,7 @@ def build_pprk_context(
         "verification_outputs": tuple(verification_outputs),
         "verified_danger_zone_offset_m": max(verified_danger_offsets) if verified_danger_offsets else None,
         "verified_mitigation_types": tuple(sorted({str(check.limit) for check in checks
-            if check.code == "DANGER_ZONE_PROTECTED" and check.passed and not check.review_required})),
+            if check.code in {"DANGER_ZONE_PROTECTED", "DANGER_ROUTE_PROTECTED"} and check.passed and not check.review_required})),
         "project_basis": project.pprk_release.project_basis,
         "plan_sheet_refs": project.pprk_release.plan_sheet_refs,
         "responsible_fire_safety": project.pprk_release.responsible_fire_safety,
@@ -684,7 +684,7 @@ def build_pprk_context(
             warnings.append("Протокол не разрешён независимой проверкой.")
         rigging_valid = (
             load.rigging_verified is True
-            and all(isinstance(value, str) and value.strip() for value in
+            and all(meaningful_evidence_text(value) for value in
                     (load.rigging_type, load.sling_identification, load.rigging_evidence))
             and type(load.rigging_branch_count) is int and load.rigging_branch_count > 0
             and type(load.rigging_capacity_kg) in (int, float)

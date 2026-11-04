@@ -471,8 +471,24 @@ def _joint_vertical_geometry(scenario):
     if any(type(value) not in (int, float) or not isfinite(value) for value in levels):
         raise ValueError("Отсутствуют подтверждённые отметки осей стрел")
     separation = abs(levels[1] - levels[0])
+    if (type(joint.vertical_separation_m) not in (int, float)
+            or not isfinite(joint.vertical_separation_m) or joint.vertical_separation_m < 0):
+        raise ValueError("Разность отметок стрел должна быть конечной и неотрицательной")
     if not isclose(separation, joint.vertical_separation_m, abs_tol=.001, rel_tol=0):
         raise ValueError("Разность отметок осей стрел не соответствует графику совместной работы")
+    if (type(joint.jib_structural_height_m) not in (int, float)
+            or not isfinite(joint.jib_structural_height_m) or joint.jib_structural_height_m < 0):
+        raise ValueError("Конструктивная высота стрелы должна быть конечной и неотрицательной")
+    minimum = joint.minimum_vertical_clearance_m
+    if type(minimum) not in (int, float) or not isfinite(minimum) or minimum < 1.0:
+        raise ValueError("Минимальный вертикальный зазор должен быть конечным и не менее 1 м")
+    if separation < joint.jib_structural_height_m + minimum:
+        raise ValueError("Недостаточный вертикальный зазор между стрелами")
+    higher = 1 if levels[0] > levels[1] else 2
+    if type(joint.higher_crane_index) is not int or joint.higher_crane_index != higher:
+        raise ValueError("Верхний кран не соответствует фактическому порядку отметок стрел")
+    if type(joint.priority_crane_index) is not int or joint.priority_crane_index not in (1, 2):
+        raise ValueError("Неверный приоритет кранов в графике совместной работы")
     return separation, separation - joint.jib_structural_height_m
 
 
@@ -568,11 +584,11 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
         joint = scenario.joint_plan
         separation, clearance = _joint_vertical_geometry(scenario)
         joint_note = (f"Разность осей стрел {separation:.1f} м = "
-                      f"высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор {clearance:.1f} м (не менее 1.0 м).")
+                      f"высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор {clearance:.1f} м (не менее {joint.minimum_vertical_clearance_m:.1f} м).")
         notes.append((RED, joint_note))
         if len(scenario.placements)>=2:
             higher_index=joint.higher_crane_index-1; lower_index=1-higher_index
-            low=scenario.placements[lower_index].jib_level_m or scenario.placements[lower_index].required_hook_height_m; high=scenario.placements[higher_index].jib_level_m or scenario.placements[higher_index].required_hook_height_m
+            low=scenario.placements[lower_index].jib_level_m; high=scenario.placements[higher_index].jib_level_m
             _,yl=cv_height(low+joint.jib_structural_height_m/2); _,yh=cv_height(high-joint.jib_structural_height_m/2); dim_x=px+88*mm
             canvas.setStrokeColor(RED); canvas.setLineWidth(.7); canvas.line(dim_x,yl,dim_x,yh); canvas.line(dim_x-2*mm,yl,dim_x+2*mm,yl); canvas.line(dim_x-2*mm,yh,dim_x+2*mm,yh)
             canvas.drawString(dim_x+3*mm,(yl+yh)/2,f"чистый зазор {clearance:.1f} м")
@@ -763,10 +779,10 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
         _draw_tower_crane_plan(canvas,center,target,radius,color,f"К{index}: {p.model}")
     table_x=292*mm; table_y=height-27*mm
     separation, clearance = _joint_vertical_geometry(scenario)
-    rows=[["Параметр","Расчётное значение"],["Расстояние между осями",f"{joint.axis_distance_m:.1f} м"],["Рабочий горизонтальный разрыв",f"не менее {joint.working_horizontal_clearance_m:.1f} м"],["Разведение осей стрел",f"{separation:.1f} м = {joint.jib_structural_height_m:.1f} + {clearance:.1f}; зазор ≥1.0 м"],["Стоянка: горизонталь / вертикаль",f"{joint.parking_horizontal_clearance_m:.1f} / 1.0 м"],["Защитный габарит башен",f"{joint.tower_protection_radius_m:.1f} + {joint.tower_protection_radius_m:.1f} = {joint.combined_tower_envelope_m:.1f} м"],["Площадь общей зоны",f"{joint.overlap_area_m2:.1f} м²"],["Приоритет / верхний кран",f"К{joint.priority_crane_index} / К{joint.higher_crane_index}"]]
+    rows=[["Параметр","Расчётное значение"],["Расстояние между осями",f"{joint.axis_distance_m:.1f} м"],["Рабочий горизонтальный разрыв",f"не менее {joint.working_horizontal_clearance_m:.1f} м"],["Разведение осей стрел",f"{separation:.1f} м = {joint.jib_structural_height_m:.1f} + {clearance:.1f}; зазор ≥{joint.minimum_vertical_clearance_m:.1f} м"],["Стоянка: горизонталь / вертикаль",f"{joint.parking_horizontal_clearance_m:.1f} / 1.0 м"],["Защитный габарит башен",f"{joint.tower_protection_radius_m:.1f} + {joint.tower_protection_radius_m:.1f} = {joint.combined_tower_envelope_m:.1f} м"],["Площадь общей зоны",f"{joint.overlap_area_m2:.1f} м²"],["Приоритет / верхний кран",f"К{joint.priority_crane_index} / К{joint.higher_crane_index}"]]
     for index,p in enumerate(placements,1):
         sector=_sector_text(p.allowed_sector_start_deg,p.allowed_sector_end_deg)
-        rows.extend([[f"К{index}: длина стрелы",f"{p.jib_length_m:.1f} м (шаг 5 м)"],[f"К{index}: уровень стрелы",f"{(p.jib_level_m or p.required_hook_height_m):.1f} м"],[f"К{index}: разрешённый сектор",sector],[f"К{index}: точек контура",str(len(p.assigned_contour_points))]])
+        rows.extend([[f"К{index}: длина стрелы",f"{p.jib_length_m:.1f} м (шаг 5 м)"],[f"К{index}: уровень стрелы",f"{p.jib_level_m:.1f} м"],[f"К{index}: разрешённый сектор",sector],[f"К{index}: точек контура",str(len(p.assigned_contour_points))]])
     table_h=_canvas_table(canvas,rows,table_x,table_y,[54*mm,63*mm],font,7)
     canvas.setFillColor(NAVY); canvas.setFont(font,9); canvas.drawString(table_x,table_y-table_h-8*mm,"ЛОГИКА БЛОКИРОВОК И ОЧЕРЁДНОСТИ")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
@@ -841,7 +857,7 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     separation, clearance = _joint_vertical_geometry(scenario)
     notes=[
-        f"Высотное разделение: оси стрел {separation:.1f} м = конструктивная высота стрелы {joint.jib_structural_height_m:.1f} м + чистый зазор {clearance:.1f} м (не менее 1.0 м).",
+        f"Высотное разделение: оси стрел {separation:.1f} м = конструктивная высота стрелы {joint.jib_structural_height_m:.1f} м + чистый зазор {clearance:.1f} м (не менее {joint.minimum_vertical_clearance_m:.1f} м).",
         f"У каждой башни показан защитный габарит {joint.tower_protection_radius_m:.1f} м от оси; суммарно для пары 2+2 = {joint.combined_tower_envelope_m:.1f} м.",
         "Переход между этапами выполняется только после голосового подтверждения ответственного специалиста; время этапов определяется фактическим производственным циклом.",
         "График сформирован по принципу четырёх последовательных схем совместной работы из загруженного ППРк; уставки уточняются при наладке координатной защиты.",
@@ -1039,8 +1055,17 @@ def generate_report(
 ) -> Path:
     """Publish only a scanned PDF; preserve legacy API and prior destinations."""
     from tempfile import TemporaryDirectory
-    from .pprk_release_validation import validate_release_inputs, validate_release_pdf
+    from .pprk_release_validation import validate_release_inputs, validate_release_pdf, validate_underlays
     validate_release_inputs(project, scenarios, bundle)
+    validate_underlays(project)
+    checked_scenarios = scenarios
+    if bundle is not None:
+        from .pprk_sheets import bind_calculated_scenario
+        checked_scenarios = ([bind_calculated_scenario(bundle, scenarios)]
+                             if any(part.kind == "graphical" for part in bundle.parts) else [])
+    for scenario in checked_scenarios:
+        if scenario.joint_plan is not None:
+            _joint_vertical_geometry(scenario)
     if bundle is not None:
         return _generate_report(path, project, scenarios, selected_pages,
                                 document_status=document_status, bundle=bundle)

@@ -48,7 +48,7 @@ class FinalHardeningTests(unittest.TestCase):
         from crane_plan.pprk_regulations import load_release_regulations
         from crane_plan.pprk_merge import verify_external_revision
         project, scenario, verification = ready_project()
-        registry = tuple(replace(r, software_status="VERIFIED_SOURCE") for r in load_release_regulations())
+        registry = tuple(replace(r, verification_status="VERIFIED_SOURCE") for r in load_release_regulations())
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
             documents = []
@@ -95,7 +95,7 @@ class FinalHardeningTests(unittest.TestCase):
     def test_status_matrix_rejects_unverified_expired_or_missing_required_evidence(self):
         from test_pprk_composer import complete_approvals
         from crane_plan.pprk_regulations import load_release_regulations
-        verified = tuple(replace(r, software_status="VERIFIED_SOURCE") for r in load_release_regulations())
+        verified = tuple(replace(r, verification_status="VERIFIED_SOURCE") for r in load_release_regulations())
         for status in ReleaseStatus:
             for defect in ("none", "document", "date", "expired", "unverified"):
                 with self.subTest(status=status, defect=defect):
@@ -108,7 +108,7 @@ class FinalHardeningTests(unittest.TestCase):
                     elif defect == "expired":
                         config.issue_date = "2027-01-01"
                     elif defect == "unverified":
-                        registry = tuple(replace(r, software_status="UNVERIFIED_STATUS") if r.rule_id == "REG-013" else r for r in verified)
+                        registry = tuple(replace(r, verification_status="UNVERIFIED_STATUS") if r.rule_id == "REG-013" else r for r in verified)
                     with patch("crane_plan.pprk_composer.load_release_regulations", return_value=registry):
                         bundle = compose(config=config)
                     expected = ReleaseStatus.REVIEW if defect != "none" and status in (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+import unicodedata
 from typing import Any, TypeVar
 
 
@@ -22,6 +23,19 @@ class ApprovalSlot:
     full_name: str = ""
     signature: str = ""
     date: str = ""
+    role: str = ""
+
+
+def meaningful_evidence_text(value: object) -> bool:
+    """A confirmation cannot turn an empty/sentinel value into evidence."""
+    if not isinstance(value, str):
+        return False
+    cleaned = "".join(c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum())
+    if not cleaned or cleaned in {"нет", "нд", "na", "none", "null", "no"}:
+        return False
+    return not any(cleaned.startswith(prefix) for prefix in (
+        "незаполн", "неуказ", "неподтвержд", "нетданных", "ожида", "уточн", "требуется",
+        "tbd", "pending", "unknown", "notfilled", "notspecified", "unverified"))
 
 
 @dataclass

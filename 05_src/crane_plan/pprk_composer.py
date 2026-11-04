@@ -21,6 +21,7 @@ from .pprk_models import (
     CompletenessIssue,
     PPRKReleaseConfig,
     ReleaseStatus,
+    meaningful_evidence_text,
 )
 from .pprk_regulations import PPRKRegulation, load_release_regulations
 from .pprk_templates import (
@@ -51,6 +52,7 @@ class PPRKSheet:
     approval_slots: tuple[tuple[str, str, str, str, str], ...] = ()
     asset_identities: tuple[PPRKAssetIdentity, ...] = ()
     reference_keys: tuple[str, ...] = ()
+    approval_roles: tuple[str, ...] = ()
 
     @property
     def asset_ids(self) -> tuple[str, ...]:
@@ -264,6 +266,12 @@ def _approval_rows(config: PPRKReleaseConfig) -> tuple[tuple[str, str, str, str,
     return tuple(rows)
 
 
+def _approval_role(slot):
+    aliases = {"checker": "CHECKER", "проверил": "CHECKER", "проверяющий": "CHECKER",
+               "approver": "APPROVER", "утвердил": "APPROVER", "утверждающий": "APPROVER"}
+    return aliases.get(_clean_approval_field(slot.role or slot.position).casefold(), "")
+
+
 def _with_page_numbers(parts: Sequence[PPRKDocumentPart]) -> tuple[PPRKDocumentPart, ...]:
     page = 1
     graphical = 1
@@ -361,6 +369,10 @@ def compose_pprk(
         crane_configurations = configurations_value.strip()
     else:
         crane_configurations = "; ".join(str(item) for item in configurations_value or ())
+    try:
+        issue_date = date.fromisoformat(config.issue_date)
+    except (TypeError, ValueError):
+        issue_date = None
     title_fields = (
         ("title", config.title),
         ("lifting_equipment_type", config.lifting_equipment_type),
@@ -378,7 +390,8 @@ def compose_pprk(
         ("manager_name", config.manager_name),
         ("manager_date", config.manager_date),
         ("issue_city", config.issue_city),
-        ("issue_year", "" if config.issue_year is None else str(config.issue_year)),
+        ("issue_year", str(issue_date.year) if issue_date else ("" if config.issue_year is None else str(config.issue_year))),
+        ("issue_date", issue_date.isoformat() if issue_date else ""),
     )
     for field_name, field_value in title_fields:
         if field_name != "approval_marks" and not str(field_value).strip():
@@ -413,6 +426,7 @@ def compose_pprk(
                     "Лист согласований",
                     "service",
                     approval_slots=_approval_rows(config),
+                    approval_roles=tuple(_approval_role(slot) for slot in config.approvals[:8]),
                 ),
             ),
             include_reason="required",
@@ -448,6 +462,14 @@ def compose_pprk(
             "approvals",
             scope=_APPROVAL_SCOPE,
         )
+    role_names = {}
+    for role in ("CHECKER", "APPROVER"):
+        matching = [slot for slot in config.approvals[:8] if _approval_role(slot) == role]
+        valid = len(matching) == 1 and meaningful_evidence_text(matching[0].full_name)
+        role_names[role] = _clean_approval_field(matching[0].full_name) if valid else ""
+        if not valid:
+            issue("PPRK_APPROVAL_ROLE_REQUIRED", f"Укажите одного подписанта с явной ролью {role}.",
+                  f"approvals/{role}", scope=_APPROVAL_SCOPE)
 
     manual_include = set(config.included_section_ids)
     manual_exclude = set(config.excluded_section_ids)
@@ -514,16 +536,15 @@ def compose_pprk(
     required_regulations = {key for section in included_sections for key in section.normative_keys}
     registry = {record.rule_id: record for record in load_release_regulations()}
     regulations = tuple(registry[key] for key in sorted(required_regulations) if key in registry)
-    try:
-        issue_date = date.fromisoformat(config.issue_date)
-    except (TypeError, ValueError):
-        issue_date = None
+    if issue_date is None:
         issue("PPRK_ISSUE_DATE_REQUIRED", "Укажите точную дату выпуска для проверки действия нормативов.", "title/issue_date")
+    elif config.issue_year is not None and config.issue_year != issue_date.year:
+        issue("PPRK_ISSUE_YEAR_MISMATCH", "Год титула не соответствует точной дате выпуска; титул использует год даты.", "title/issue_year")
     for key in sorted(required_regulations - registry.keys()):
         issue("PPRK_REGULATION_REQUIRED", f"Нет нормативного документа {key} в реестре.", f"regulations/{key}")
     for record in regulations:
         if not record.verified:
-            issue("PPRK_REGULATION_UNVERIFIED", f"{record.rule_id}: нормативный статус не проверен ({record.software_status}).", f"regulations/{record.rule_id}")
+            issue("PPRK_REGULATION_UNVERIFIED", f"{record.rule_id}: нормативный статус не проверен ({record.verification_status}).", f"regulations/{record.rule_id}")
         if issue_date and ((record.valid_until and issue_date > date.fromisoformat(record.valid_until))
                            or (record.valid_from and issue_date < date.fromisoformat(record.valid_from))):
             issue("PPRK_REGULATION_EXPIRED", f"{record.rule_id}: документ не действует на дату выпуска {config.issue_date}.", f"regulations/{record.rule_id}")
@@ -808,6 +829,6 @@ def compose_pprk(
         regulations,
         PPRKRenderRequisites(str(config.developer_organization or context.organization),
                             str(config.project_code or context.project_code), config.developer_name,
-                            config.manager_name, config.manager_name, config.issue_date),
+                            role_names["CHECKER"], role_names["APPROVER"], config.issue_date),
         (*mandatory, *(("tie_in_project",) if tie_levels else ())),
     )
