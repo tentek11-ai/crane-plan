@@ -1,8 +1,9 @@
 """Extract unretouched 300 dpi PNG clips; never copy or modify the source PDF.
 
 Manifest pages are one-based; crop_box is (left, top, right, bottom) in PDF
-points in the displayed page orientation. Extraction updates hashes/dimensions,
-but never grants visual approval: quality_status is preserved from the input.
+points in the displayed page orientation. Extraction preserves visual approval
+only for bytes matching the approved input SHA-256. A changed clip is rejected
+before publication and requires a new visual review and approved manifest hash.
 """
 from __future__ import annotations
 
@@ -48,9 +49,17 @@ def extract(source_pdf: Path, manifest: Path, output_dir: Path) -> None:
                 image = bitmap.to_pil()
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 image.save(destination, format="PNG", optimize=False, compress_level=9)
-                result.append({**asdict(record), "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
-                               "pixel_width": image.width, "pixel_height": image.height})
+                actual_hash = hashlib.sha256(destination.read_bytes()).hexdigest()
+                dimensions = (image.width, image.height)
                 bitmap.close()
+                if actual_hash != record.sha256:
+                    raise ValueError(
+                        f"Visual review required for changed clip {record.asset_id}; "
+                        f"candidate SHA-256: {actual_hash}. Update the approved manifest "
+                        "hash only after reviewing the new clip. No files were published."
+                    )
+                result.append({**asdict(record), "pixel_width": dimensions[0],
+                               "pixel_height": dimensions[1]})
         content = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
         (staging / "manifest.json").write_text(content, encoding="utf-8")
         issues = validate_asset_library(staging)

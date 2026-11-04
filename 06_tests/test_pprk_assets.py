@@ -94,7 +94,7 @@ class PPRKAssetTests(unittest.TestCase):
         self.record['category'] = []
         self.assertIn('category', {i.code for i in self.validate()})
 
-    def test_extraction_cli_reproducible_and_rejects_contaminated_crop(self):
+    def extraction_inputs(self):
         from reportlab.pdfgen import canvas
         source = self.root / 'source.pdf'
         c = canvas.Canvas(str(source), pagesize=(400, 400))
@@ -102,24 +102,57 @@ class PPRKAssetTests(unittest.TestCase):
         c.rect(30, 30, 300, 250)
         c.save()
         manifest = self.root / 'input.json'
-        self.record.update(source_page=1, crop_box=[20, 100, 350, 380])
+        # Recorded approved bytes for this controlled PDF/crop with the pinned renderer.
+        self.record.update(source_page=1, crop_box=[20, 100, 350, 380],
+                           sha256='be2760e13ccb526a24ad52bacf81a18568f4b9caaa6b30204d8d1f1a2beee57e')
         manifest.write_text(json.dumps([self.record]), encoding='utf-8')
+        return source, manifest
+
+    def run_extraction(self, source, manifest, output):
+        return subprocess.run([sys.executable, str(ROOT / 'tools/extract_pprk_reference_assets.py'),
+                               '--source-pdf', str(source), '--manifest', str(manifest),
+                               '--output-dir', str(output)], capture_output=True, text=True)
+
+    def test_extraction_cli_reproducible_and_rejects_contaminated_crop(self):
+        source, manifest = self.extraction_inputs()
         outputs = []
         for name in ['one', 'two']:
             output = self.root / name
-            result = subprocess.run([sys.executable, str(ROOT / 'tools/extract_pprk_reference_assets.py'),
-                                     '--source-pdf', str(source), '--manifest', str(manifest),
-                                     '--output-dir', str(output)], capture_output=True, text=True)
+            result = self.run_extraction(source, manifest, output)
             self.assertEqual(result.returncode, 0, result.stderr)
             outputs.append((output / 'clip.png').read_bytes())
+            published = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))[0]
+            self.assertEqual(published['sha256'], self.record['sha256'])
+            self.assertEqual(published['quality_status'], 'verified')
         self.assertEqual(outputs[0], outputs[1])
         self.record['crop_box'] = [0, 0, 400, 400]
         manifest.write_text(json.dumps([self.record]), encoding='utf-8')
-        result = subprocess.run([sys.executable, str(ROOT / 'tools/extract_pprk_reference_assets.py'),
-                                 '--source-pdf', str(source), '--manifest', str(manifest),
-                                 '--output-dir', str(self.root / 'bad')], capture_output=True, text=True)
+        result = self.run_extraction(source, manifest, self.root / 'bad')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / 'bad/clip.png').exists())
+
+    def test_extraction_requires_new_visual_approval_for_changed_bytes(self):
+        from reportlab.pdfgen import canvas
+        for change in ['crop', 'source', 'unapproved_hash']:
+            with self.subTest(change=change):
+                source, manifest = self.extraction_inputs()
+                if change == 'crop':
+                    self.record['crop_box'] = [25, 100, 350, 380]
+                elif change == 'source':
+                    c = canvas.Canvas(str(source), pagesize=(400, 400))
+                    c.rect(60, 60, 200, 200)
+                    c.save()
+                else:
+                    self.record['sha256'] = '0' * 64
+                manifest.write_text(json.dumps([self.record]), encoding='utf-8')
+                output = self.root / change
+                output.mkdir()
+                (output / 'clip.png').write_bytes(b'previously approved bytes')
+                result = self.run_extraction(source, manifest, output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('visual review', result.stderr.lower())
+                self.assertEqual((output / 'clip.png').read_bytes(), b'previously approved bytes')
+                self.assertFalse((output / 'manifest.json').exists())
 
 
 if __name__ == '__main__':

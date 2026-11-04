@@ -1,4 +1,5 @@
 import sys
+import json
 import shutil
 import tempfile
 import unittest
@@ -13,6 +14,34 @@ from build_portable_release import build_portable_release  # noqa: E402
 
 
 class PortableReleaseBuilderTests(unittest.TestCase):
+    def test_never_archives_library_missing_a_clip_excluded_by_copy_filter(self):
+        from crane_plan.pprk_assets import validate_asset_library
+        for ignored in ['__pycache__', '.pytest_cache']:
+            with self.subTest(directory=ignored), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'project'
+                runtime = Path(tmp) / 'runtime'
+                output = Path(tmp) / 'exports'
+                for directory in ['02_processed_data', '05_src', 'library', '07_docs']:
+                    (root / directory).mkdir(parents=True)
+                for filename in ['README.md', 'requirements-lock.txt', 'Запустить КранПлан.bat',
+                                 '07_docs/USER_GUIDE.md']:
+                    (root / filename).write_text('fixture', encoding='utf-8')
+                (root / 'VERSION').write_text('2.1.0', encoding='utf-8')
+                runtime.mkdir()
+                (runtime / 'python.exe').write_bytes(b'runtime')
+                assets = root / '05_src/crane_plan/assets/pprk'
+                shutil.copytree(ROOT / '05_src/crane_plan/assets/pprk', assets)
+                manifest = assets / 'manifest.json'
+                records = json.loads(manifest.read_text(encoding='utf-8'))
+                (assets / ignored).mkdir()
+                (assets / 'storage.png').rename(assets / ignored / 'storage.png')
+                next(r for r in records if r['asset_id'] == 'storage')['file_name'] = ignored + '/storage.png'
+                manifest.write_text(json.dumps(records), encoding='utf-8')
+                self.assertEqual(validate_asset_library(assets), [])
+                with self.assertRaisesRegex(ValueError, 'packaged'):
+                    build_portable_release(root, runtime, output)
+                self.assertFalse((output / 'CranePlan_Portable_2.1.0_Windows.zip').exists())
+
     def test_build_contains_application_runtime_library_and_no_bytecode(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "project"

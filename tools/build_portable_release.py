@@ -84,6 +84,12 @@ def build_portable_release(
     for filename in APP_FILES:
         shutil.copy2(project_root / filename, app_root / filename)
 
+    # Copy filters can exclude a manifest-listed path; verify the actual payload.
+    packaged_issues = validate_asset_library(app_root / "05_src/crane_plan/assets/pprk")
+    if packaged_issues:
+        raise ValueError("Invalid packaged PPRk asset library: " + "; ".join(
+            f"{issue.asset_id}: {issue.code}: {issue.message}" for issue in packaged_issues))
+
     shutil.copytree(runtime_source, release_dir / "runtime", ignore=_ignore_generated)
     shutil.copy2(project_root / "Запустить КранПлан.bat", release_dir / "Запустить КранПлан.bat")
     shutil.copy2(
