@@ -10,9 +10,12 @@ sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.pprk_models import TemplateOverride  # noqa: E402
 from crane_plan.pprk_templates import (  # noqa: E402
+    ALLOWED_ORIGIN_STATUSES,
     TemplateCatalogError,
     load_template_catalog,
+    load_regulation_ids,
     render_template_text,
+    validate_catalog_regulations,
 )
 
 
@@ -52,6 +55,13 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
         self.assertTrue(all(paragraph.version for section in catalog for paragraph in section.paragraphs))
         self.assertTrue(all(paragraph.origin_status for section in catalog for paragraph in section.paragraphs))
         self.assertTrue(all(section.source_pages for section in catalog))
+        for section in catalog:
+            for paragraph in section.paragraphs:
+                self.assertIn(paragraph.origin_status, ALLOWED_ORIGIN_STATUSES)
+                self.assertRegex(paragraph.review_date, r"^\d{4}-\d{2}-\d{2}$")
+                self.assertIn(paragraph.source_page, section.source_pages)
+                self.assertIsInstance(paragraph.sheet_links, tuple)
+                self.assertIsInstance(paragraph.appendix_links, tuple)
 
     def test_every_section_declares_condition_variables_and_normative_keys(self):
         catalog = load_template_catalog()
@@ -64,6 +74,49 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
             declared = set(section.required_variables)
             used = {name for paragraph in section.paragraphs for name in paragraph.placeholders}
             self.assertLessEqual(used, declared, section.section_id)
+
+    def test_all_normative_keys_resolve_to_actual_registry_rows(self):
+        catalog = load_template_catalog()
+        registry_ids = load_regulation_ids(ROOT / "02_processed_data/regulations/regulation_registry.csv")
+
+        self.assertEqual(registry_ids, {f"REG-{index:03d}" for index in range(1, 10)})
+        self.assertEqual(validate_catalog_regulations(catalog, registry_ids), ())
+
+    def test_full_note_preserves_operational_depth_and_accurate_provenance(self):
+        catalog = {section.section_id: section for section in load_template_catalog()}
+
+        self.assertGreaterEqual(len(catalog["safe_crane_operations"].paragraphs), 18)
+        self.assertGreaterEqual(len(catalog["fire_safety"].paragraphs), 8)
+        self.assertGreaterEqual(len(catalog["environmental_protection"].paragraphs), 5)
+        fire_page_40 = " ".join(
+            paragraph.text for paragraph in catalog["fire_safety"].paragraphs if paragraph.source_page == 40
+        ).lower()
+        self.assertIn("эвакуац", fire_page_40)
+        self.assertIn("встреч", fire_page_40)
+        environment = " ".join(paragraph.text for paragraph in catalog["environmental_protection"].paragraphs).lower()
+        self.assertNotIn("шумные работы", environment)
+        self.assertNotIn("слепящего", environment)
+
+    def test_calculated_object_text_uses_structured_variables_not_opaque_blobs(self):
+        catalog = {section.section_id: section for section in load_template_catalog()}
+        declared = {name for section in catalog.values() for name in section.required_variables}
+        required = {
+            "crane_count",
+            "crane_configurations",
+            "work_radii_m",
+            "tower_sections",
+            "tie_levels_m",
+            "active_loads",
+            "load_masses_kg",
+            "rigging_masses_kg",
+            "lift_counts",
+            "sozr_points",
+            "route_register",
+        }
+
+        self.assertLessEqual(required, declared)
+        for opaque in ("stage_description", "active_lifting_devices", "joint_work_description"):
+            self.assertNotIn(opaque, declared)
 
     def test_catalog_contains_no_reference_project_identifiers(self):
         raw = (ROOT / "05_src/crane_plan/assets/pprk/sections.json").read_text(encoding="utf-8").lower()
@@ -80,12 +133,15 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
                     "id": "bad",
                     "title": "Bad",
                     "condition": "always",
-                    "origin_status": "test",
+                    "origin_status": "typical",
+                    "review_date": "2026-11-04",
+                    "sheet_links": [],
+                    "appendix_links": [],
                     "required_variables": ["object_name"],
                     "normative_keys": [],
                     "source_pages": [5],
                     "paragraphs": [
-                        {"id": "bad.p1", "version": "1.0", "text": "{object_name}: {undeclared}"}
+                        {"id": "bad.p1", "version": "1.0", "source_page": 5, "text": "{object_name}: {undeclared}"}
                     ],
                 }
             ],
@@ -96,6 +152,40 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
             path = Path(tmp) / "sections.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
             with self.assertRaisesRegex(TemplateCatalogError, "undeclared"):
+                load_template_catalog(path)
+
+    def test_loader_rejects_invalid_review_date_and_out_of_range_source_page(self):
+        def payload(review_date="2026-99-99", source_page=5):
+            return {
+                "schema_version": 1,
+                "sections": [
+                    {
+                        "id": "bad_metadata",
+                        "title": "Bad metadata",
+                        "condition": "always",
+                        "origin_status": "typical",
+                        "review_date": review_date,
+                        "sheet_links": [],
+                        "appendix_links": [],
+                        "required_variables": [],
+                        "normative_keys": [],
+                        "source_pages": [5],
+                        "paragraphs": [
+                            {"id": "bad_metadata.p1", "version": "1.0", "source_page": source_page, "text": "Текст"}
+                        ],
+                    }
+                ],
+            }
+
+        temp_root = ROOT / "tmp" / "test-temp"
+        temp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=temp_root) as tmp:
+            path = Path(tmp) / "sections.json"
+            path.write_text(json.dumps(payload()), encoding="utf-8")
+            with self.assertRaisesRegex(TemplateCatalogError, "review_date"):
+                load_template_catalog(path)
+            path.write_text(json.dumps(payload("2026-11-04", 999)), encoding="utf-8")
+            with self.assertRaisesRegex(TemplateCatalogError, "source_page"):
                 load_template_catalog(path)
 
     def test_missing_required_value_is_visible_and_reported(self):
@@ -131,6 +221,28 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
         self.assertEqual(rendered.override_conflicts[0].paragraph_id, "general.purpose")
         self.assertNotIn("Устаревшая ручная редакция", rendered.text)
         self.assertIn("Корпус", rendered.text)
+
+    def test_duplicate_and_orphan_overrides_are_reported_not_silently_ignored(self):
+        catalog = load_template_catalog()
+        paragraph = next(item for item in catalog[0].paragraphs if item.paragraph_id == "general.purpose")
+        overrides = [
+            TemplateOverride(paragraph.paragraph_id, paragraph.version, "Первая редакция"),
+            TemplateOverride(paragraph.paragraph_id, paragraph.version, "Вторая редакция"),
+            TemplateOverride("removed.paragraph", "1.0", "Сирота"),
+        ]
+
+        rendered = render_template_text(
+            "general",
+            {"object_name": "Корпус", "crane_model": "Кран"},
+            overrides,
+            catalog=catalog,
+        )
+
+        reasons = {(item.paragraph_id, item.reason) for item in rendered.override_conflicts}
+        self.assertIn((paragraph.paragraph_id, "duplicate_override"), reasons)
+        self.assertIn(("removed.paragraph", "orphan_override"), reasons)
+        self.assertNotIn("Первая редакция", rendered.text)
+        self.assertNotIn("Вторая редакция", rendered.text)
 
 
 if __name__ == "__main__":
