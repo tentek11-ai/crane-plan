@@ -323,42 +323,16 @@ def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResul
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm
     source=Path(project.source_section_pdf) if project.source_section_pdf else None
     calibrated=bool(source and source.exists() and project.section_m_per_pixel>0)
-    section_transform=None
+    from .pprk_sheets import section_transform_contract
+    transform_contract=section_transform_contract(project,scenario,(width,height))
+    left,bottom=transform_contract.left,transform_contract.bottom
+    shown_w,shown_h=transform_contract.shown_width,transform_contract.shown_height
     if calibrated:
-        left,bottom,shown_w,shown_h,scale=_pdf_layout(source,project.section_render_scale,left,bottom,draw_w,draw_h,project.section_crop_box)
         if draw_source:
             image=render_page(source,0,project.section_render_scale,project.section_crop_box,project.section_background_intensity)
             canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
-        def cv_height(value):
-            px=project.section_origin_x_px+project.section_axis_dx*(value/project.section_m_per_pixel)
-            py=project.section_origin_y_px+project.section_axis_dy*(value/project.section_m_per_pixel)
-            return left+px*scale,bottom+(shown_h/scale-py)*scale
-        def section_transform(point):
-            horizontal,value=point; ux,uy=project.section_axis_dx,project.section_axis_dy
-            px=project.section_origin_x_px+(value*ux+horizontal*uy)/project.section_m_per_pixel
-            py=project.section_origin_y_px+(value*uy-horizontal*ux)/project.section_m_per_pixel
-            return left+px*scale,bottom+(shown_h/scale-py)*scale
-    else:
-        elevations=[0.0,project.parapet_m-project.pit_bottom_m]
-        for placement in scenario.placements:
-            elevations.extend([
-                placement.accepted_crane_height_m or placement.jib_level_m or placement.required_hook_height_m,
-                placement.required_hook_height_m,
-                *placement.tie_in_levels_m,
-            ])
-        elevations.extend(point[1] for point in project.section_building_contour)
-        min_elevation,max_elevation=min(elevations),max(elevations)
-        elevation_span=max(1.0,max_elevation-min_elevation)
-        contour_min_x=min((point[0] for point in project.section_building_contour),default=0.0)
-        left_crane_extent=0.0
-        if project.section_building_contour:
-            left_crane_extent=max(
-                (distance_to_polygon((placement.x,placement.y),project.site.building) for index,placement in enumerate(scenario.placements) if index%2==0),
-                default=0.0,
-            )
-        origin=(22*mm+70*mm+left_crane_extent*mm,35*mm); available=height-65*mm
-        cv_height=lambda value:(origin[0],origin[1]+(value-min_elevation)/elevation_span*available)
-        section_transform=lambda point:(origin[0]+(point[0]-contour_min_x)*mm,origin[1]+(point[1]-min_elevation)/elevation_span*available)
+    cv_height=transform_contract.height_point
+    section_transform=transform_contract.point
     ox,oy=cv_height(0); px,py=cv_height(project.parapet_m-project.pit_bottom_m)
     building_height=project.parapet_m-project.pit_bottom_m
     building_x=ox+25*mm

@@ -38,6 +38,11 @@ from crane_plan.pprk_composer import (  # noqa: E402
 )
 from crane_plan.pprk_models import ReleaseStatus  # noqa: E402
 from crane_plan.pprk_context import scenario_render_sha256  # noqa: E402
+from crane_plan.pprk_context import PPRKContext  # noqa: E402
+from crane_plan.pprk_assets import load_asset_manifest  # noqa: E402
+from crane_plan.pprk_composer import compose_pprk  # noqa: E402
+from crane_plan.pprk_models import PPRKReleaseConfig  # noqa: E402
+from crane_plan.pprk_templates import load_template_catalog  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
 
 
@@ -450,6 +455,54 @@ class PPRKSheetTests(unittest.TestCase):
         for designation in sorted(set(emitted_designations)):
             self.assertEqual(contents.count(designation), 1, designation)
         self.assertIn("стр.", contents)
+
+    def test_composed_bundle_preserves_pending_appendix_references_while_resolving_drawings(self):
+        values = {
+            "object_name": "Жилой дом",
+            "object_address": "Москва",
+            "crane_model": "Liebherr 130 EC-B 6",
+            "project_basis": "Задание заказчика",
+            "external_document_register": "по ведомости",
+        }
+        context = PPRKContext(
+            "Жилой дом", "Москва", "ООО Проект", "ППРК-01", "VERIFIED",
+            "RUN-1", "a" * 64, "b" * 64, ("CRANE-1",), ("OP-1",), values, (), (),
+        )
+        bundle = compose_pprk(
+            context,
+            load_template_catalog(),
+            load_asset_manifest(),
+            PPRKReleaseConfig(),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "composed.pdf"
+            generate_report(path, _project(), [_scenario()], bundle=bundle)
+            text = "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+        self.assertIn("appendix.EXTERNAL_DOCUMENT_REGISTER", text)
+        self.assertIn("ОЖИДАЕТ ВКЛЮЧЕНИЯ", text)
+
+    def test_vertical_format_includes_free_standing_marker_and_calibrated_transform(self):
+        from crane_plan.pprk_sheets import plan_calculated_sheets
+
+        scenario = _scenario()
+        scenario.placements[0].max_free_standing_height_m = 200
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), _project(), scenario)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "section.pdf"
+            canvas = Canvas(str(source), pagesize=(300, 200))
+            canvas.drawString(20, 180, "section")
+            canvas.save()
+            project = _project()
+            project.source_section_pdf = str(source)
+            project.section_m_per_pixel = 0.1
+            project.section_origin_x_px = 50_000
+            project.section_origin_y_px = 100
+            project.section_axis_dx = 0
+            project.section_axis_dy = -1
+            with self.assertRaisesRegex(ValueError, "A1"):
+                plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, _scenario())
 
 
 if __name__ == "__main__":

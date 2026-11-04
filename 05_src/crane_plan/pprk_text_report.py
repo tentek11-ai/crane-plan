@@ -471,11 +471,23 @@ def build_explanatory_note_story(
             dict.fromkeys(key for sheet in part.sheets for key in sheet.reference_keys)
         )
         if reference_keys and reference_overrides:
-            resolved = [str(reference_overrides[key]) for key in reference_keys if key in reference_overrides]
-            if len(resolved) != len(reference_keys):
-                missing = [key for key in reference_keys if key not in reference_overrides]
-                raise ValueError(f"Не определены физические страницы ссылок: {', '.join(missing)}")
-            story.append(Paragraph("Расчётные листы: " + "; ".join(resolved), body_style))
+            graphical = [key for key in reference_keys if key.startswith("drawing.")]
+            missing_graphical = [key for key in graphical if key not in reference_overrides]
+            if missing_graphical:
+                raise ValueError(f"Не определены физические страницы ссылок: {', '.join(missing_graphical)}")
+            resolved = [str(reference_overrides[key]) for key in graphical]
+            if resolved:
+                story.append(Paragraph("Расчётные листы: " + "; ".join(resolved), body_style))
+            external = [key for key in reference_keys if key.startswith(("appendix.", "external."))]
+            if external:
+                story.append(Paragraph(
+                    "Приложения и внешние документы: "
+                    + "; ".join(
+                        str(reference_overrides.get(key, f"{key} — ОЖИДАЕТ ВКЛЮЧЕНИЯ"))
+                        for key in external
+                    ),
+                    body_style,
+                ))
         story.append(Spacer(1, 2 * mm))
     return story
 

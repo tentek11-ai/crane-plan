@@ -137,3 +137,40 @@ Visual QA re-rendered A3/A2/A1 representative sheets at 80 dpi and inspected
 them for clipping. A separate long-table packet confirmed five heavily wrapped
 load rows fit an A3 page and 24 heavily wrapped SOZR rows fit an A2 page with
 the stamp and safety note unobstructed.
+
+## Fix round 3 — external references and exact section transform
+
+Two RED regressions reproduced the remaining review findings:
+
+1. A bundle produced by `compose_pprk()` reached the production physical page
+   map and then failed because `appendix.EXTERNAL_DOCUMENT_REGISTER` was
+   incorrectly validated as if it were a calculated drawing.
+2. A 200 m `max_free_standing_height_m` marker passed A2 planning, and a
+   calibrated section with an origin 50,000 pixels from the page also passed
+   planning although its rendered coordinates were far outside the sheet.
+
+GREEN changes now resolve only `drawing.*` keys through the physical graphical
+page map and fail closed if such a key is missing. `appendix.*` and `external.*`
+keys remain visible as stable `ОЖИДАЕТ ВКЛЮЧЕНИЯ` targets until their physical
+pages are implemented in Tasks 8–9.
+
+Vertical planning and drawing now use the same `SectionTransformContract` for
+calibrated and uncalibrated sections. The preflight includes the building
+contour, accepted/required/jib/tie elevations and the rendered free-standing
+height marker. Coordinates are transformed with the actual PDF media box,
+crop, render scale, calibration origin/axes and selected A3/A2/A1 page size.
+Any transformed point outside the printable frame fails before drawing; no
+engineering value is recalculated.
+
+Verification evidence:
+
+```text
+Two targeted RED tests: appendix ValueError + missing vertical overflow failure
+Two targeted GREEN tests: Ran 2 tests — OK
+Focused Task 7/context/composer/text/SOZR/IO: Ran 86 tests in 7.075s — OK
+Full suite: Ran 349 tests in 81.006s — OK
+```
+
+Visual QA regenerated the representative A3/A2/A1 packet and inspected the A2
+vertical sheet at 90 dpi. Crane towers, free-standing marker, tie, building,
+table, inset and stamp remain inside the frame without overlap.

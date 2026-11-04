@@ -33,6 +33,45 @@ class SheetFormat:
 
 
 @dataclass(frozen=True)
+class SectionTransformContract:
+    """Exact section transform shared by format planning and PDF drawing."""
+
+    calibrated: bool
+    left: float
+    bottom: float
+    shown_width: float
+    shown_height: float
+    pixel_scale: float
+    pixel_height: float
+    origin_x: float
+    origin_y: float
+    axis_dx: float
+    axis_dy: float
+    metres_per_pixel: float
+    minimum_elevation: float
+    elevation_span: float
+    contour_min_x: float
+
+    def height_point(self, value: float) -> tuple[float, float]:
+        if self.calibrated:
+            px = self.origin_x + self.axis_dx * (value / self.metres_per_pixel)
+            py = self.origin_y + self.axis_dy * (value / self.metres_per_pixel)
+            return self.left + px * self.pixel_scale, self.bottom + (self.pixel_height - py) * self.pixel_scale
+        return self.origin_x, self.origin_y + (value - self.minimum_elevation) / self.elevation_span * self.shown_height
+
+    def point(self, point: tuple[float, float]) -> tuple[float, float]:
+        horizontal, value = point
+        if self.calibrated:
+            px = self.origin_x + (value * self.axis_dx + horizontal * self.axis_dy) / self.metres_per_pixel
+            py = self.origin_y + (value * self.axis_dy - horizontal * self.axis_dx) / self.metres_per_pixel
+            return self.left + px * self.pixel_scale, self.bottom + (self.pixel_height - py) * self.pixel_scale
+        return (
+            self.origin_x + (horizontal - self.contour_min_x) * mm,
+            self.origin_y + (value - self.minimum_elevation) / self.elevation_span * self.shown_height,
+        )
+
+
+@dataclass(frozen=True)
 class CalculatedSheetPlan:
     sheet_id: str
     source_sheet_id: str
@@ -149,6 +188,105 @@ def _section_schedule_height(project: ProjectInput, scenario: ScenarioResult) ->
     return _canvas_table_height(rows, widths, _font(), 5.2)
 
 
+def _section_elevations(project: ProjectInput, scenario: ScenarioResult) -> list[float]:
+    elevations = [0.0, project.parapet_m - project.pit_bottom_m]
+    for placement in scenario.placements:
+        elevations.extend([
+            placement.required_hook_height_m,
+            placement.jib_level_m or 0.0,
+            placement.accepted_crane_height_m or 0.0,
+            placement.max_free_standing_height_m or 0.0,
+            *placement.tie_in_levels_m,
+        ])
+    elevations.extend(point[1] for point in project.section_building_contour)
+    return elevations
+
+
+def section_transform_contract(
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    page_size: tuple[float, float],
+) -> SectionTransformContract:
+    """Build the one transform used by both section preflight and renderer."""
+
+    from pathlib import Path
+
+    width, height = page_size
+    left, bottom = 22 * mm, 48 * mm
+    draw_w, draw_h = width - 29 * mm, height - 68 * mm
+    source = Path(project.source_section_pdf) if project.source_section_pdf else None
+    calibrated = bool(source and source.exists() and project.section_m_per_pixel > 0)
+    elevations = _section_elevations(project, scenario)
+    minimum, maximum = min(elevations), max(elevations)
+    span = max(1.0, maximum - minimum)
+    contour_min_x = min((point[0] for point in project.section_building_contour), default=0.0)
+    if calibrated:
+        from pypdf import PdfReader
+
+        page = PdfReader(str(source)).pages[0]
+        x0, y0, x1, y1 = project.section_crop_box
+        pixel_w = float(page.mediabox.width) * project.section_render_scale * (x1 - x0)
+        pixel_h = float(page.mediabox.height) * project.section_render_scale * (y1 - y0)
+        scale = min(draw_w / pixel_w, draw_h / pixel_h)
+        shown_w, shown_h = pixel_w * scale, pixel_h * scale
+        return SectionTransformContract(
+            True,
+            left + (draw_w - shown_w) / 2,
+            bottom + (draw_h - shown_h) / 2,
+            shown_w,
+            shown_h,
+            scale,
+            pixel_h,
+            project.section_origin_x_px,
+            project.section_origin_y_px,
+            project.section_axis_dx,
+            project.section_axis_dy,
+            project.section_m_per_pixel,
+            minimum,
+            span,
+            contour_min_x,
+        )
+    left_crane_extent = 0.0
+    if project.section_building_contour:
+        left_crane_extent = max(
+            (
+                distance_to_polygon((placement.x, placement.y), project.site.building)
+                for index, placement in enumerate(scenario.placements)
+                if index % 2 == 0
+            ),
+            default=0.0,
+        )
+    return SectionTransformContract(
+        False,
+        left,
+        bottom,
+        draw_w,
+        draw_h,
+        1.0,
+        draw_h,
+        22 * mm + 70 * mm + left_crane_extent * mm,
+        35 * mm,
+        0.0,
+        -1.0,
+        1.0,
+        minimum,
+        span,
+        contour_min_x,
+    )
+
+
+def _section_transform_fits(
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    sheet_format: SheetFormat,
+) -> bool:
+    contract = section_transform_contract(project, scenario, sheet_format.page_size)
+    points = [contract.height_point(value) for value in _section_elevations(project, scenario)]
+    points.extend(contract.point(point) for point in project.section_building_contour)
+    width, height = sheet_format.page_size
+    return all(7 * mm <= x <= width - 7 * mm and 20 * mm <= y <= height - 20 * mm for x, y in points)
+
+
 def choose_sheet_format(
     bounds: tuple[float, float, float, float],
     min_text_mm: float,
@@ -260,16 +398,7 @@ def _format_for_kind(
         )
         return choose_sheet_format(required, 2.5)
     if kind == "vertical_section":
-        elevations = [project.parapet_m - project.pit_bottom_m, 1.0]
-        for placement in scenario.placements:
-            elevations.extend(
-                (
-                    placement.required_hook_height_m,
-                    placement.jib_level_m or 0.0,
-                    placement.accepted_crane_height_m or 0.0,
-                    *(placement.tie_in_levels_m or ()),
-                )
-            )
+        elevations = _section_elevations(project, scenario)
         contour = tuple(project.section_building_contour or ())
         left_crane_extent_m = 0.0
         right_crane_extent_m = 0.0
@@ -295,7 +424,12 @@ def _format_for_kind(
         )
         table_height_mm = _section_schedule_height(project, scenario) / mm + 40.0
         required = (0.0, 0.0, required_width, max(180.0, elevation_span_m * 5.0, table_height_mm))
-        return choose_sheet_format(required, 2.5)
+        minimum = choose_sheet_format(required, 2.5)
+        minimum_index = next(index for index, item in enumerate(_FORMATS) if item.name == minimum.name)
+        for candidate in _FORMATS[minimum_index:]:
+            if _section_transform_fits(project, scenario, candidate):
+                return candidate
+        raise ValueError("Расчётная схема разреза не помещается на A1 в принятой системе координат")
     return _FORMATS[0]
 
 
