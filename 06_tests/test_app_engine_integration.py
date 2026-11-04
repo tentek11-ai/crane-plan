@@ -217,15 +217,20 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.report_path_var = FakeBooleanVar("")
         app.status = FakeBooleanVar("")
         events = []
-        with __import__("tempfile").TemporaryDirectory() as tmp:
+        save_errors = []
+        test_temp_root = ROOT / "tmp" / "test-temp"
+        test_temp_root.mkdir(parents=True, exist_ok=True)
+        with __import__("tempfile").TemporaryDirectory(dir=test_temp_root) as tmp:
             app.project_root = Path(tmp)
             with (
                 patch.object(app_module, "save_project") as save_project_mock,
                 patch.object(app_module, "generate_report", side_effect=lambda path, *_args, **_kwargs: events.append("report") or path) as report_mock,
                 patch.object(app_module, "save_protocol_atomic", side_effect=lambda *_args, **_kwargs: events.append("protocol")) as protocol_mock,
                 patch.object(app_module.messagebox, "showinfo"),
+                patch.object(app_module.messagebox, "showerror", side_effect=lambda title, text: save_errors.append((title, text))),
             ):
                 app.save_and_report()
+        self.assertEqual(save_errors, [])
         saved_scenarios = save_project_mock.call_args.args[2]
         self.assertEqual(len(saved_scenarios), 2)
         self.assertEqual(save_project_mock.call_args.kwargs["selected_scenario_index"], 1)
