@@ -1,0 +1,260 @@
+import tempfile
+import unittest
+from pathlib import Path
+import sys
+
+
+ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT / "05_src"))
+
+from pypdf import PdfReader  # noqa: E402
+from reportlab.pdfgen.canvas import Canvas  # noqa: E402
+
+from crane_plan.models import (  # noqa: E402
+    JointCranePlan,
+    Load,
+    Placement,
+    ProjectInput,
+    ScenarioResult,
+    SiteInput,
+    SOZRPlan,
+    SOZRPoint,
+    SOZRRestrictionClass,
+    WorkPoint,
+)
+from crane_plan.pprk_composer import (  # noqa: E402
+    PPRKBundle,
+    PPRKContentsEntry,
+    PPRKDocumentPart,
+    PPRKSheet,
+)
+from crane_plan.pprk_models import ReleaseStatus  # noqa: E402
+from crane_plan.report import generate_report  # noqa: E402
+
+
+def _project():
+    project = ProjectInput(
+        "Жилой дом",
+        "Москва",
+        2026,
+        "",
+        "",
+        -3.0,
+        30.0,
+        SiteInput(
+            [(-45, -35), (45, -35), (45, 35), (-45, 35)],
+            [(-12, -8), (12, -8), (12, 8), (-12, 8)],
+            unloading_zone=[(-35, -5), (-27, -5), (-27, 5), (-35, 5)],
+            storage_zones=[[(-25, -6), (-17, -6), (-17, 6), (-25, 6)]],
+        ),
+        [Load("Опалубка", 1200, 120, 2.4, 1.2, 1.0, lifts=10)],
+        [WorkPoint(0, -5, -1, 0), WorkPoint(5, 0, 20, 0)],
+        organization="ООО Проект",
+        project_code="ППРК-01",
+        floors=12,
+    )
+    return project
+
+
+def _sozr(crane_id, x):
+    point = SOZRPoint(
+        f"{crane_id}-1",
+        x + 18,
+        0,
+        0,
+        18,
+        SOZRRestrictionClass.CONDITIONAL,
+        "zone-1",
+        8,
+        "низ груза выше 11 м",
+    )
+    return SOZRPlan(crane_id, 45, (), (), (point,), (), "SOZR-1.0", x, 0)
+
+
+def _scenario():
+    first = Placement(
+        "cfg-1",
+        "Liebherr 130 EC-B 6",
+        -20,
+        0,
+        [0],
+        42,
+        38,
+        45,
+        jib_level_m=44,
+        max_free_standing_height_m=38,
+        accepted_crane_height_m=63,
+        tie_in_levels_m=[32],
+        tie_in_stage_sections=[5],
+        tie_nearest_floors=[10],
+        required_tie_length_m=12,
+        sozr_plan=_sozr("К1", -20),
+    )
+    second = Placement(
+        "cfg-1",
+        "Liebherr 130 EC-B 6",
+        20,
+        0,
+        [1],
+        42,
+        41,
+        45,
+        jib_level_m=47,
+        accepted_crane_height_m=66,
+        sozr_plan=_sozr("К2", 20),
+    )
+    joint = JointCranePlan(
+        40,
+        5,
+        2,
+        3,
+        2,
+        2,
+        True,
+        300,
+        overlap_polygon=[(-5, -10), (5, -10), (5, 10), (-5, 10)],
+        schedule_stages=["К1 работает", "К2 работает"],
+    )
+    return ScenarioResult("PASS", [first, second], [], [], joint_plan=joint)
+
+
+def _bundle(graphical_ids):
+    service = (
+        ("service.title", "Титульный лист"),
+        ("service.approvals", "Лист согласований"),
+        ("service.familiarization", "Лист регистрации ознакомления"),
+        ("service.contents", "Состав проекта"),
+    )
+    parts = []
+    for page, (part_id, title) in enumerate(service, 1):
+        fields = ()
+        approvals = ()
+        if part_id == "service.title":
+            fields = (("title", "ППРк"), ("object_name", "Жилой дом"), ("object_address", "Москва"))
+        if part_id == "service.approvals":
+            approvals = tuple(("", "", "", "", "") for _ in range(8))
+        parts.append(PPRKDocumentPart(part_id, title, "service", (PPRKSheet(part_id, title, "service", page_number=page, fields=fields, approval_slots=approvals),)))
+    note = PPRKDocumentPart(
+        "section.general",
+        "Общие данные",
+        "note",
+        (PPRKSheet("section.general", "Общие данные", "note", page_number=5, section_id="general"),),
+        rendered_text="Расчётные графические листы приведены далее.",
+    )
+    parts.append(note)
+    for index, sheet_id in enumerate(graphical_ids, 1):
+        target = f"drawing.{sheet_id}"
+        parts.append(PPRKDocumentPart(target, sheet_id, "graphical", (PPRKSheet(target, sheet_id, "graphical", designation=f"ГЧ-{index:02d}"),)))
+    contents = tuple(
+        PPRKContentsEntry(sheet.sheet_id, part.part_id, sheet.title, sheet.designation or str(sheet.page_number or ""), part.kind)
+        for part in parts
+        for sheet in part.sheets
+    )
+    return PPRKBundle(tuple(parts), contents, ("general",), (), (), (), ReleaseStatus.PRELIMINARY, ReleaseStatus.PRELIMINARY, False)
+
+
+class PPRKSheetTests(unittest.TestCase):
+    def test_choose_sheet_format_uses_smallest_standard_that_preserves_extents(self):
+        from crane_plan.pprk_sheets import choose_sheet_format
+
+        self.assertEqual(choose_sheet_format((0, 0, 350, 210), 2.5).name, "A3")
+        self.assertEqual(choose_sheet_format((0, 0, 500, 330), 2.5).name, "A2")
+        self.assertEqual(choose_sheet_format((0, 0, 760, 480), 2.5).name, "A1")
+        with self.assertRaises(ValueError):
+            choose_sheet_format((0, 0, 900, 600), 2.5)
+        with self.assertRaises(ValueError):
+            choose_sheet_format((0, 0, 10, 10), 1.0)
+
+    def test_planner_preserves_bundle_order_and_splits_different_zero_stages(self):
+        from crane_plan.pprk_sheets import calculated_sheet_page_map, plan_calculated_sheets
+
+        bundle = _bundle(("SITE_PLAN", "SOZR_PLAN", "VERTICAL_SECTION", "JOINT_WORK_PLAN"))
+        plans = plan_calculated_sheets(bundle, _project(), _scenario())
+
+        self.assertEqual([plan.source_sheet_id for plan in plans[:2]], ["drawing.SITE_PLAN"] * 2)
+        self.assertEqual([plan.stage for plan in plans[:2]], ["below_zero", "above_zero"])
+        self.assertEqual([plan.designation for plan in plans[:2]], ["ГЧ-01.1", "ГЧ-01.2"])
+        self.assertLess(
+            next(index for index, plan in enumerate(plans) if plan.source_sheet_id == "drawing.SOZR_PLAN"),
+            next(index for index, plan in enumerate(plans) if plan.source_sheet_id == "drawing.VERTICAL_SECTION"),
+        )
+        self.assertEqual(sum(plan.render_kind == "sozr" for plan in plans), 2)
+        self.assertEqual(plans[-1].source_sheet_id, "drawing.JOINT_WORK_PLAN")
+        page_map = calculated_sheet_page_map(plans, 24)
+        self.assertEqual(page_map["drawing.SITE_PLAN"], 24)
+        self.assertEqual(page_map["drawing.SITE_PLAN.2"], 25)
+
+    def test_draw_calculated_plan_and_section_reuse_existing_geometry_with_stage_labels(self):
+        from crane_plan.pprk_sheets import CalculatedSheetRenderContext, draw_calculated_sheet, plan_calculated_sheets
+
+        project = _project(); scenario = _scenario()
+        plans = plan_calculated_sheets(_bundle(("SITE_PLAN", "VERTICAL_SECTION")), project, scenario)
+        render_context = CalculatedSheetRenderContext(project, scenario)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sheets.pdf"
+            canvas = Canvas(str(path), pagesize=plans[0].sheet_format.page_size)
+            draw_calculated_sheet(canvas, plans[0], render_context)
+            section = next(
+                plan
+                for plan in plans
+                if plan.render_kind == "vertical_section" and plan.stage == "above_zero"
+            )
+            canvas.setPageSize(section.sheet_format.page_size)
+            draw_calculated_sheet(canvas, section, render_context)
+            canvas.save()
+            reader = PdfReader(str(path))
+            texts = [page.extract_text() for page in reader.pages]
+
+        self.assertEqual(len(texts), 2)
+        self.assertIn("СТРОЙГЕНПЛАН", texts[0])
+        self.assertIn("НИЖЕ 0,000", texts[0])
+        self.assertIn("ВЫСОТНАЯ ПРИВЯЗКА", texts[1])
+        self.assertIn("П1", texts[1])
+
+    def test_bundle_report_appends_graphical_sheets_in_bundle_order_and_mixed_sizes(self):
+        project = _project(); scenario = _scenario()
+        bundle = _bundle(("SITE_PLAN", "SOZR_PLAN", "VERTICAL_SECTION", "JOINT_WORK_PLAN", "JOINT_WORK_SCHEDULE"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "full.pdf"
+            generate_report(path, project, [scenario], bundle=bundle)
+            reader = PdfReader(str(path))
+            texts = [page.extract_text() or "" for page in reader.pages]
+            sizes = [(float(page.mediabox.width), float(page.mediabox.height)) for page in reader.pages]
+
+        plan_index = next(index for index, text in enumerate(texts) if "СТРОЙГЕНПЛАН" in text)
+        sozr_index = next(index for index, text in enumerate(texts) if "СОЗР" in text)
+        section_index = next(index for index, text in enumerate(texts) if "ВЫСОТНАЯ ПРИВЯЗКА" in text)
+        joint_index = next(index for index, text in enumerate(texts) if "СХЕМА СОВМЕСТНОЙ РАБОТЫ" in text)
+        schedule_index = next(index for index, text in enumerate(texts) if "ГРАФИК СОВМЕСТНОЙ РАБОТЫ" in text)
+        self.assertLess(plan_index, sozr_index)
+        self.assertLess(sozr_index, section_index)
+        self.assertLess(section_index, joint_index)
+        self.assertLess(joint_index, schedule_index)
+        self.assertNotEqual(sizes[0], sizes[plan_index])
+
+    def test_route_plan_has_its_own_heading_and_keeps_sozr_point_table(self):
+        from crane_plan.pprk_sheets import CalculatedSheetRenderContext, draw_calculated_sheet, plan_calculated_sheets
+
+        project = _project(); scenario = _scenario()
+        route = plan_calculated_sheets(_bundle(("ROUTE_PLAN",)), project, scenario)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "route.pdf"
+            canvas = Canvas(str(path), pagesize=route.sheet_format.page_size)
+            draw_calculated_sheet(canvas, route, CalculatedSheetRenderContext(project, scenario))
+            canvas.save()
+            text = PdfReader(str(path)).pages[0].extract_text()
+
+        self.assertIn("МАРШРУТЫ ПОДАЧИ", text)
+        self.assertIn("К1-1", text)
+
+    def test_planner_fails_closed_when_required_scale_cannot_preserve_readability_on_a1(self):
+        from crane_plan.pprk_sheets import plan_calculated_sheets
+
+        project = _project()
+        project.site.boundary = [(-100, -80), (100, -80), (100, 80), (-100, 80)]
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("SITE_PLAN",)), project, _scenario())
+
+
+if __name__ == "__main__":
+    unittest.main()

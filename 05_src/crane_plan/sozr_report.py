@@ -89,11 +89,19 @@ def _polygon(canvas, points, transform, color, fill=False, dash=None) -> None:
     canvas.setDash()
 
 
-def draw_sozr_sheet(canvas, project: ProjectInput, placement: Placement, sozr_plan: SOZRPlan, sheet_number: int) -> None:
+def draw_sozr_sheet(
+    canvas,
+    project: ProjectInput,
+    placement: Placement,
+    sozr_plan: SOZRPlan,
+    sheet_number: int | str,
+    *,
+    title_prefix: str = "СОЗР",
+) -> None:
     font = _font(); width, height = canvas._pagesize
     canvas.saveState()
     canvas.setFont(font, 14); canvas.setFillColor(colors.HexColor("#17365D"))
-    canvas.drawString(20*mm, height-14*mm, f"СОЗР. {sozr_plan.crane_id} {placement.model}. Координаты точек ограничения")
+    canvas.drawString(20*mm, height-14*mm, f"{title_prefix}. {sozr_plan.crane_id} {placement.model}. Координаты точек ограничения")
     all_points=[(sozr_plan.crane_x-sozr_plan.technical_radius_m,sozr_plan.crane_y-sozr_plan.technical_radius_m),(sozr_plan.crane_x+sozr_plan.technical_radius_m,sozr_plan.crane_y+sozr_plan.technical_radius_m)]
     for contour in sozr_plan.permanent_contours+sozr_plan.conditional_contours: all_points.extend(contour.points)
     for route in sozr_plan.critical_routes: all_points.extend(waypoint.point for waypoint in route.waypoints)

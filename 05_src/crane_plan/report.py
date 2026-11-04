@@ -226,9 +226,10 @@ def _merge_vector_background(overlay_page, source: Path, left: float, bottom: fl
     return result
 
 
-def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int, draw_source: bool = True) -> None:
-    font=_font(); width,height=landscape(A4); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
-    canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. Вариант {number}: расположение башенных кранов")
+def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str, draw_source: bool = True, stage_label: str = "") -> None:
+    font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    stage_suffix=f". {stage_label}" if stage_label else ""
+    canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. Вариант {number}: расположение башенных кранов{stage_suffix}")
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm; transform=None
     source=Path(project.source_plan_pdf) if project.source_plan_pdf else None
     if source and source.exists() and project.plan_m_per_pixel>0:
@@ -257,7 +258,14 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
             canvas.setDash(5,3); _draw_polygon(canvas,offset_polygon(project.site.building,max(offsets)),transform,colors.HexColor("#D00000"),None,1.0); canvas.setDash()
     except NormativeInputError:
         pass
-    for index,wp in enumerate(project.work_points,1):
+    visible_work_points = [
+        (index, wp)
+        for index, wp in enumerate(project.work_points, 1)
+        if not stage_label
+        or ("ВЫШЕ" in stage_label and wp.level_m > 0)
+        or ("НИЖЕ" in stage_label and wp.level_m <= 0)
+    ]
+    for index,wp in visible_work_points:
         x,y=transform(wp.point); canvas.setFillColor(colors.HexColor("#009E73")); canvas.rect(x-1.5*mm,y-1.5*mm,3*mm,3*mm,stroke=0,fill=1)
         canvas.setFont(font,7); canvas.drawString(x+2*mm,y+2*mm,f"ТПГ-{index}")
     crane_colors=[colors.HexColor("#004C99"),colors.HexColor("#C05000")]
@@ -290,9 +298,10 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
     _sheet_frame(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number)); canvas.restoreState(); canvas.showPage()
 
 
-def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int, draw_source: bool = True) -> None:
-    font=_font(); width,height=landscape(A3); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
-    canvas.drawString(22*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. Вариант {number}")
+def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str, draw_source: bool = True, stage_label: str = "") -> None:
+    font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    stage_suffix=f". {stage_label}" if stage_label else ""
+    canvas.drawString(22*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. Вариант {number}{stage_suffix}")
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm
     source=Path(project.source_section_pdf) if project.source_section_pdf else None
     calibrated=bool(source and source.exists() and project.section_m_per_pixel>0)
@@ -703,6 +712,34 @@ def generate_report(
         if selected_pages is not None:
             raise ValueError("Состав и порядок bundle-ППРк фиксированы; выбор отдельных листов недопустим")
         render_pprk_text_report(path, bundle, author=project.author or "")
+        if scenarios and any(part.kind == "graphical" for part in bundle.parts):
+            from pypdf import PdfReader, PdfWriter
+            from .pprk_sheets import (
+                CalculatedSheetRenderContext,
+                draw_calculated_sheet,
+                plan_calculated_sheets,
+            )
+
+            scenario = scenarios[0]
+            plans = plan_calculated_sheets(bundle, project, scenario)
+            writer = PdfWriter()
+            for page in PdfReader(str(path)).pages:
+                writer.add_page(page)
+            render_context = CalculatedSheetRenderContext(project, scenario)
+            for plan in plans:
+                packet = io.BytesIO()
+                sheet_canvas = Canvas(packet, pagesize=plan.sheet_format.page_size)
+                draw_calculated_sheet(sheet_canvas, plan, render_context)
+                sheet_canvas.save()
+                packet.seek(0)
+                generated = PdfReader(packet)
+                if len(generated.pages) != 1:
+                    raise ValueError(f"Лист {plan.sheet_id} должен формировать ровно одну страницу")
+                writer.add_page(generated.pages[0])
+            temporary = path.with_suffix(".calculated.tmp.pdf")
+            with temporary.open("wb") as stream:
+                writer.write(stream)
+            temporary.replace(path)
         if document_status:
             _apply_document_status(path, document_status)
         return path
