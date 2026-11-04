@@ -171,7 +171,7 @@ def _fixture():
         IntegrationStatus.VERIFIED,
         True,
         (),
-        SimpleNamespace(verification=protocol.verification),
+        SimpleNamespace(verification=protocol.verification, protocol=protocol),
         protocol,
     )
     return project, scenario, verification

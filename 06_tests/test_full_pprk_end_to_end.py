@@ -4,7 +4,8 @@ Run directly to retain PDF/PNGs/contact sheets under ignored tmp/task11-evidence
 No reference PDF, network, synthetic protocol, engine or PDF mocks are used.
 """
 from pathlib import Path
-from dataclasses import replace
+from dataclasses import replace, fields, is_dataclass
+from enum import Enum
 from copy import deepcopy
 import io
 import hashlib
@@ -220,6 +221,101 @@ class SectorArcRegressionTests(unittest.TestCase):
 
 
 class GuiReleaseRegressionTests(unittest.TestCase):
+    def test_gui_rejects_foreign_scenario_protocol_without_writing_existing_files(self):
+        from crane_plan.project_io import create_project_folder
+        (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:
+            directory = Path(tmp)
+            project, scenario = build_fixture(directory)
+            first = verify(project, scenario)
+            second = verify_scenario_v21(project, scenario, CATALOG, scenario_index=1,
+                run_id="E2E-OTHER-SCENARIO", created_at="2026-11-04T12:00:00+03:00")
+            self.assertEqual(first.scenario_index, 0)
+            self.assertEqual(second.scenario_index, 1)
+            self.assertEqual(second.engine_result.verification.status, VerificationStatus.VALID)
+            folder = create_project_folder(directory / "gui-projects", project)
+            for name, data in (("reports/ППРк_предварительный.pdf", b"previous-pdf"),
+                               ("reports/calculation_protocol_v21.json", b"previous-protocol"),
+                               ("project.json", b"previous-project"),
+                               ("revisions/prior.json", b"previous-revision")):
+                (folder / name).write_bytes(data)
+            before = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            with self.assertRaisesRegex(AssertionError, "каноническ"):
+                save_via_gui(project, scenario, replace(first, protocol=second.protocol), directory)
+            after = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            self.assertEqual(after, before)
+
+    def test_save_guard_compares_every_serialized_field_and_rejects_nested_changes(self):
+        from crane_plan.engine.protocol import canonical_json, CalculationProtocolV3
+        from crane_plan.pprk_release_workflow import require_saveable_release
+        (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:
+            project, scenario = build_fixture(Path(tmp))
+            verified = verify(project, scenario)
+            view = prepare_release(project, scenario, verified)
+            payload = json.loads(canonical_json(verified.protocol))
+            def mutate(value):
+                if isinstance(value, dict):
+                    changed = deepcopy(value)
+                    key = next(iter(changed))
+                    changed[key] = mutate(changed[key])
+                    return changed
+                if isinstance(value, list):
+                    return [mutate(value[0]), *value[1:]] if value else ["mutated"]
+                if isinstance(value, str):
+                    return value + "-mutated"
+                if isinstance(value, (int, float)):
+                    return value + 1
+                return "mutated"
+            # Keep self-reported input/result hashes intact for nested changes.
+            # Full canonical content must be checked rather than these two fields.
+            for field in fields(verified.protocol):
+                with self.subTest(field=field.name):
+                    changed = deepcopy(payload)
+                    changed[field.name] = mutate(changed[field.name])
+                    protocol = CalculationProtocolV3(**changed)
+                    with self.assertRaisesRegex(ValueError, "каноническ"):
+                        require_saveable_release(view, replace(verified, protocol=protocol))
+            for field, replacement in (("load_kg", 9999), ("crane_id", "FOREIGN-CRANE")):
+                with self.subTest(nested_field=field):
+                    changed = deepcopy(payload)
+                    if field == "load_kg":
+                        changed["project"]["operations"][0]["load"][field] = replacement
+                    else:
+                        changed["solution"]["stages"][0]["placements"][0]["id"] = replacement
+                    self.assertEqual(changed["input_sha256"], payload["input_sha256"])
+                    self.assertEqual(changed["result_sha256"], payload["result_sha256"])
+                    with self.assertRaisesRegex(ValueError, "каноническ"):
+                        require_saveable_release(view, replace(verified, protocol=CalculationProtocolV3(**changed)))
+            with self.assertRaisesRegex(ValueError, "каноническ"):
+                require_saveable_release(view, replace(verified, engine_result=replace(verified.engine_result, protocol=None)))
+
+    def test_canonical_equivalent_deserialized_protocol_can_be_saved(self):
+        from crane_plan.engine.protocol import canonical_json
+        (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:
+            directory = Path(tmp)
+            project, scenario = build_fixture(directory)
+            verified = verify(project, scenario)
+            def restore(original, value):
+                if is_dataclass(original):
+                    return replace(original, **{f.name: restore(getattr(original, f.name), value[f.name]) for f in fields(original)})
+                if isinstance(original, Enum):
+                    return type(original)(value)
+                if isinstance(original, (tuple, list)):
+                    return type(original)(restore(old, new) for old, new in zip(original, value))
+                if isinstance(original, dict):
+                    return {key: restore(original[key], item) for key, item in value.items()}
+                return value
+            restored = restore(verified.protocol, json.loads(canonical_json(verified.protocol)))
+            self.assertIsNot(restored, verified.protocol)
+            self.assertIsNot(restored.project, verified.protocol.project)
+            self.assertEqual(canonical_json(restored), canonical_json(verified.protocol))
+            path = save_via_gui(project, scenario, replace(verified, protocol=restored), directory)
+            saved = json.loads((path.parent / "calculation_protocol_v21.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved, json.loads(canonical_json(restored)))
+            self.assertIn("предварительная автоматизированная редакция", PdfReader(path).pages[0].extract_text())
+
     def test_public_gui_saves_preliminary_tie_scenario_with_warning_and_protocol(self):
         (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:

@@ -146,6 +146,18 @@ def require_saveable_release(release, verification):
         raise ValueError("Вариант отклонён независимой проверкой и не может быть сохранён как ППРк.")
     if verification.protocol is None:
         raise ValueError("Для сохранения выполните расчёт с протоколом проверки; экспертный вариант без протокола недоступен.")
+    canonical_protocol = getattr(verification.engine_result, "protocol", None)
+    try:
+        # Reuse the full canonical serializer used by release fingerprints.
+        # Input/result hash fields alone omit metadata and can survive a nested
+        # mutation. Compare every serialized value, without object identity.
+        matches_canonical = (canonical_protocol is not None and
+                             scenario_render_snapshot(verification.protocol) ==
+                             scenario_render_snapshot(canonical_protocol))
+    except (TypeError, ValueError):
+        matches_canonical = False
+    if not matches_canonical:
+        raise ValueError("Сохраняемый протокол не соответствует каноническому протоколу выбранного расчёта. Выполните расчёт повторно.")
     expert_draft = (verification.status == IntegrationStatus.EXPERT_REVIEW_REQUIRED
                     and release.bundle.requested_status == ReleaseStatus.PRELIMINARY and report is not None)
     if not verification.release_allowed and not expert_draft:
