@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
+import re
 from typing import Any, Mapping
 
 from .engine.integration import ScenarioVerificationV21
@@ -101,6 +102,9 @@ def build_pprk_context(
     traces: list[PPRKValueTrace] = []
     issues: list[CompletenessIssue] = []
 
+    def require(code: str, message: str, field_id: str) -> None:
+        issues.append(CompletenessIssue(code, message, True, field_id))
+
     def add(
         field_id: str,
         value: object,
@@ -137,13 +141,27 @@ def build_pprk_context(
     add("project.floors", project.floors, "count", "ProjectInput.floors", "User-entered floor count", "PROJECT-SCHEMA-4", verified=True)
     add("site.storage_zone_count", len(project.site.storage_zones), "count", "ProjectInput.site.storage_zones", "Count of user-drawn storage polygons", "PROJECT-SCHEMA-4", verified=True)
 
-    active_loads = [load for load in project.loads if load.active]
-    for load_index, load in enumerate(active_loads, start=1):
-        load_source = f"ProjectInput.loads[{load_index - 1}]"
-        add("load.mass_kg", load.load_kg, "kg", load_source, "User-confirmed active load mass", "PROJECT-SCHEMA-4", operation_id=f"LOAD-{load_index}", verified=project.loads_verified)
-        add("load.rigging_kg", load.rigging_kg, "kg", load_source, "User-confirmed rigging mass", "PROJECT-SCHEMA-4", operation_id=f"LOAD-{load_index}", verified=project.loads_verified)
-        add("load.length_m", load.length_m, "m", load_source, "User-confirmed load geometry", "PROJECT-SCHEMA-4", operation_id=f"LOAD-{load_index}", verified=project.loads_verified)
-        add("load.lift_count", load.lifts, "count", load_source, "User-entered active lift count", "PROJECT-SCHEMA-4", operation_id=f"LOAD-{load_index}", verified=project.loads_verified)
+    operation_ids_by_load: dict[int, list[str]] = {}
+    protocol_project = getattr(protocol, "project", None)
+    for operation in getattr(protocol_project, "operations", ()) or ():
+        load_identifier = str(getattr(getattr(operation, "load", None), "id", ""))
+        match = re.search(r"L(\d+)$", load_identifier) or re.search(r"-L(\d+)$", str(getattr(operation, "id", "")))
+        if match:
+            operation_ids_by_load.setdefault(int(match.group(1)) - 1, []).append(str(operation.id))
+
+    active_load_rows = [(index, load) for index, load in enumerate(project.loads) if load.active]
+    active_loads = [load for _, load in active_load_rows]
+    for original_index, load in active_load_rows:
+        load_source = f"ProjectInput.loads[{original_index}]"
+        related_operations = tuple(operation_ids_by_load.get(original_index, ()))
+        if not related_operations:
+            require("PPRK_LOAD_OPERATION_REQUIRED", f"Груз «{load.name}» не связан с проверенной операцией.", f"loads[{original_index}]")
+            related_operations = ("",)
+        for operation_id in related_operations:
+            add("load.mass_kg", load.load_kg, "kg", load_source, "User-confirmed active load mass", "PROJECT-SCHEMA-4", operation_id=operation_id, verified=project.loads_verified)
+            add("load.rigging_kg", load.rigging_kg, "kg", load_source, "User-confirmed rigging mass", "PROJECT-SCHEMA-4", operation_id=operation_id, verified=project.loads_verified)
+            add("load.length_m", load.length_m, "m", load_source, "User-confirmed load geometry", "PROJECT-SCHEMA-4", operation_id=operation_id, verified=project.loads_verified)
+            add("load.lift_count", load.lifts, "count", load_source, "User-entered active lift count", "PROJECT-SCHEMA-4", operation_id=operation_id, verified=project.loads_verified)
 
     crane_ids = tuple(placement.crane_id for placement in scenario.placements)
     for placement_index, placement in enumerate(scenario.placements):
@@ -152,6 +170,7 @@ def build_pprk_context(
         for field_id, value, unit, rule in (
             ("crane.x_m", placement.x, "m", "Selected crane base coordinate"),
             ("crane.y_m", placement.y, "m", "Selected crane base coordinate"),
+            ("crane.max_radius_m", placement.max_radius_m, "m", "Accepted scenario maximum working radius"),
             ("crane.jib_length_m", placement.jib_length_m, "m", "Accepted catalog jib configuration"),
             ("crane.required_hook_height_m", placement.required_hook_height_m, "m", "Accepted scenario hook-height requirement"),
             ("crane.max_free_standing_height_m", placement.max_free_standing_height_m, "m", "Accepted catalog free-standing height"),
@@ -160,13 +179,36 @@ def build_pprk_context(
             ("crane.required_tie_length_m", placement.required_tie_length_m, "m", "Accepted preliminary tie geometry"),
         ):
             add(field_id, value, unit, source, rule, crane_id=crane_id)
+        for field_id, value, unit, rule in (
+            ("crane.jib_level_m", placement.jib_level_m, "m", "Accepted bottom elevation of jib"),
+            ("crane.allowed_sector_start_deg", placement.allowed_sector_start_deg, "deg", "Accepted working sector start"),
+            ("crane.allowed_sector_end_deg", placement.allowed_sector_end_deg, "deg", "Accepted working sector end"),
+            ("crane.tower_exclusion_start_deg", placement.tower_exclusion_start_deg, "deg", "Accepted tower-protection sector start"),
+            ("crane.tower_exclusion_end_deg", placement.tower_exclusion_end_deg, "deg", "Accepted tower-protection sector end"),
+        ):
+            if value is not None:
+                add(field_id, value, unit, source, rule, crane_id=crane_id)
+        for radial_index, radial_limit in enumerate(placement.radial_limits_m):
+            for component_index, value in enumerate(radial_limit):
+                add("crane.radial_limit_m", value, "m", f"{source}.radial_limits_m[{radial_index}][{component_index}]", "Accepted radial operating limit", crane_id=crane_id)
+        for coverage_field, indexes in (
+            ("coverage.work_point_index", placement.assigned_work_points),
+            ("coverage.contour_point_index", placement.assigned_contour_points),
+            ("coverage.logistics_zone_index", placement.assigned_logistics_zones),
+        ):
+            for index in indexes:
+                add(coverage_field, index, "index", source, "Accepted scenario coverage assignment", crane_id=crane_id)
+        if not placement.assigned_work_points:
+            require("PPRK_COVERAGE_REQUIRED", f"Кран {crane_id} не имеет подтвержденных точек подачи.", f"placements/{crane_id}/coverage")
         for tie_index, level in enumerate(placement.tie_in_levels_m):
             add("crane.tie_level_m", level, "m", f"{source}.tie_in_levels_m[{tie_index}]", "Accepted preliminary tie level", crane_id=crane_id)
         for tie_index, section_count in enumerate(placement.tie_in_stage_sections):
             add("crane.tie_stage_sections", section_count, "count", f"{source}.tie_in_stage_sections[{tie_index}]", "Accepted tower sections at tie stage", crane_id=crane_id)
 
         sozr = placement.sozr_plan
-        if sozr is not None:
+        if sozr is None:
+            require("PPRK_SOZR_REQUIRED", f"Для крана {crane_id} отсутствует схема СОЗР.", f"placements/{crane_id}/sozr")
+        else:
             add("sozr.technical_radius_m", sozr.technical_radius_m, "m", f"{source}.sozr_plan", "Accepted SOZR technical radius", sozr.algorithm_version, crane_id=crane_id)
             for point_index, point in enumerate(sozr.points):
                 point_source = f"{source}.sozr_plan.points[{point_index}]"
@@ -178,6 +220,23 @@ def build_pprk_context(
                     ("sozr.point.zone_height_m", point.zone_height_m, "m"),
                 ):
                     add(field_id, value, unit, point_source, "Accepted SOZR constraint point", sozr.algorithm_version, operation_id=point.label, crane_id=crane_id)
+            for contour_kind, contours in (
+                ("permanent", sozr.permanent_contours),
+                ("conditional", sozr.conditional_contours),
+            ):
+                for contour_index, contour in enumerate(contours):
+                    contour_source = f"{source}.sozr_plan.{contour_kind}_contours[{contour_index}]"
+                    for point_index, (x_m, y_m) in enumerate(contour.points):
+                        add(f"sozr.{contour_kind}_contour.x_m", x_m, "m", f"{contour_source}.points[{point_index}]", "Accepted SOZR contour coordinate", sozr.algorithm_version, operation_id=contour.zone_id, crane_id=crane_id)
+                        add(f"sozr.{contour_kind}_contour.y_m", y_m, "m", f"{contour_source}.points[{point_index}]", "Accepted SOZR contour coordinate", sozr.algorithm_version, operation_id=contour.zone_id, crane_id=crane_id)
+                    add(f"sozr.{contour_kind}_contour.zone_height_m", contour.zone_height_m, "m", contour_source, "Accepted SOZR obstacle height", sozr.algorithm_version, operation_id=contour.zone_id, crane_id=crane_id)
+            for contour_index, contour in enumerate(sozr.admissible_contours):
+                for point_index, (x_m, y_m) in enumerate(contour):
+                    contour_source = f"{source}.sozr_plan.admissible_contours[{contour_index}][{point_index}]"
+                    add("sozr.admissible_contour.x_m", x_m, "m", contour_source, "Accepted admissible-area contour coordinate", sozr.algorithm_version, crane_id=crane_id)
+                    add("sozr.admissible_contour.y_m", y_m, "m", contour_source, "Accepted admissible-area contour coordinate", sozr.algorithm_version, crane_id=crane_id)
+            if not sozr.admissible_contours:
+                require("PPRK_ADMISSIBLE_AREA_REQUIRED", f"Для крана {crane_id} отсутствует контур допустимой области.", f"placements/{crane_id}/admissible_area")
 
     for zone_index, zone in enumerate(project.site.restricted_zones):
         source = "; ".join(zone.source_refs) or f"ProjectInput.site.restricted_zones[{zone_index}]"
@@ -194,6 +253,57 @@ def build_pprk_context(
             add("route.waypoint.x_m", waypoint.x, "m", waypoint_source, "Accepted route waypoint", operation_id=route.operation_id)
             add("route.waypoint.y_m", waypoint.y, "m", waypoint_source, "Accepted route waypoint", operation_id=route.operation_id)
             add("route.waypoint.hook_height_m", waypoint.hook_height_m, "m", waypoint_source, "Accepted route waypoint hook height", operation_id=route.operation_id)
+        for alternative_index, alternative in enumerate(route.alternatives):
+            alternative_source = f"{route_source}.alternatives[{alternative_index}]"
+            add("route.alternative.min_clearance_m", alternative.min_clearance_m, "m", alternative_source, "Accepted route-alternative clearance", operation_id=route.operation_id)
+            add("route.alternative.path_length_m", alternative.path_length_m, "m", alternative_source, "Accepted route-alternative length", operation_id=route.operation_id)
+
+    # The protocol route carries the canonical operation/placement identities;
+    # legacy scenario routes may retain older logistics labels.
+    protocol_solution = getattr(protocol, "solution", None)
+    for route_index, route in enumerate(getattr(protocol_solution, "operation_routes", ()) or ()):
+        operation_id = str(route.operation_id)
+        if operation_id in route_operation_ids:
+            continue
+        route_operation_ids.append(operation_id)
+        route_source = f"CalculationProtocol.solution.operation_routes[{route_index}]"
+        crane_id = str(getattr(route, "placement_id", ""))
+        add("route.transport_hook_height_m", route.transport_hook_height_m, "m", route_source, "Verified protocol route transport height", operation_id=operation_id, crane_id=crane_id)
+        for waypoint_index, waypoint in enumerate(route.waypoints):
+            waypoint_source = f"{route_source}.waypoints[{waypoint_index}]"
+            add("route.waypoint.x_m", waypoint.x_m, "m", waypoint_source, "Verified protocol route waypoint", operation_id=operation_id, crane_id=crane_id)
+            add("route.waypoint.y_m", waypoint.y_m, "m", waypoint_source, "Verified protocol route waypoint", operation_id=operation_id, crane_id=crane_id)
+            add("route.waypoint.hook_height_m", waypoint.hook_height_m, "m", waypoint_source, "Verified protocol route waypoint hook height", operation_id=operation_id, crane_id=crane_id)
+
+    if scenario.joint_plan is not None:
+        joint = scenario.joint_plan
+        joint_source = "ScenarioResult.joint_plan"
+        for field_id, value, unit, rule in (
+            ("joint.axis_distance_m", joint.axis_distance_m, "m", "Accepted distance between crane axes"),
+            ("joint.working_horizontal_clearance_m", joint.working_horizontal_clearance_m, "m", "Accepted working clearance"),
+            ("joint.parking_horizontal_clearance_m", joint.parking_horizontal_clearance_m, "m", "Accepted parking clearance"),
+            ("joint.vertical_separation_m", joint.vertical_separation_m, "m", "Accepted vertical separation"),
+            ("joint.higher_crane_index", joint.higher_crane_index, "index", "Accepted higher-crane assignment"),
+            ("joint.priority_crane_index", joint.priority_crane_index, "index", "Accepted priority assignment"),
+            ("joint.overlap_area_m2", joint.overlap_area_m2, "m2", "Accepted overlap area"),
+            ("joint.jib_structural_height_m", joint.jib_structural_height_m, "m", "Accepted jib structural envelope"),
+            ("joint.tower_protection_radius_m", joint.tower_protection_radius_m, "m", "Accepted tower protection radius"),
+            ("joint.combined_tower_envelope_m", joint.combined_tower_envelope_m, "m", "Accepted combined tower envelope"),
+        ):
+            add(field_id, value, unit, joint_source, rule)
+        for point_index, (x_m, y_m) in enumerate(joint.overlap_polygon):
+            add("joint.overlap_polygon.x_m", x_m, "m", f"{joint_source}.overlap_polygon[{point_index}]", "Accepted joint-work overlap polygon")
+            add("joint.overlap_polygon.y_m", y_m, "m", f"{joint_source}.overlap_polygon[{point_index}]", "Accepted joint-work overlap polygon")
+
+    for field_id, value, unit, source, rule in (
+        ("schedule.calendar_days", scenario.calendar_days, "day", "ScenarioResult.calendar_days", "Accepted calculated duration"),
+        ("comparison.score", scenario.score, "score", "ScenarioResult.score", "Accepted scenario ranking score"),
+        ("comparison.estimated_cost", scenario.estimated_cost, "currency", "ScenarioResult.estimated_cost", "Accepted scenario cost estimate"),
+    ):
+        if value is not None:
+            add(field_id, value, unit, source, rule)
+    for crane_index, work_hours in enumerate(scenario.crane_work_hours):
+        add("schedule.crane_work_hours", work_hours, "hour", f"ScenarioResult.crane_work_hours[{crane_index}]", "Accepted calculated crane work duration", crane_id=scenario.placements[crane_index].crane_id if crane_index < len(scenario.placements) else "")
 
     check_source = None
     if verification.engine_result is not None:
@@ -202,14 +312,14 @@ def build_pprk_context(
         check_source = getattr(protocol, "verification", None)
     checks = tuple(getattr(check_source, "checks", ()) or ())
     required_checks = {"REACH", "CAPACITY_INSUFFICIENT", "HEIGHT"}
-    present_checks: set[str] = set()
+    checks_by_assignment: dict[tuple[str, str], dict[str, object]] = {}
     work_radii: list[float] = []
-    capacities: list[float] = []
     verified_heights: list[float] = []
     for check in checks:
         if check.code not in required_checks:
             continue
-        present_checks.add(check.code)
+        assignment_key = (check.operation_id or "", check.crane_id or "")
+        checks_by_assignment.setdefault(assignment_key, {})[check.code] = check
         source = _source_text(check.sources, f"CalculationProtocol[{getattr(protocol, 'run_id', '')}]")
         rule = _CHECK_RULES[check.code]
         common = {"operation_id": check.operation_id or "", "crane_id": check.crane_id or "", "verified": bool(check.passed)}
@@ -221,28 +331,104 @@ def build_pprk_context(
         elif check.code == "CAPACITY_INSUFFICIENT":
             add("capacity.required_kg", check.measured_value, check.units, source, rule, **common)
             add("capacity.available_kg", check.limit, check.units, source, rule, **common)
-            if isinstance(check.limit, (int, float)):
-                capacities.append(float(check.limit))
         elif check.code == "HEIGHT":
             add("height.required_m", check.measured_value, check.units, source, rule, **common)
             add("height.available_m", check.limit, check.units, source, rule, **common)
             if isinstance(check.measured_value, (int, float)):
                 verified_heights.append(float(check.measured_value))
 
+    solution = getattr(protocol, "solution", None)
+    expected_assignments: set[tuple[str, str]] = set()
+    solution_placements: list[tuple[str, object]] = []
+    for stage in getattr(solution, "stages", ()) or ():
+        for placement in getattr(stage, "placements", ()) or ():
+            solution_placements.append((str(getattr(stage, "stage_id", "")), placement))
+        for assignment in getattr(stage, "assignments", ()) or ():
+            expected_assignments.add((str(assignment.operation_id), str(assignment.placement_id)))
+
     if protocol is None:
         issues.append(CompletenessIssue("PPRK_PROTOCOL_REQUIRED", "Отсутствует проверенный расчетный протокол.", True, "verification.protocol"))
         add("verification.protocol", None, "", "missing", "Protocol is required for traceable calculated values", "UNAVAILABLE", verified=False)
     else:
-        for code in sorted(required_checks - present_checks):
-            issues.append(CompletenessIssue("PPRK_TRACE_REQUIRED", f"В протоколе отсутствует проверка {code}.", True, code))
+        status_value = str(getattr(verification.status, "value", verification.status))
+        if not verification.release_allowed or status_value not in {"VERIFIED", "VERIFIED_WITH_CONDITIONS"}:
+            require("PPRK_VERIFICATION_REJECTED", "Выбранный вариант не разрешен независимой проверкой.", "verification.status")
+        if not expected_assignments:
+            require("PPRK_ASSIGNMENTS_REQUIRED", "В протоколе отсутствуют назначения операций кранам.", "verification.assignments")
+        for operation_id, crane_id in sorted(expected_assignments):
+            assignment_checks = checks_by_assignment.get((operation_id, crane_id), {})
+            for code in sorted(required_checks):
+                field_id = f"{operation_id}/{crane_id}/{code}"
+                check = assignment_checks.get(code)
+                if check is None:
+                    require("PPRK_TRACE_REQUIRED", f"Для назначения {operation_id}/{crane_id} отсутствует проверка {code}.", field_id)
+                elif not bool(getattr(check, "passed", False)):
+                    require("PPRK_CHECK_FAILED", f"Проверка {code} для {operation_id}/{crane_id} не пройдена.", field_id)
 
-    operation_ids = tuple(sorted(set(route_operation_ids) | {str(getattr(check, "operation_id", "")) for check in checks if getattr(check, "operation_id", None)}))
+    # Transfer operation margins from the evaluated selected candidate.  These
+    # are engine outputs, not differences recomputed by the reporting layer.
+    placement_evaluations = tuple(getattr(protocol, "placement_evaluations", ()) or ())
+    for stage_id, selected in solution_placements:
+        matching = next(
+            (
+                evaluation
+                for evaluation in placement_evaluations
+                if str(getattr(evaluation, "stage_id", "")) == stage_id
+                and str(getattr(evaluation, "configuration_id", "")) == str(getattr(selected, "configuration_id", ""))
+                and tuple(getattr(evaluation, "crane_point", ())) == (getattr(selected, "x_m", None), getattr(selected, "y_m", None))
+            ),
+            None,
+        )
+        assigned_operations = {operation_id for operation_id, crane_id in expected_assignments if crane_id == str(selected.id)}
+        if matching is None:
+            for operation_id in sorted(assigned_operations):
+                require("PPRK_MARGIN_TRACE_REQUIRED", f"Нет оценки запаса для {operation_id}/{selected.id}.", f"{operation_id}/{selected.id}/margins")
+            continue
+        by_operation = {str(item.operation_id): item for item in getattr(matching, "operation_evaluations", ()) or ()}
+        for operation_id in sorted(assigned_operations):
+            evaluation = by_operation.get(operation_id)
+            if evaluation is None:
+                require("PPRK_MARGIN_TRACE_REQUIRED", f"Нет оценки запаса для {operation_id}/{selected.id}.", f"{operation_id}/{selected.id}/margins")
+                continue
+            evaluation_source = f"CalculationProtocol.placement_evaluations[{stage_id}/{selected.id}/{operation_id}]"
+            for field_id, value, unit, rule in (
+                ("capacity.margin_kg", evaluation.capacity_margin_kg, "kg", "Engine-evaluated capacity margin"),
+                ("capacity.utilization", evaluation.utilization, "ratio", "Engine-evaluated capacity utilization"),
+                ("height.margin_m", evaluation.height_margin_m, "m", "Engine-evaluated hook-height margin"),
+            ):
+                if value is not None:
+                    add(field_id, value, unit, evaluation_source, rule, operation_id=operation_id, crane_id=str(selected.id), verified=bool(getattr(evaluation, "passed", True)))
+
+    catalog_by_id = {str(config.id): config for config in (getattr(protocol, "catalog", ()) or ())}
+    selected_configuration_pairs = [
+        (selected, catalog_by_id[str(getattr(selected, "configuration_id", ""))])
+        for _, selected in solution_placements
+        if str(getattr(selected, "configuration_id", "")) in catalog_by_id
+    ]
+    selected_configurations = [config for _, config in selected_configuration_pairs]
+    passport_capacities = [float(config.max_capacity_kg) for config in selected_configurations]
+    if solution_placements and len(selected_configurations) != len(solution_placements):
+        require("PPRK_CONFIGURATION_REQUIRED", "Не для всех выбранных кранов найдена паспортная конфигурация.", "verification.catalog")
+    for selected, config in selected_configuration_pairs:
+        add(
+            "crane.passport_max_capacity_kg",
+            config.max_capacity_kg,
+            "kg",
+            _source_text((getattr(config, "source", None),), f"CalculationProtocol.catalog[{config.id}]"),
+            "Passport maximum capacity of selected configuration",
+            crane_id=str(selected.id),
+        )
+
+    operation_ids = tuple(sorted(set(route_operation_ids) | {operation_id for operation_id, _ in expected_assignments} | {str(getattr(check, "operation_id", "")) for check in checks if getattr(check, "operation_id", None)}))
     tie_levels = tuple(level for placement in scenario.placements for level in placement.tie_in_levels_m)
     tower_sections = tuple(count for placement in scenario.placements for count in placement.tie_in_stage_sections)
     sozr_labels = tuple(point.label for placement in scenario.placements if placement.sozr_plan for point in placement.sozr_plan.points)
+    for point_index, (x_m, y_m) in enumerate(project.site.unloading_zone):
+        add("site.unloading_zone.x_m", x_m, "m", f"ProjectInput.site.unloading_zone[{point_index}]", "User-drawn unloading-zone coordinate", "PROJECT-SCHEMA-4", verified=True)
+        add("site.unloading_zone.y_m", y_m, "m", f"ProjectInput.site.unloading_zone[{point_index}]", "User-drawn unloading-zone coordinate", "PROJECT-SCHEMA-4", verified=True)
     values: dict[str, object] = {
         "object_name": project.name,
-        "object_address": project.pprk_release.object_address or project.city,
+        "object_address": project.pprk_release.object_address,
         "crane_count": len(scenario.placements),
         "crane_model": ", ".join(dict.fromkeys(placement.model for placement in scenario.placements)),
         "crane_configurations": tuple(f"{placement.model}; стрела {placement.jib_length_m:g} м" for placement in scenario.placements),
@@ -250,7 +436,7 @@ def build_pprk_context(
         "floors": project.floors,
         "hook_height_m": tuple(verified_heights) or tuple(placement.required_hook_height_m for placement in scenario.placements),
         "jib_length_m": tuple(placement.jib_length_m for placement in scenario.placements),
-        "max_capacity_t": (max(capacities) / 1000.0) if capacities else None,
+        "max_capacity_t": (max(passport_capacities) / 1000.0) if passport_capacities else None,
         "active_loads": tuple(load.name for load in active_loads),
         "load_masses_kg": tuple(load.load_kg for load in active_loads),
         "rigging_masses_kg": tuple(load.rigging_kg for load in active_loads),
@@ -263,10 +449,37 @@ def build_pprk_context(
         "work_radii_m": tuple(work_radii),
         "sozr_points": sozr_labels,
         "route_register": operation_ids,
+        "calendar_days": scenario.calendar_days,
+        "estimated_cost": scenario.estimated_cost,
+        "comparison_score": scenario.score,
+        "crane_work_hours": tuple(scenario.crane_work_hours),
+        "joint_work_schedule": tuple(scenario.joint_plan.schedule_stages) if scenario.joint_plan else (),
     }
     add("crane.count", len(scenario.placements), "count", "ScenarioResult.placements", "Count of accepted crane placements")
-    if capacities:
-        add("capacity.maximum_available_t", values["max_capacity_t"], "t", "Independent capacity checks", "Maximum verified available Q(R), converted kg to t")
+    if passport_capacities:
+        add("capacity.passport_maximum_t", values["max_capacity_t"], "t", "CalculationProtocol.catalog", "Selected configuration passport maximum converted kg to t")
+
+    if not project.pprk_release.object_address.strip():
+        require("PPRK_ADDRESS_REQUIRED", "Не заполнен адрес объекта.", "object_address")
+    if not project.organization.strip():
+        require("PPRK_ORGANIZATION_REQUIRED", "Не заполнена организация-разработчик.", "organization")
+    if not project.project_code.strip():
+        require("PPRK_CODE_REQUIRED", "Не заполнен шифр проекта.", "project_code")
+    if not scenario.placements:
+        require("PPRK_CRANES_REQUIRED", "В варианте отсутствуют краны.", "cranes")
+    if not active_loads:
+        require("PPRK_LOADS_REQUIRED", "Отсутствуют активные грузы.", "loads")
+    elif not project.loads_verified:
+        require("PPRK_LOADS_UNVERIFIED", "Массы и оснастка грузов не подтверждены.", "loads")
+    if not route_operation_ids:
+        require("PPRK_ROUTES_REQUIRED", "Отсутствуют проверенные маршруты подачи.", "routes")
+    else:
+        route_id_set = set(route_operation_ids)
+        for operation_id, _ in sorted(expected_assignments):
+            if operation_id not in route_id_set:
+                require("PPRK_ROUTE_OPERATION_REQUIRED", f"Для операции {operation_id} отсутствует маршрут.", f"routes/{operation_id}")
+    if any(not zone.verified for zone in project.site.restricted_zones):
+        require("PPRK_ZONES_UNVERIFIED", "Не все опасные зоны подтверждены.", "restricted_zones")
 
     return PPRKContext(
         project.name,

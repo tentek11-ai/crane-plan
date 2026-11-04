@@ -1,5 +1,6 @@
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -114,6 +115,7 @@ def _fixture():
         restricted_zones_confirmed=True,
         loads_verified=True,
     )
+    project.pprk_release.object_address = "Москва, ул. Испытательная, д. 1"
     scenario = ScenarioResult(
         "PASS",
         [placement],
@@ -128,12 +130,40 @@ def _fixture():
         VerificationCheck("CAPACITY_INSUFFICIENT", True, 1920.0, 2350.0, "kg", "OP-W1-L1", "CR-1", (SOURCE,)),
         VerificationCheck("HEIGHT", True, 34.3, 44.4, "m", "OP-W1-L1", "CR-1", (SOURCE,)),
     )
+    solution_placement = SimpleNamespace(
+        id="CR-1", stage_id="MAIN_STAGE", configuration_id="CFG-130", x_m=0.0, y_m=-8.0
+    )
+    assignment = SimpleNamespace(operation_id="OP-W1-L1", placement_id="CR-1")
+    operation_evaluation = SimpleNamespace(
+        operation_id="OP-W1-L1",
+        radius_m=29.5,
+        available_capacity_kg=2350.0,
+        capacity_margin_kg=430.0,
+        utilization=1920.0 / 2350.0,
+        required_hook_height_m=34.3,
+        height_margin_m=10.1,
+    )
     protocol = SimpleNamespace(
         run_id="RUN-1",
         input_sha256="a" * 64,
         result_sha256="b" * 64,
         algorithm_version="3.0.1",
         verification=VerificationReport(VerificationStatus.VALID, checks),
+        catalog=(SimpleNamespace(id="CFG-130", max_capacity_kg=6000.0, source=SOURCE),),
+        solution=SimpleNamespace(
+            stages=(SimpleNamespace(stage_id="MAIN_STAGE", placements=(solution_placement,), assignments=(assignment,)),)
+        ),
+        project=SimpleNamespace(
+            operations=(SimpleNamespace(id="OP-W1-L1", load=SimpleNamespace(id="LOAD-L1")),)
+        ),
+        placement_evaluations=(
+            SimpleNamespace(
+                stage_id="MAIN_STAGE",
+                crane_point=(0.0, -8.0),
+                configuration_id="CFG-130",
+                operation_evaluations=(operation_evaluation,),
+            ),
+        ),
     )
     verification = ScenarioVerificationV21(
         0,
@@ -153,7 +183,7 @@ class PPRKContextTests(unittest.TestCase):
         context = build_pprk_context(project, scenario, verification)
 
         self.assertEqual(context.object_name, "Жилой дом")
-        self.assertEqual(context.object_address, "Москва")
+        self.assertEqual(context.object_address, "Москва, ул. Испытательная, д. 1")
         self.assertEqual(context.project_code, "ППРк-01")
         self.assertEqual(context.crane_ids, ("CR-1",))
         self.assertEqual(context.operation_ids, ("OP-W1-L1",))
@@ -174,6 +204,9 @@ class PPRKContextTests(unittest.TestCase):
         self.assertEqual(context.trace("height.required_m", "OP-W1-L1", "CR-1").value, 34.3)
         self.assertEqual(context.trace("height.available_m", "OP-W1-L1", "CR-1").value, 44.4)
         self.assertEqual(context.values["work_radii_m"], (29.5,))
+        self.assertEqual(context.values["max_capacity_t"], 6.0)
+        self.assertEqual(context.trace("capacity.margin_kg", "OP-W1-L1", "CR-1").value, 430.0)
+        self.assertEqual(context.trace("height.margin_m", "OP-W1-L1", "CR-1").value, 10.1)
 
     def test_traces_configuration_ties_zones_sozr_routes_and_lifts(self):
         project, scenario, verification = _fixture()
@@ -208,6 +241,167 @@ class PPRKContextTests(unittest.TestCase):
         self.assertEqual(context.values["tower_sections"], (4,))
         self.assertIn("ОТ1", context.values["sozr_points"])
         self.assertIn("OP-W1-L1", context.values["route_register"])
+
+    def test_requires_every_check_for_every_assignment_and_blocks_rejected_result(self):
+        project, scenario, verification = _fixture()
+        second = Placement("CR-2", "Liebherr 130 EC-B 6", 10.0, -8.0, [0], 28.0, 36.0, jib_length_m=40.0)
+        scenario.placements.append(second)
+        second_solution = SimpleNamespace(
+            id="CR-2", stage_id="MAIN_STAGE", configuration_id="CFG-130", x_m=10.0, y_m=-8.0
+        )
+        stage = verification.protocol.solution.stages[0]
+        verification.protocol.solution = SimpleNamespace(
+            stages=(
+                SimpleNamespace(
+                    stage_id="MAIN_STAGE",
+                    placements=stage.placements + (second_solution,),
+                    assignments=stage.assignments + (SimpleNamespace(operation_id="OP-W2-L1", placement_id="CR-2"),),
+                ),
+            )
+        )
+        # Only REACH exists for the second assignment; CAPACITY and HEIGHT are absent.
+        extra_check = VerificationCheck("REACH", True, 20.0, 40.0, "m", "OP-W2-L1", "CR-2", (SOURCE,))
+        verification.engine_result.verification = VerificationReport(
+            VerificationStatus.INVALID,
+            verification.engine_result.verification.checks + (extra_check,),
+        )
+        verification = replace(
+            verification,
+            status=IntegrationStatus.REJECTED,
+            release_allowed=False,
+        )
+
+        context = build_pprk_context(project, scenario, verification)
+
+        fields = {issue.field_id for issue in context.completeness_issues}
+        self.assertIn("verification.status", fields)
+        self.assertIn("OP-W2-L1/CR-2/CAPACITY_INSUFFICIENT", fields)
+        self.assertIn("OP-W2-L1/CR-2/HEIGHT", fields)
+
+    def test_expands_geometry_schedule_joint_and_comparison_traces(self):
+        project, scenario, verification = _fixture()
+        placement = scenario.placements[0]
+        placement.jib_level_m = 61.4
+        placement.allowed_sector_start_deg = 15.0
+        placement.allowed_sector_end_deg = 280.0
+        placement.tower_exclusion_start_deg = 70.0
+        placement.tower_exclusion_end_deg = 95.0
+        placement.assigned_contour_points = [0, 2]
+        placement.assigned_logistics_zones = [0]
+        placement.radial_limits_m = [(20.0, 32.0)]
+        placement.sozr_plan = SOZRPlan(
+            placement.sozr_plan.crane_id,
+            placement.sozr_plan.technical_radius_m,
+            (
+                SimpleNamespace(zone_id="RZ-1", points=((10.0, 1.0), (11.0, 2.0)), restriction_class=SOZRRestrictionClass.PERMANENT, zone_height_m=16.0, condition="запрет"),
+            ),
+            (
+                SimpleNamespace(zone_id="RZ-2", points=((15.0, 1.0), (16.0, 2.0)), restriction_class=SOZRRestrictionClass.CONDITIONAL, zone_height_m=8.0, condition="выше"),
+            ),
+            placement.sozr_plan.points,
+            placement.sozr_plan.critical_routes,
+            "SOZR-1.0",
+            admissible_contours=(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0)),),
+        )
+        scenario.routes[0] = LiftRoute(
+            scenario.routes[0].operation_id,
+            scenario.routes[0].waypoints,
+            scenario.routes[0].transport_hook_height_m,
+            (RouteAlternative("direct", True, 3.5, 24.0), RouteAlternative("outer", False, 1.2, 31.0)),
+            scenario.routes[0].input_sha256,
+        )
+        scenario.calendar_days = 120.0
+        scenario.score = 14.5
+        scenario.estimated_cost = 2_400_000.0
+        scenario.crane_work_hours = [800.0]
+        scenario.joint_plan = SimpleNamespace(
+            axis_distance_m=30.0,
+            working_horizontal_clearance_m=5.0,
+            parking_horizontal_clearance_m=2.0,
+            vertical_separation_m=3.0,
+            higher_crane_index=1,
+            priority_crane_index=1,
+            overlap_exists=True,
+            overlap_area_m2=120.0,
+            overlap_polygon=[(0.0, 0.0), (2.0, 0.0), (1.0, 2.0)],
+            jib_structural_height_m=2.0,
+            tower_protection_radius_m=2.0,
+            combined_tower_envelope_m=4.0,
+            schedule_stages=["К1 работает, К2 ожидает"],
+        )
+
+        context = build_pprk_context(project, scenario, verification)
+        fields = {trace.field_id for trace in context.traces}
+
+        for required in (
+            "crane.max_radius_m",
+            "crane.jib_level_m",
+            "crane.allowed_sector_start_deg",
+            "crane.radial_limit_m",
+            "coverage.work_point_index",
+            "sozr.permanent_contour.x_m",
+            "sozr.conditional_contour.y_m",
+            "sozr.admissible_contour.x_m",
+            "route.alternative.min_clearance_m",
+            "route.alternative.path_length_m",
+            "joint.axis_distance_m",
+            "joint.overlap_polygon.x_m",
+            "schedule.calendar_days",
+            "comparison.estimated_cost",
+        ):
+            self.assertIn(required, fields)
+
+    def test_preserves_original_active_load_index_and_real_operation_identity(self):
+        project, scenario, verification = _fixture()
+        project.loads.insert(0, Load("Неактивный", 100.0, 10.0, 1.0, 1.0, 1.0, active=False))
+        project.work_points[0].load_index = 1
+        verification.protocol.project.operations = (
+            SimpleNamespace(id="OP-W1-L2", load=SimpleNamespace(id="LOAD-L2")),
+        )
+        stage = verification.protocol.solution.stages[0]
+        verification.protocol.solution = SimpleNamespace(
+            stages=(SimpleNamespace(stage_id=stage.stage_id, placements=stage.placements, assignments=(SimpleNamespace(operation_id="OP-W1-L2", placement_id="CR-1"),)),)
+        )
+        remapped = tuple(
+            VerificationCheck(check.code, check.passed, check.measured_value, check.limit, check.units, "OP-W1-L2", check.crane_id, check.sources)
+            for check in verification.engine_result.verification.checks
+        )
+        verification.engine_result.verification = VerificationReport(VerificationStatus.VALID, remapped)
+
+        context = build_pprk_context(project, scenario, verification)
+        mass_trace = next(trace for trace in context.traces if trace.field_id == "load.mass_kg")
+
+        self.assertEqual(mass_trace.source, "ProjectInput.loads[1]")
+        self.assertEqual(mass_trace.operation_id, "OP-W1-L2")
+        self.assertFalse(any(trace.operation_id.startswith("LOAD-") for trace in context.traces))
+
+    def test_missing_identity_and_required_datasets_are_not_silently_filled(self):
+        project, scenario, verification = _fixture()
+        project.pprk_release.object_address = ""
+        project.organization = ""
+        project.project_code = ""
+        project.loads[0].active = False
+        scenario.placements.clear()
+        scenario.routes.clear()
+
+        context = build_pprk_context(project, scenario, verification)
+
+        self.assertEqual(context.object_address, "")
+        codes = {issue.code for issue in context.completeness_issues}
+        self.assertTrue(
+            {"PPRK_ADDRESS_REQUIRED", "PPRK_ORGANIZATION_REQUIRED", "PPRK_CODE_REQUIRED", "PPRK_CRANES_REQUIRED", "PPRK_LOADS_REQUIRED", "PPRK_ROUTES_REQUIRED"}.issubset(codes)
+        )
+
+    def test_unverified_loads_and_zones_block_release(self):
+        project, scenario, verification = _fixture()
+        project.loads_verified = False
+        project.site.restricted_zones[0].verified = False
+
+        context = build_pprk_context(project, scenario, verification)
+
+        codes = {issue.code for issue in context.completeness_issues}
+        self.assertIn("PPRK_LOADS_UNVERIFIED", codes)
+        self.assertIn("PPRK_ZONES_UNVERIFIED", codes)
 
     def test_missing_protocol_is_explicit_and_never_invented(self):
         project, scenario, verification = _fixture()
