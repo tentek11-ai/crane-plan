@@ -339,6 +339,41 @@ class PPRKComposerTests(unittest.TestCase):
         self.assertFalse(bundle.production_allowed)
         self.assertFalse(bundle.sheet("appendix.SLINGING_CARDS").asset_identities)
 
+    def test_asset_binding_rejects_any_canonical_record_metadata_mutation(self):
+        records = load_asset_manifest()
+        slinging = next(record for record in records if record.asset_id == "slinging")
+        mutations = (
+            replace(slinging, title="Подмененное название"),
+            replace(slinging, source_page=slinging.source_page + 1),
+            replace(
+                slinging,
+                crop_box=(
+                    slinging.crop_box[0] + 1,
+                    *slinging.crop_box[1:],
+                ),
+            ),
+            replace(slinging, source_kind="generated"),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                supplied = tuple(
+                    mutation if item.asset_id == "slinging" else item for item in records
+                )
+                bundle = compose_pprk(
+                    make_context(),
+                    load_template_catalog(),
+                    supplied,
+                    complete_release(
+                        status=ReleaseStatus.PRODUCTION,
+                        approvals=complete_approvals(),
+                    ),
+                )
+                self.assertIn(
+                    "PPRK_ASSET_INVALID",
+                    {issue.code for issue in check_completeness(bundle)},
+                )
+                self.assertFalse(bundle.production_allowed)
+
     def test_tie_project_reference_resolves_to_verified_external_document(self):
         config = complete_release(
             external_documents=[
@@ -389,6 +424,46 @@ class PPRKComposerTests(unittest.TestCase):
                     {issue.code for issue in check_completeness(bundle)},
                 )
                 self.assertNotEqual(bundle.effective_status, status)
+
+    def test_deserialized_null_and_zero_width_approvals_cannot_unlock_release(self):
+        base = complete_release(
+            status=ReleaseStatus.PRODUCTION,
+            approvals=complete_approvals(),
+        ).to_dict()
+        bad_rows = (
+            [
+                {
+                    "organization": None,
+                    "position": None,
+                    "full_name": None,
+                    "signature": None,
+                    "date": None,
+                }
+                for _ in range(8)
+            ],
+            [
+                {
+                    "organization": "\u200b",
+                    "position": "\u200b\u00a0",
+                    "full_name": "\u200b",
+                    "signature": "\u200b",
+                    "date": "\u200b",
+                }
+                for _ in range(8)
+            ],
+        )
+        for approvals in bad_rows:
+            with self.subTest(approvals=approvals[0]):
+                payload = dict(base)
+                payload["approvals"] = approvals
+                config = PPRKReleaseConfig.from_dict(payload)
+                bundle = compose(config=config)
+                self.assertIn(
+                    "PPRK_APPROVALS_INCOMPLETE",
+                    {issue.code for issue in check_completeness(bundle)},
+                )
+                self.assertFalse(bundle.production_allowed)
+                self.assertNotEqual(bundle.effective_status, ReleaseStatus.PRODUCTION)
 
     def test_status_matrix_separates_technical_approval_and_external_guards(self):
         expected_technical = {

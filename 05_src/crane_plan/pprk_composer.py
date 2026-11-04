@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 import hashlib
 import re
+import unicodedata
 from typing import Mapping, Sequence
 
 from .pprk_assets import ASSET_ROOT, PPRKAssetRecord, load_asset_manifest, safe_asset_path
@@ -136,10 +137,21 @@ def _condition_met(condition: str, values: Mapping[str, object]) -> bool:
     return False
 
 
+def _clean_approval_field(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    without_controls = "".join(
+        character
+        for character in value
+        if unicodedata.category(character) not in {"Cc", "Cf"}
+    )
+    return " ".join(without_controls.replace("\u00a0", " ").split())
+
+
 def _approval_rows(config: PPRKReleaseConfig) -> tuple[tuple[str, str, str, str, str], ...]:
     rows = [
         tuple(
-            str(value).strip()
+            _clean_approval_field(value)
             for value in (
                 slot.organization,
                 slot.position,
@@ -414,17 +426,7 @@ def compose_pprk(
     for asset in assets:
         valid = True
         canonical = canonical_assets.get(asset.asset_id)
-        if canonical is None or any(
-            supplied != approved
-            for supplied, approved in (
-                (asset.file_name, canonical.file_name if canonical else None),
-                (asset.sha256, canonical.sha256 if canonical else None),
-                (asset.pixel_width, canonical.pixel_width if canonical else None),
-                (asset.pixel_height, canonical.pixel_height if canonical else None),
-                (asset.category, canonical.category if canonical else None),
-                (asset.quality_status, canonical.quality_status if canonical else None),
-            )
-        ):
+        if canonical is None or asset != canonical:
             valid = False
         if (
             not re.fullmatch(r"[0-9a-f]{64}", str(asset.sha256))
