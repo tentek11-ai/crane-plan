@@ -174,3 +174,35 @@ Full suite: Ran 349 tests in 81.006s — OK
 Visual QA regenerated the representative A3/A2/A1 packet and inspected the A2
 vertical sheet at 90 dpi. Crane towers, free-standing marker, tie, building,
 table, inset and stamp remain inside the frame without overlap.
+
+## Fix round 4 — measure and replay the complete vertical drawing
+
+The previous preflight inspected transformed anchors before the renderer added
+paper-space symbols and annotations. The new tests failed on the previous
+implementation: a 300 x 200 pt source at render scale 1.5, 0.5 m/px,
+origin (450, 270), axes (0, -1) and a 20 x 30 m contour produced a report
+instead of failing. At origin (380, 270), the planner chose A2 instead of A1.
+
+Each candidate now captures the actual ReportLab commands and wrapped table at
+their final coordinates, with the actual sheet designation. PDFium measures
+the stroke and glyph bounds on an in-memory proof, including both cranes,
+jibs and counterweights, hooks, ties, building and floors, dimension line
+and text, inset, legends, and sheet frame/stamp. The calibrated crop has a
+fixed, separately checked image destination. The physical sheet retains the
+accepted drawing and replays it directly. The lower edge of a wrapped tie
+table must also clear its inset. The nominal elevation-scale guard remains.
+
+GREEN verification with the bundled Python and worktree-local TEMP/TMP:
+
+- Three regressions passed, including an overwide crane label and stamp field.
+- Focused sheets/context/composer/text/SOZR/IO suite passed 89 tests in 7.790 s.
+- Full unittest discovery passed 352 tests in 80.615 s.
+- compileall for 05_src and 06_tests and git diff --check passed.
+
+Poppler previews were inspected for the representative A3/A2/A1 packet and
+three vertical sheets. The ordinary uncalibrated section and the calibrated
+origin (225, 270) fit A2. Origin (380, 270) uses A1 and its joint-work
+dimension and label are visible inside the right frame. At (450, 270), the
+planner fails before creating the output file. The existing uncalibrated
+A2 layout still places part of the lower note across the mast, as in the
+round-3 preview; this is an internal overlap, not a frame overflow.

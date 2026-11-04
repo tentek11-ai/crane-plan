@@ -6,7 +6,7 @@ existing report/SOZR drawing primitives.  It never recalculates crane geometry.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import isclose
 from typing import TYPE_CHECKING
 
@@ -22,6 +22,7 @@ from .pprk_context import scenario_render_sha256
 if TYPE_CHECKING:
     from reportlab.pdfgen.canvas import Canvas
     from .pprk_context import PPRKContext
+    from .report import SectionDrawing
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ class CalculatedSheetPlan:
     crane_index: int | None = None
     item_start: int = 0
     item_end: int = 0
+    section_drawing: SectionDrawing | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -169,23 +171,6 @@ def _sozr_layout(plan, minimum_format: SheetFormat) -> tuple[SheetFormat, tuple[
         if ranges is not None:
             return sheet_format, ranges
     raise ValueError("Строка таблицы СОЗР не помещается на A1")
-
-
-def _section_schedule_height(project: ProjectInput, scenario: ScenarioResult) -> float:
-    from .report import _canvas_table_height, _font
-
-    rows = [["Кран / прист.", "Отметка", "Этаж", "Секц.", "H крана", "Тяга"]]
-    for crane_index, placement in enumerate(scenario.placements, 1):
-        for tie_index, level in enumerate(placement.tie_in_levels_m):
-            sections = placement.tie_in_stage_sections[tie_index] if tie_index < len(placement.tie_in_stage_sections) else "?"
-            floor = placement.tie_nearest_floors[tie_index] if tie_index < len(placement.tie_nearest_floors) else "?"
-            rows.append([
-                f"К{crane_index}/П{tie_index + 1}", f"{level:.1f}", str(floor), str(sections),
-                f"{placement.accepted_crane_height_m:.1f}",
-                f"{project.tie_length_m:.1f}/{placement.required_tie_length_m:.1f}",
-            ])
-    widths = [15*mm,13*mm,10*mm,10*mm,15*mm,20*mm]
-    return _canvas_table_height(rows, widths, _font(), 5.2)
 
 
 def _section_elevations(project: ProjectInput, scenario: ScenarioResult) -> list[float]:
@@ -275,12 +260,13 @@ def section_transform_contract(
     )
 
 
-def _section_transform_fits(
+def _section_anchors_fit(
+    contract: SectionTransformContract,
     project: ProjectInput,
     scenario: ScenarioResult,
     sheet_format: SheetFormat,
 ) -> bool:
-    contract = section_transform_contract(project, scenario, sheet_format.page_size)
+    # Reject extreme calibrations before expanding a tower into lattice panels.
     points = [contract.height_point(value) for value in _section_elevations(project, scenario)]
     points.extend(contract.point(point) for point in project.section_building_contour)
     width, height = sheet_format.page_size
@@ -371,6 +357,35 @@ def _sozr_world_bounds(scenario: ScenarioResult, crane_index: int | None) -> tup
     )
 
 
+def _fitting_section_drawing(
+    project: ProjectInput, scenario: ScenarioResult, designation: str, sheet_format: SheetFormat
+) -> SectionDrawing | None:
+    from .report import build_section_drawing
+
+    transform = section_transform_contract(project, scenario, sheet_format.page_size)
+    if not _section_anchors_fit(transform, project, scenario, sheet_format):
+        return None
+    drawing = build_section_drawing(project, scenario, designation, sheet_format.page_size, transform)
+    return drawing if drawing.fits_frame() else None
+
+
+def _plan_section(
+    project: ProjectInput, scenario: ScenarioResult, designation: str
+) -> tuple[SheetFormat, SectionDrawing]:
+    elevations = _section_elevations(project, scenario)
+    # Retain the nominal 1:200 vertical scale and minimum section sheet width.
+    # All paper-space geometry and annotation sizes come from the drawing itself.
+    elevation_span_m = max(elevations) - min(elevations)
+    required = (0.0, 0.0, 500.0, max(180.0, elevation_span_m * 5.0))
+    minimum = choose_sheet_format(required, 2.5)
+    minimum_index = next(index for index, item in enumerate(_FORMATS) if item.name == minimum.name)
+    for candidate in _FORMATS[minimum_index:]:
+        drawing = _fitting_section_drawing(project, scenario, designation, candidate)
+        if drawing is not None:
+            return candidate, drawing
+    raise ValueError("Расчётная схема разреза не помещается на A1 в принятой системе координат")
+
+
 def _format_for_kind(
     kind: str,
     project: ProjectInput,
@@ -397,39 +412,6 @@ def _format_for_kind(
             max(1.0, (max_y - min_y) * plot_scale),
         )
         return choose_sheet_format(required, 2.5)
-    if kind == "vertical_section":
-        elevations = _section_elevations(project, scenario)
-        contour = tuple(project.section_building_contour or ())
-        left_crane_extent_m = 0.0
-        right_crane_extent_m = 0.0
-        if contour:
-            horizontal_span_m = max(point[0] for point in contour) - min(point[0] for point in contour)
-            elevations.extend(point[1] for point in contour)
-            for placement_index, placement in enumerate(scenario.placements):
-                offset_m = distance_to_polygon((placement.x, placement.y), project.site.building)
-                if placement_index % 2 == 0:
-                    left_crane_extent_m = max(left_crane_extent_m, offset_m)
-                else:
-                    right_crane_extent_m = max(right_crane_extent_m, offset_m)
-        else:
-            horizontal_span_m = 0.0
-        min_elevation_m = min(elevations)
-        max_elevation_m = max(elevations)
-        elevation_span_m = max_elevation_m - min_elevation_m
-        # The uncalibrated renderer uses one millimetre per horizontal metre;
-        # include jib symbols, labels and the tie table on the right.
-        required_width = max(
-            500.0,
-            horizontal_span_m + left_crane_extent_m + right_crane_extent_m + 2 * 70.0 + 100.0,
-        )
-        table_height_mm = _section_schedule_height(project, scenario) / mm + 40.0
-        required = (0.0, 0.0, required_width, max(180.0, elevation_span_m * 5.0, table_height_mm))
-        minimum = choose_sheet_format(required, 2.5)
-        minimum_index = next(index for index, item in enumerate(_FORMATS) if item.name == minimum.name)
-        for candidate in _FORMATS[minimum_index:]:
-            if _section_transform_fits(project, scenario, candidate):
-                return candidate
-        raise ValueError("Расчётная схема разреза не помещается на A1 в принятой системе координат")
     return _FORMATS[0]
 
 
@@ -465,7 +447,7 @@ def plan_calculated_sheets(
         render_kind = _RENDER_KINDS.get(reference)
         if render_kind is None:
             raise ValueError(f"Неизвестная графическая ссылка {reference}: {source.sheet_id}")
-        expansions: list[tuple[str, int | None]]
+        section_drawing = None
         if render_kind in {"sozr", "route_plan"}:
             available = [index for index, placement in enumerate(scenario.placements) if placement.sozr_plan is not None]
             expansions = []
@@ -475,6 +457,9 @@ def plan_calculated_sheets(
                 expansions.extend(("accepted", index, start, end, sheet_format) for start, end in ranges)
             if not expansions:
                 expansions = [("accepted", None, 0, 0, _FORMATS[0])]
+        elif render_kind == "vertical_section":
+            sheet_format, section_drawing = _plan_section(project, scenario, source.designation)
+            expansions = [("accepted", None, 0, 0, sheet_format)]
         elif render_kind == "load_schedule":
             sheet_format, ranges = _load_schedule_layout(project)
             expansions = [("accepted", None, start, end, sheet_format) for start, end in ranges]
@@ -502,6 +487,7 @@ def plan_calculated_sheets(
                     crane_index=crane_index,
                     item_start=item_start,
                     item_end=item_end,
+                    section_drawing=section_drawing,
                 )
             )
     return tuple(result)
@@ -648,7 +634,12 @@ def draw_calculated_sheet(
             require_verified_danger_zone=context.require_verified_danger_zone,
         )
     elif sheet.render_kind == "vertical_section":
-        report._section_page(canvas, context.project, scenario, sheet.designation, stage_label=stage_label)
+        drawing = sheet.section_drawing or _fitting_section_drawing(
+            context.project, scenario, sheet.designation, sheet.sheet_format
+        )
+        if drawing is None:
+            raise ValueError("Расчётная схема разреза не помещается в заданном формате")
+        drawing.draw(canvas)
     elif sheet.render_kind in {"sozr", "route_plan"}:
         index = sheet.crane_index if sheet.crane_index is not None else 0
         if not (0 <= index < len(scenario.placements)) or scenario.placements[index].sozr_plan is None:

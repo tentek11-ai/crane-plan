@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import io
+from dataclasses import dataclass
+from functools import partial
+from operator import methodcaller
 from datetime import datetime
 from html import escape
 from math import atan2, cos, hypot, pi, radians, sin
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
 from reportlab.lib.pagesizes import A3, A4, landscape
@@ -16,6 +19,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
+from reportlab.pdfgen.pathobject import PDFPathObject
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from reportlab.lib.utils import ImageReader
 
@@ -95,9 +99,16 @@ def _project_stamp(canvas, project: ProjectInput, sheet_title: str, sheet_number
     canvas.drawString(x+34*mm,y+2.5*mm,f"Утв. {(project.approved_by or '__________')[:20]}")
 
 
+SHEET_FRAME_LINE_WIDTH = 0.7
+
+
+def _sheet_frame_rect(width, height):
+    return 20 * mm, 5 * mm, width - 25 * mm, height - 10 * mm
+
+
 def _sheet_frame(canvas, project: ProjectInput, sheet_title: str, sheet_number: str = ""):
-    width,height=canvas._pagesize; canvas.setStrokeColor(colors.black); canvas.setLineWidth(.7)
-    canvas.rect(20*mm,5*mm,width-25*mm,height-10*mm)
+    width,height=canvas._pagesize; canvas.setStrokeColor(colors.black); canvas.setLineWidth(SHEET_FRAME_LINE_WIDTH)
+    canvas.rect(*_sheet_frame_rect(width, height))
     _project_stamp(canvas,project,sheet_title,sheet_number)
 
 
@@ -316,21 +327,104 @@ def _plan_page(
     _sheet_frame(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number)); canvas.restoreState(); canvas.showPage()
 
 
-def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str, draw_source: bool = True, stage_label: str = "") -> None:
-    font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+class _SectionRecorder:
+    """Collect the existing ReportLab primitives with their final paper coordinates."""
+
+    def __init__(self, page_size):
+        self._pagesize = page_size
+        self.commands = []
+
+    def __getattr__(self, name):
+        if name not in {
+            "line", "rect", "circle", "arc", "drawPath", "drawString", "drawRightString",
+            "drawCentredString", "setDash", "setLineWidth", "setStrokeColor", "setFillColor",
+            "setFont",
+        }:
+            raise AttributeError(name)
+
+        def record(*args, **kwargs):
+            self.commands.append(methodcaller(name, *args, **kwargs))
+
+        return record
+
+    def beginPath(self):
+        return PDFPathObject()
+
+    def table(self, rows, x, y_top, widths, font, size):
+        table = _canvas_table_object(rows, widths, font, size)
+        _, height = table.wrap(sum(widths), 1000 * mm)
+        bottom = y_top - height
+        self.commands.append(partial(table.drawOn, x=x, y=bottom))
+        return bottom
+
+
+@dataclass(frozen=True)
+class SectionDrawing:
+    """Final page-space commands used both for ink measurement and PDF output."""
+
+    page_size: tuple[float, float]
+    commands: tuple[Callable, ...]
+    background_rect: tuple[float, float, float, float] | None
+    background_image: Callable | None
+    table_clears_inset: bool
+
+    def draw(self, canvas, *, draw_source=True):
+        if canvas._pagesize != self.page_size:
+            raise ValueError("Размер листа разреза не соответствует проверенному формату")
+        canvas.saveState()
+        if self.background_rect is not None and draw_source:
+            image = ImageReader(self.background_image())
+            canvas.drawImage(image, *self.background_rect, preserveAspectRatio=True, mask="auto")
+        for command in self.commands:
+            command(canvas)
+        canvas.restoreState()
+        canvas.showPage()
+
+    def fits_frame(self):
+        """Measure the same vectors, positioned glyphs, table cells and stamp as output."""
+        import pypdfium2 as pdfium
+
+        if not self.table_clears_inset:
+            return False
+        width, height = self.page_size
+        # PDFium's conservative path bounds include one line width around the
+        # frame centreline. Allow 0.01 pt for PDF coordinate serialization.
+        bleed = SHEET_FRAME_LINE_WIDTH + 0.01
+        x, y, w, h = _sheet_frame_rect(width, height)
+
+        def inside(bounds):
+            left, bottom, right, top = bounds
+            return x - bleed <= left <= right <= x + w + bleed and y - bleed <= bottom <= top <= y + h + bleed
+
+        # The aspect-fitted crop can occupy at most this exact destination box.
+        if self.background_rect is not None:
+            left, bottom, image_width, image_height = self.background_rect
+            if not inside((left, bottom, left + image_width, bottom + image_height)):
+                return False
+
+        packet = io.BytesIO()
+        proof = Canvas(packet, pagesize=self.page_size)
+        self.draw(proof, draw_source=False)
+        proof.save()
+        with pdfium.PdfDocument(packet.getvalue()) as document:
+            page = document[0]
+            return all(inside(obj.get_bounds()) for obj in page.get_objects(max_depth=1))
+
+
+def build_section_drawing(project, scenario, number, page_size, transform_contract, stage_label=""):
+    canvas = _SectionRecorder(page_size)
+    font = _font()
+    width, height = page_size
+    canvas.setFont(font,14); canvas.setFillColor(NAVY)
     stage_suffix=f". {stage_label}" if stage_label else ""
     canvas.drawString(22*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. Вариант {number}{stage_suffix}")
-    left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm
-    source=Path(project.source_section_pdf) if project.source_section_pdf else None
-    calibrated=bool(source and source.exists() and project.section_m_per_pixel>0)
-    from .pprk_sheets import section_transform_contract
-    transform_contract=section_transform_contract(project,scenario,(width,height))
-    left,bottom=transform_contract.left,transform_contract.bottom
-    shown_w,shown_h=transform_contract.shown_width,transform_contract.shown_height
+    calibrated = transform_contract.calibrated
+    background_rect = background_image = None
     if calibrated:
-        if draw_source:
-            image=render_page(source,0,project.section_render_scale,project.section_crop_box,project.section_background_intensity)
-            canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
+        background_rect = (transform_contract.left, transform_contract.bottom,
+                           transform_contract.shown_width, transform_contract.shown_height)
+        background_image = partial(render_page, Path(project.source_section_pdf), 0, project.section_render_scale,
+                                   tuple(project.section_crop_box), project.section_background_intensity)
     cv_height=transform_contract.height_point
     section_transform=transform_contract.point
     ox,oy=cv_height(0); px,py=cv_height(project.parapet_m-project.pit_bottom_m)
@@ -391,11 +485,13 @@ def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResul
             if target_x>=base_x: canvas.drawString(target_x+2*mm,tie_y+1.5*mm,tie_label)
             else: canvas.drawRightString(target_x-2*mm,tie_y+1.5*mm,tie_label)
             schedule_rows.append([f"К{index}/П{stage_index+1}",f"{level:.1f}",str(floor),str(sections),f"{placement.accepted_crane_height_m:.1f}",f"{project.tie_length_m:.1f}/{placement.required_tie_length_m:.1f}"])
+    table_clears_inset = True
     if len(schedule_rows)>1:
         table_widths=[15*mm,13*mm,10*mm,10*mm,15*mm,20*mm]
-        _canvas_table(canvas,schedule_rows,width-sum(table_widths)-9*mm,height-20*mm,table_widths,font,5.2)
+        table_bottom = canvas.table(schedule_rows,width-sum(table_widths)-9*mm,height-20*mm,table_widths,font,5.2)
         # Small plan inset: pair of ties at the specified angle, directed to the building.
         cx,cy=width-48*mm,72*mm; ray=20*mm; half=radians(project.tie_angle_deg/2)
+        table_clears_inset = table_bottom >= cy + max(15 * mm, abs(ray * sin(half))) + 1 * mm
         canvas.setStrokeColor(colors.HexColor("#7A1FA2")); canvas.setLineWidth(1.2); canvas.rect(cx-3*mm,cy-3*mm,6*mm,6*mm)
         for angle in (-half,half): canvas.line(cx,cy,cx+ray*cos(angle),cy+ray*sin(angle))
         canvas.setStrokeColor(colors.HexColor("#0066CC")); canvas.line(cx+ray*cos(half)+3*mm,cy-15*mm,cx+ray*cos(half)+3*mm,cy+15*mm)
@@ -412,7 +508,17 @@ def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResul
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     note="Привязка выполнена по двум точкам PDF-разреза. Схема пристёжек предварительная; узлы и нагрузки - отдельный проект." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
     canvas.drawString(105*mm,49*mm,note); canvas.drawRightString(width-7*mm,49*mm,"Проверить по паспорту крана и проекту пристёжек")
-    _sheet_frame(canvas,project,"Высотная привязка башенного крана",str(number)); canvas.restoreState(); canvas.showPage()
+    _sheet_frame(canvas,project,"Высотная привязка башенного крана",str(number))
+    return SectionDrawing(page_size, tuple(canvas.commands), background_rect, background_image, table_clears_inset)
+
+
+def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str,
+                  draw_source: bool = True, stage_label: str = "") -> None:
+    from .pprk_sheets import section_transform_contract
+
+    transform = section_transform_contract(project, scenario, canvas._pagesize)
+    drawing = build_section_drawing(project, scenario, number, canvas._pagesize, transform, stage_label)
+    drawing.draw(canvas, draw_source=draw_source)
 
 
 def _wrapped(canvas, text, x, y, width_chars=55, leading=3.5*mm, max_lines=4):

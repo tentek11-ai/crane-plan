@@ -481,6 +481,69 @@ class PPRKSheetTests(unittest.TestCase):
         self.assertIn("appendix.EXTERNAL_DOCUMENT_REGISTER", text)
         self.assertIn("ОЖИДАЕТ ВКЛЮЧЕНИЯ", text)
 
+    @staticmethod
+    def calibrated_section(directory, origin_x):
+        source = Path(directory) / "section.pdf"
+        canvas = Canvas(str(source), pagesize=(300, 200))
+        canvas.drawString(20, 180, "source section")
+        canvas.save()
+        project = _project()
+        project.source_section_pdf = str(source)
+        project.section_render_scale = 1.5
+        project.section_m_per_pixel = 0.5
+        project.section_origin_x_px = origin_x
+        project.section_origin_y_px = 270
+        project.section_axis_dx = 0
+        project.section_axis_dy = -1
+        project.section_building_contour = [(0, 0), (20, 0), (20, 30), (0, 30)]
+        return project
+
+    def test_section_refuses_joint_dimension_beyond_a1_before_issuing_any_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self.calibrated_section(tmp, 450)
+            path = Path(tmp) / "out.pdf"
+            with self.assertRaisesRegex(ValueError, "A1"):
+                generate_report(path, project, [_scenario()], bundle=_bundle(("VERTICAL_SECTION",)))
+            self.assertFalse(path.exists())
+
+    def test_section_format_accounts_for_drawn_symbols_dimension_and_labels(self):
+        from crane_plan.pprk_sheets import CalculatedSheetRenderContext, draw_calculated_sheet, plan_calculated_sheets
+        import pypdfium2 as pdfium
+        from reportlab.lib.units import mm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for origin, expected in ((None, "A2"), (225, "A2"), (380, "A1")):
+                with self.subTest(origin=origin):
+                    project = _project() if origin is None else self.calibrated_section(tmp, origin)
+                    scenario = _scenario()
+                    sheet, = plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, scenario)
+                    self.assertEqual(sheet.sheet_format.name, expected)
+                    path = Path(tmp) / f"out-{origin}.pdf"
+                    canvas = Canvas(str(path))
+                    draw_calculated_sheet(canvas, sheet, CalculatedSheetRenderContext(project, scenario))
+                    canvas.save()
+                    self.assertIn("чистый зазор", PdfReader(str(path)).pages[0].extract_text())
+                    with pdfium.PdfDocument(str(path)) as pdf:
+                        page = pdf[0]
+                        width, height = page.get_size()
+                        for obj in page.get_objects():
+                            left, bottom, right, top = obj.get_bounds()
+                            self.assertGreater(left, 19 * mm)
+                            self.assertGreater(bottom, 4 * mm)
+                            self.assertLess(right, width - 4 * mm)
+                            self.assertLess(top, height - 4 * mm)
+
+    def test_section_refuses_overwide_text_even_when_all_anchor_coordinates_fit(self):
+        from crane_plan.pprk_sheets import plan_calculated_sheets
+
+        for field in ("model", "project_stage"):
+            with self.subTest(field=field):
+                project, scenario = _project(), _scenario()
+                target = scenario.placements[0] if field == "model" else project
+                setattr(target, field, "W" * 1500)
+                with self.assertRaisesRegex(ValueError, "A1"):
+                    plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, scenario)
+
     def test_vertical_format_includes_free_standing_marker_and_calibrated_transform(self):
         from crane_plan.pprk_sheets import plan_calculated_sheets
 
