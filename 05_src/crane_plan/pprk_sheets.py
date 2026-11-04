@@ -87,6 +87,7 @@ class CalculatedSheetPlan:
     item_end: int = 0
     section_drawing: SectionDrawing | None = field(default=None, compare=False, repr=False)
     active_loads: tuple[PPRKActiveLoad, ...] | None = None
+    pending_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -451,6 +452,13 @@ def plan_calculated_sheets(
         render_kind = _RENDER_KINDS.get(reference)
         if render_kind is None:
             raise ValueError(f"Неизвестная графическая ссылка {reference}: {source.sheet_id}")
+        pending = dict(source.fields).get("pending_reason")
+        if pending:
+            if bundle.requested_status.value not in ("PRELIMINARY", "REVIEW"):
+                raise ValueError(f"Для листа {source.designation} отсутствуют подтверждённые данные: {pending}")
+            result.append(CalculatedSheetPlan(source.sheet_id, source.sheet_id, part.title, "pending",
+                                              source.designation, "pending", _FORMATS[0], pending_reason=pending))
+            continue
         section_drawing = None
         if render_kind in {"sozr", "route_plan"}:
             available = [index for index, placement in enumerate(scenario.placements) if placement.sozr_plan is not None]
@@ -628,6 +636,14 @@ def draw_calculated_sheet(
     canvas.setPageSize(sheet.sheet_format.page_size)
     scenario = context.scenario
     stage_label = ""
+    if sheet.render_kind == "pending":
+        report._sheet_frame(canvas, context.project, sheet.title, sheet.designation)
+        height = sheet.sheet_format.page_size[1]
+        canvas.setFont(report._font(), 16)
+        canvas.drawString(25 * mm, height - 35 * mm, "ОЖИДАЕТ РАСЧЁТА")
+        canvas.setFont(report._font(), 12)
+        canvas.drawString(25 * mm, height - 48 * mm, sheet.pending_reason)
+        return
     if sheet.render_kind == "site_plan":
         report._plan_page(
             canvas,

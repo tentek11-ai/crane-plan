@@ -25,6 +25,7 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
 from .pprk_composer import PPRKBundle, PPRKSheet
+from .pprk_models import ReleaseStatus
 
 
 _SERVICE_ORDER = (
@@ -165,6 +166,7 @@ def draw_title_page(
     canvas: Canvas,
     sheet: PPRKSheet,
     *,
+    status: ReleaseStatus = ReleaseStatus.PRELIMINARY,
     page_number: int = 1,
     total_pages: int | None = None,
 ) -> None:
@@ -190,6 +192,13 @@ def draw_title_page(
     canvas.drawRightString(width - 24 * mm, height - 42 * mm, "СОГЛАСОВАНО")
     canvas.setFont(_font(), 15)
     canvas.drawCentredString(width / 2, height - 75 * mm, "ПРОЕКТ ПРОИЗВОДСТВА РАБОТ КРАНАМИ")
+    status_labels = {
+        ReleaseStatus.PRELIMINARY: "предварительная автоматизированная редакция",
+        ReleaseStatus.REVIEW: "На проверку", ReleaseStatus.COORDINATION: "На согласование",
+        ReleaseStatus.APPROVED: "Утверждён", ReleaseStatus.PRODUCTION: "В производство",
+    }
+    canvas.setFont(_font(), 10)
+    canvas.drawCentredString(width / 2, height - 82 * mm, status_labels[status])
     title, title_missing = _field_text(fields.get("title"))
     _draw_cell_text(
         canvas,
@@ -549,7 +558,7 @@ def render_pprk_text_report(
     service_sheets = [bundle.part(part_id).sheets[0] for part_id in _SERVICE_ORDER]
     front_buffer = io.BytesIO()
     front = Canvas(front_buffer, pagesize=A4)
-    draw_title_page(front, service_sheets[0], page_number=1)
+    draw_title_page(front, service_sheets[0], status=bundle.effective_status, page_number=1)
     draw_approval_page(front, service_sheets[1], page_number=2)
     draw_familiarization_page(front, service_sheets[2], page_number=3)
     _draw_contents_page(

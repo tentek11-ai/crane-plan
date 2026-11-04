@@ -16,6 +16,9 @@ from crane_plan.models import Load, Placement, ProjectInput, RestrictedZone, Res
 from crane_plan.zone_editor import ZoneEditorResult  # noqa: E402
 
 
+from test_pprk_context import _fixture
+
+
 class FakeBooleanVar:
     def __init__(self, value=True, **_kwargs):
         self.value = value
@@ -134,18 +137,17 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertFalse(app._calculation_is_current(changed))
 
     def test_preview_uses_selected_scenario_and_marks_expert_status(self):
+        project, selected, verified = _fixture()
         first = ScenarioResult("PASS", [], [], [])
-        selected = ScenarioResult("PASS", [], [], [])
-        verifications = [
-            SimpleNamespace(status=IntegrationStatus.VERIFIED, release_allowed=True, messages=()),
-            SimpleNamespace(status=IntegrationStatus.EXPERT_REVIEW_REQUIRED, release_allowed=False, messages=("проверить",)),
-        ]
+        verifications = [verified, app_module.ScenarioVerificationV21(
+            1, IntegrationStatus.EXPERT_REVIEW_REQUIRED, False, ("проверить",), None, None
+        )]
         app = object.__new__(CranePlanApp)
         app.scenarios = [first, selected]
         app.scenario_verifications = verifications
         app.selected_release_index = 1
         app.release_variant_var = FakeBooleanVar("Вариант 2 — EXPERT_REVIEW_REQUIRED")
-        app._project = lambda: object()
+        app._project = lambda: project
         app._calculation_is_current = lambda _project: True
         app.status = FakeBooleanVar("")
         app.update_idletasks = lambda: None
@@ -163,7 +165,8 @@ class AppEngineIntegrationTests(unittest.TestCase):
 
         self.assertEqual(len(calls[0][2]), 1)
         self.assertEqual(calls[0][2][0].status, selected.status)
-        self.assertIn("проверить", calls[0][2][0].warnings)
+        self.assertEqual(calls[0][2], [selected])
+        self.assertIsNotNone(calls[0][3].get("bundle"))
         self.assertIn("НЕ ДЛЯ ВЫПУСКА", calls[0][3]["document_status"])
 
     def test_save_is_blocked_before_files_for_expert_status(self):
@@ -185,24 +188,12 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertIn("эксперт", warnings[0][1].lower())
 
     def test_verified_save_uses_only_selected_scenario_and_persists_protocol(self):
-        project = ProjectInput(
-            "Дом", "Москва", 2026, "", "", -3, 27,
-            SiteInput(
-                [(-10,-10),(10,-10),(10,10),(-10,10)],
-                [(1,-1),(3,-1),(3,1),(1,1)],
-                unloading_zone=[(-8,-2),(-6,-2),(-6,2),(-8,2)],
-                storage_zones=[[(-5,-2),(-3,-2),(-3,2),(-5,2)]],
-            ),
-            [Load("Груз",1000,100,1,1,1)], [WorkPoint(2,0,20,0)], loads_verified=True,
-            restricted_zones_confirmed=True,
-        )
-        first = ScenarioResult("PASS", [Placement("c","130 EC-B 6",0,0,[0],20,25)], [], [], total_active_lifts=1, accounted_lifts=1)
-        selected = ScenarioResult("PASS", [Placement("c","130 EC-B 6",0,0,[0],20,25)], [], [], total_active_lifts=1, accounted_lifts=1)
-        protocol = object()
-        summaries = [
-            SimpleNamespace(status=IntegrationStatus.REJECTED, release_allowed=False, messages=("отказ",), protocol=None, to_dict=lambda: {"status":"REJECTED"}),
-            SimpleNamespace(status=IntegrationStatus.VERIFIED, release_allowed=True, messages=(), protocol=protocol, to_dict=lambda: {"status":"VERIFIED"}),
-        ]
+        project, selected, verified = _fixture()
+        first = ScenarioResult("PASS", [], [], [])
+        protocol = verified.protocol
+        summaries = [verified, app_module.ScenarioVerificationV21(
+            1, verified.status, True, (), verified.engine_result, protocol
+        )]
         app = object.__new__(CranePlanApp)
         app.scenarios = [first, selected]
         app.scenario_verifications = summaries
@@ -222,9 +213,16 @@ class AppEngineIntegrationTests(unittest.TestCase):
         test_temp_root.mkdir(parents=True, exist_ok=True)
         with __import__("tempfile").TemporaryDirectory(dir=test_temp_root) as tmp:
             app.project_root = Path(tmp)
+            app.preview_fingerprint = "previous"
+            project.pprk_release.title = "Изменено после предпросмотра"
+            def render(path, _project, scenarios, *, bundle, **_kwargs):
+                self.assertEqual(dict(bundle.sheet("service.title").fields)["title"], "Изменено после предпросмотра")
+                events.append("report")
+                path.write_bytes(b"rebuilt")
+                return path
             with (
                 patch.object(app_module, "save_project") as save_project_mock,
-                patch.object(app_module, "generate_report", side_effect=lambda path, *_args, **_kwargs: events.append("report") or path) as report_mock,
+                patch.object(app_module, "generate_report", side_effect=render) as report_mock,
                 patch.object(app_module, "save_protocol_atomic", side_effect=lambda *_args, **_kwargs: events.append("protocol")) as protocol_mock,
                 patch.object(app_module.messagebox, "showinfo"),
                 patch.object(app_module.messagebox, "showerror", side_effect=lambda title, text: save_errors.append((title, text))),
@@ -237,7 +235,39 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(len(save_project_mock.call_args.kwargs["scenario_verifications"]), 2)
         self.assertEqual(report_mock.call_args.args[2], [selected])
         protocol_mock.assert_called_once()
-        self.assertLess(events.index("protocol"), events.index("report"))
+        self.assertIn("report", events)
+
+    def test_failed_protocol_save_preserves_previous_pdf(self):
+        project, scenario, verification = _fixture()
+        app = object.__new__(CranePlanApp)
+        app.scenarios = [scenario]
+        app.scenario_verifications = [verification]
+        app.selected_release_index = 0
+        app._project = lambda: project
+        app.calculation_input_snapshot = app._project_snapshot(project)
+        with __import__("tempfile").TemporaryDirectory() as tmp:
+            app.project_root = Path(tmp)
+            folder = app_module.create_project_folder(tmp, project)
+            prior = folder / "reports" / "ППРк_предварительный.pdf"
+            prior.write_bytes(b"previous")
+            with (
+                patch.object(app_module, "generate_report", side_effect=lambda path, *a, **kw: path.write_bytes(b"new")),
+                patch.object(app_module, "save_protocol_atomic", side_effect=OSError("Ошибка записи протокола")),
+                patch.object(app_module.messagebox, "showwarning"),
+            ):
+                app.save_and_report()
+            self.assertEqual(prior.read_bytes(), b"previous")
+
+    def test_variant_verification_index_mismatch_is_rejected(self):
+        project, scenario, verification = _fixture()
+        app = object.__new__(CranePlanApp)
+        app.scenarios = [scenario, scenario]
+        app.scenario_verifications = [verification, verification]
+        app.selected_release_index = 1
+        app._project = lambda: project
+        app.calculation_input_snapshot = app._project_snapshot(project)
+        with self.assertRaisesRegex(ValueError, "вариант"):
+            app._current_release_inputs()
 
     def test_run_calculation_verifies_every_legacy_scenario_and_selects_release_variant(self):
         app = object.__new__(CranePlanApp)

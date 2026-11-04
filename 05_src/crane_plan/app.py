@@ -25,15 +25,20 @@ from .engine import (
     load_catalog_v3,
     release_blockers,
     save_protocol_atomic,
-    scenario_for_report,
     verify_scenarios_v21,
 )
 from .library import load_library, open_local_path, resolve_local_file
-from .models import Load, ProjectInput, RestrictedZone, RestrictedZoneKind, SiteInput, WorkPoint
+from .models import Load, ProjectInput, RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
 from .recalculation import CalculationState, RecalculationCoordinator, accept_warning, current_warning_acceptances
+from .pprk_models import ApprovalSlot, ExternalDocument, PPRKReleaseConfig, ReleaseStatus, TemplateOverride
+from .pprk_templates import load_template_catalog
+from .pprk_release_workflow import (
+    RELEASE_FIELDS, approval_rows, edit_release_fields, issue_action, prepare_release,
+    publish_release, release_fingerprint, source_digest,
+)
 from .report import generate_report
 from .restricted_zones import validate_zone
 from .sozr_canvas import build_sozr_canvas_primitives, draw_sozr_canvas
@@ -97,6 +102,13 @@ DRAW_COLORS = {
     "workpoint": "#00a878",
     "section": "#8b5cf6",
 }
+
+
+APPROVAL_FIELDS = dict(zip(ApprovalSlot.__dataclass_fields__, ("Организация", "Должность", "ФИО", "Подпись", "Дата")))
+EXTERNAL_FIELDS = {"document_id": "ID", "title": "Название", "required": "Обязателен", "present": "В наличии",
+                   "number": "Номер", "date": "Дата", "organization": "Организация", "verification_status": "Проверка",
+                   "attachment_path": "Локальный PDF", "appendix_order": "Порядок"}
+OVERRIDE_FIELDS = {"paragraph_id": "ID абзаца", "base_version": "Версия шаблона", "replacement_text": "Текст замены"}
 
 
 class CranePlanApp(tk.Tk):
@@ -758,6 +770,8 @@ class CranePlanApp(tk.Tk):
 
     def _on_tab_changed(self, _event=None):
         index = self.notebook.index(self.notebook.select())
+        if index == 5 and "release_tabs" in self.__dict__:
+            self._refresh_completeness()
         iid = f"tab_{index}"
         if self.nav_tree.exists(iid):
             self.nav_tree.selection_set(iid)
@@ -994,20 +1008,321 @@ class CranePlanApp(tk.Tk):
 
     def _build_report_tab(self):
         frame = self.tabs["6. Отчёт"]
-        ttk.Label(frame, text="После расчёта сохраните проект. Будет создана отдельная папка с исходными PDF, версиями project.json и печатным отчётом.", wraplength=900).pack(anchor="w", padx=12, pady=12)
-        buttons=ttk.Frame(frame); buttons.pack(fill="x",padx=12,pady=8)
-        ttk.Button(buttons, text="Предпросмотр и состав листов", command=self.preview_report_pages).pack(side="left")
-        ttk.Button(buttons, text="Сохранить проект и сформировать PDF ППРк", command=self.save_and_report).pack(side="left",padx=8)
-        self.report_selection_var=tk.StringVar(value="Состав листов: полный комплект по умолчанию")
-        ttk.Label(frame,textvariable=self.report_selection_var).pack(anchor="w",padx=12,pady=4)
-        self.report_path_var = tk.StringVar(value="")
-        ttk.Label(frame, textvariable=self.report_path_var, wraplength=1000).pack(anchor="w", padx=12, pady=8)
+        self.release_config = PPRKReleaseConfig()
+        self.preview_fingerprint = None
+        self._release_refresh_job = None
+        self.release_vars = {}
+        self.report_selection_var = tk.StringVar(value="Предпросмотр ещё не сформирован")
+        self.report_path_var = tk.StringVar()
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", padx=6, pady=4)
+        ttk.Button(buttons, text="Предпросмотр", command=self.preview_report_pages).pack(side="left")
+        ttk.Button(buttons, text="Сохранить проект и PDF", command=self.save_and_report).pack(side="left", padx=4)
+        ttk.Label(frame, textvariable=self.report_selection_var).pack(anchor="w", padx=8)
+        ttk.Style(self).map("Release.TCombobox", fieldbackground=[("readonly", UI["field"])], foreground=[("readonly", UI["text"])])
+        self.release_tabs = ttk.Notebook(frame)
+        self.release_tabs.pack(fill="both", expand=True, padx=4)
+        panels = {}
+        for title in ("Реквизиты", "Согласования", "Разделы", "Приложения", "Комплектность"):
+            panels[title] = ttk.Frame(self.release_tabs)
+            self.release_tabs.add(panels[title], text=title)
+        fields = self._scrollable_tab_body(panels["Реквизиты"])
+        fields.columnconfigure(1, weight=1)
+        for row, (key, label) in enumerate(RELEASE_FIELDS.items()):
+            self.release_vars[key] = self._field(fields, row, label, width=16)
+        self.approval_tree = self._release_table(panels["Согласования"],
+            ("№", "Организация", "Должность", "ФИО", "Подпись", "Дата"), 8,
+            (30, 110, 95, 110, 80, 75))
+        bar = ttk.Frame(panels["Согласования"])
+        bar.pack(fill="x")
+        for action, label in (("edit", "Изменить"), ("add", "Добавить"), ("remove", "Удалить"), ("reset", "Очистить все")):
+            ttk.Button(bar, text=label, command=lambda a=action: self._edit_approval(a)).pack(side="left")
+        self.approval_tree.bind("<Double-1>", lambda _: self._edit_approval("edit"))
+
+        sections = self._scrollable_tab_body(panels["Разделы"])
+        sections.columnconfigure(1, weight=1)
+        self.release_vars["included_section_ids"] = self._field(sections, 0, "Включить (ID через запятую)", width=16)
+        self.release_vars["excluded_section_ids"] = self._field(sections, 1, "Исключить (ID через запятую)", width=16)
+        table_frame = ttk.Frame(sections)
+        table_frame.grid(row=2, column=0, columnspan=2, sticky="ew")
+        self.section_tree = self._release_table(table_frame, ("ID", "Раздел", "Включён", "Причина"), 6,
+                                                (145, 210, 65, 340))
+        override_frame = ttk.LabelFrame(sections, text="Ручные правки абзацев")
+        override_frame.grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.override_tree = self._release_table(override_frame, ("ID абзаца", "Версия", "Текст"), 3, (170, 70, 300))
+        self._record_buttons(override_frame, "overrides")
+
+        self.external_tree = self._release_table(panels["Приложения"],
+            tuple(EXTERNAL_FIELDS.values()), 7, (120, 160, 65, 65, 80, 90, 120, 100, 260, 65))
+        self._record_buttons(panels["Приложения"], "external_documents")
+        checks = panels["Комплектность"]
+        status_bar = ttk.Frame(checks)
+        status_bar.pack(anchor="w", pady=3)
+        ttk.Label(status_bar, text="Запросить статус").pack(side="left")
+        self.release_status_var = tk.StringVar(value=ReleaseStatus.PRELIMINARY.value)
+        ttk.Combobox(status_bar, style="Release.TCombobox", textvariable=self.release_status_var, state="readonly", width=16,
+                     values=[s.value for s in ReleaseStatus]).pack(side="left", padx=4)
+        ttk.Button(status_bar, text="Проверить", command=self._refresh_completeness).pack(side="left")
+        self.release_summary = ttk.Label(checks, text="Выберите вариант расчёта", wraplength=465)
+        self.release_summary.pack(anchor="w", padx=4)
+        self.issue_text = tk.Text(checks, wrap="word", height=6, width=40, bg=UI["field"], fg=UI["text"])
+        issue_scroll = ttk.Scrollbar(checks, command=self.issue_text.yview)
+        self.issue_text.configure(yscrollcommand=issue_scroll.set)
+        issue_scroll.pack(side="right", fill="y")
+        self.issue_text.pack(fill="both", expand=True)
+        ttk.Label(frame, textvariable=self.report_path_var, wraplength=480).pack(anchor="w", padx=6)
+        self._load_release_config(self.release_config)
+        for var in (*self.release_vars.values(), self.release_status_var, self.release_variant_var):
+            var.trace_add("write", self._invalidate_release)
+
+    @staticmethod
+    def _release_table(parent, columns, height, widths):
+        frame = ttk.Frame(parent)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        tree = ttk.Treeview(frame, columns=columns, show="headings", height=height, selectmode="browse")
+        for name, width in zip(columns, widths):
+            tree.heading(name, text=name)
+            tree.column(name, width=width, stretch=False)
+        tree.grid(row=0, column=0, sticky="nsew")
+        for orientation, command, row, column, sticky in (
+            ("horizontal", tree.xview, 1, 0, "ew"), ("vertical", tree.yview, 0, 1, "ns")
+        ):
+            scroll = ttk.Scrollbar(frame, orient=orientation, command=command)
+            scroll.grid(row=row, column=column, sticky=sticky)
+            tree.configure(**{("xscrollcommand" if orientation == "horizontal" else "yscrollcommand"): scroll.set})
+        return tree
+
+    def _load_release_config(self, config):
+        self.release_config = replace(config, approvals=approval_rows(config.approvals))
+        for key, var in self.release_vars.items():
+            value = getattr(config, key)
+            var.set(", ".join(value) if isinstance(value, list) else "" if value is None else str(value))
+        self.release_status_var.set(config.status.value)
+        self._refresh_release_records()
+
+    def _editor_config(self):
+        config = edit_release_fields(self.release_config, {key: var.get() for key, var in self.release_vars.items()})
+        return replace(config, status=ReleaseStatus(self.release_status_var.get()))
+
+    def _refresh_release_records(self):
+        for tree, records in ((self.approval_tree, self.release_config.approvals),
+                              (self.override_tree, self.release_config.overrides),
+                              (self.external_tree, self.release_config.external_documents)):
+            tree.delete(*tree.get_children())
+            for index, record in enumerate(records):
+                values = [("да" if value else "нет") if isinstance(value, bool) else value or ""
+                          for value in vars(record).values()]
+                if tree is self.approval_tree:
+                    values.insert(0, index + 1)
+                tree.insert("", "end", iid=str(index), values=values)
+
+    def _invalidate_release(self, *_args):
+        if "release_tabs" not in self.__dict__:
+            return
+        self.preview_fingerprint = None
+        self.report_selection_var.set("Предпросмотр устарел — сформируйте комплект заново")
+        if self._release_refresh_job is not None:
+            self.after_cancel(self._release_refresh_job)
+        self._release_refresh_job = self.after(250, self._refresh_completeness)
+
+    def _refresh_completeness(self):
+        self._release_refresh_job = None
+        if self.notebook.select() != str(self.tabs["6. Отчёт"]):
+            return
+        self.section_tree.delete(*self.section_tree.get_children())
+        try:
+            project = self._project(require_geometry=False)
+            project.pprk_release = self._editor_config()
+            index = self._selected_release_index()
+            current = index is not None and index < len(self.scenarios) and self._calculation_is_current(project)
+            if current:
+                scenario, verification = self.scenarios[index], self.scenario_verifications[index]
+            else:
+                scenario = ScenarioResult("BLOCKED", [], [], [])
+                verification = ScenarioVerificationV21(-1, IntegrationStatus.REJECTED, False, (), None, None)
+            view = prepare_release(project, scenario, verification)
+            self.release_summary.configure(text=f"Запрошен {view.bundle.requested_status.value}  •  Доступен {view.bundle.effective_status.value}")
+            for key, title, included, reason in view.sections:
+                self.section_tree.insert("", "end", values=(key, title, "да" if included else "нет", reason))
+            lines = [] if current else ["Расчёт • выполните актуальный расчёт и выберите вариант."]
+            for issue in view.issues:
+                prefix = "Блокирует" if issue.blocking else "Замечание"
+                lines.append(f"{prefix} • {issue.field_id}\n{issue.message}\n{issue_action(issue)}")
+            if verification.messages:
+                lines.extend(verification.messages)
+            text = "\n\n".join(lines) or "Замечаний нет."
+        except (ValueError, OSError) as exc:
+            self.release_summary.configure(text="Для проверки исправьте исходные данные")
+            text = str(exc)
+        self.issue_text.configure(state="normal")
+        self.issue_text.delete("1.0", "end")
+        self.issue_text.insert("1.0", text)
+        self.issue_text.configure(state="disabled")
+
+    def _record_buttons(self, panel, field):
+        bar = ttk.Frame(panel)
+        bar.pack(fill="x")
+        for label, action in (("Добавить", "add"), ("Изменить", "edit"), ("Удалить", "remove")):
+            ttk.Button(bar, text=label, command=lambda a=action: self._edit_record(field, a)).pack(side="left")
+
+    def _edit_approval(self, action):
+        rows = self.release_config.approvals
+        selected = self.approval_tree.selection()
+        if action == "add":
+            index = next((i for i, row in enumerate(rows) if not any(vars(row).values())), None)
+            if index is None:
+                messagebox.showinfo("Согласования", "Все восемь строк заняты. Выберите строку для изменения.")
+                return
+        elif action == "reset":
+            if not messagebox.askyesno("Согласования", "Очистить все восемь строк?"):
+                return
+            index = None
+        elif selected:
+            index = int(selected[0])
+        else:
+            return
+        if action in ("edit", "add"):
+            values = self._record_dialog("Согласование", APPROVAL_FIELDS, rows[index])
+            if values is None:
+                return
+            rows[index] = ApprovalSlot(**values)
+        else:
+            self.release_config.approvals = approval_rows(rows, action, index)
+        self._refresh_release_records()
+        self._invalidate_release()
+
+    def _edit_record(self, field, action):
+        external = field == "external_documents"
+        tree = self.external_tree if external else self.override_tree
+        records = getattr(self.release_config, field)
+        selected = tree.selection()
+        if not selected and action != "add":
+            return
+        index = len(records) if action == "add" else int(selected[0])
+        if action == "remove":
+            del records[index]
+        else:
+            if action == "add":
+                record = ExternalDocument("", "") if external else TemplateOverride("", "", "")
+            else:
+                record = records[index]
+            values = self._record_dialog("Внешний документ" if external else "Правка абзаца",
+                                         EXTERNAL_FIELDS if external else OVERRIDE_FIELDS, record)
+            if values is None:
+                return
+            result = type(record)(**values)
+            if action == "add":
+                records.append(result)
+            else:
+                records[index] = result
+        self._refresh_release_records()
+        self._invalidate_release()
+
+    def _record_dialog(self, title, labels, record):
+        paragraphs = {}
+        if isinstance(record, TemplateOverride):
+            try:
+                paragraphs = {p.paragraph_id: p for section in load_template_catalog() for p in section.paragraphs}
+            except ValueError as exc:
+                messagebox.showwarning(title, f"Проверьте каталог шаблонов. {exc}")
+                return None
+        dialog = tk.Toplevel(self)
+        dialog.title(title)
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.columnconfigure(1, weight=1)
+        variables = {}
+        result = []
+        for row, (key, label) in enumerate(labels.items()):
+            ttk.Label(dialog, text=label).grid(row=row, column=0, sticky="w", padx=6, pady=3)
+            value = getattr(record, key)
+            if isinstance(value, bool):
+                var = tk.BooleanVar(dialog, value=value)
+                widget = ttk.Checkbutton(dialog, variable=var)
+            elif key == "replacement_text":
+                widget = tk.Text(dialog, height=7, width=45, wrap="word")
+                widget.insert("1.0", value)
+                var = None
+                replacement = widget
+            else:
+                var = tk.StringVar(dialog, value="" if value is None else str(value))
+                if key == "paragraph_id":
+                    widget = ttk.Combobox(dialog, textvariable=var, values=tuple(paragraphs), width=37)
+                    def select_paragraph(_event):
+                        paragraph = paragraphs[variables["paragraph_id"].get()]
+                        variables["base_version"].set(paragraph.version)
+                        replacement.delete("1.0", "end")
+                        replacement.insert("1.0", paragraph.text)
+                    widget.bind("<<ComboboxSelected>>", select_paragraph)
+                elif key == "verification_status":
+                    widget = ttk.Combobox(dialog, style="Release.TCombobox", textvariable=var, values=("UNVERIFIED", "VERIFIED"), state="readonly")
+                else:
+                    widget = ttk.Entry(dialog, textvariable=var, width=37)
+            widget.grid(row=row, column=1, sticky="ew", padx=6, pady=3)
+            variables[key] = var
+            if key == "attachment_path":
+                def choose_pdf():
+                    path = filedialog.askopenfilename(parent=dialog, filetypes=[("PDF", "*.pdf")])
+                    if path:
+                        variables["attachment_path"].set(path)
+                        variables["present"].set(True)
+                var.trace_add("write", lambda *_: variables["verification_status"].set("UNVERIFIED"))
+                ttk.Button(dialog, text="PDF…", command=choose_pdf).grid(row=row, column=2)
+        def apply():
+            values = {k: var.get() if var is not None else replacement.get("1.0", "end-1c")
+                      for k, var in variables.items()}
+            if "appendix_order" in values:
+                try:
+                    values["appendix_order"] = int(values["appendix_order"]) if values["appendix_order"].strip() else None
+                except ValueError:
+                    messagebox.showwarning(title, "Укажите целое число для порядка приложения.", parent=dialog)
+                    return
+                if not values["document_id"].strip() or not values["title"].strip():
+                    messagebox.showwarning(title, "Заполните ID и название документа.", parent=dialog)
+                    return
+            result.append(values)
+            dialog.destroy()
+        ttk.Button(dialog, text="Сохранить", command=apply).grid(row=len(labels), column=1, sticky="e", pady=5)
+        self.wait_window(dialog)
+        return result[0] if result else None
+
+    def _current_release_inputs(self):
+        index = self._selected_release_index()
+        if index is None or index >= len(self.scenarios):
+            raise ValueError("Выполните расчёт и выберите вариант для выпуска.")
+        if self.scenario_verifications[index].scenario_index != index:
+            raise ValueError("Протокол относится к другому варианту. Выполните расчёт повторно.")
+        project = self._project()
+        if not self._calculation_is_current(project):
+            raise ValueError("Данные изменились после расчёта. Выполните расчёт повторно.")
+        if "release_vars" in self.__dict__:
+            project.pprk_release = self._editor_config()
+        return project, self.scenarios[index], self.scenario_verifications[index], index
+
+    def _current_release_fingerprint(self):
+        return release_fingerprint(*self._current_release_inputs())
+
+    def _watch_preview_sources(self, fingerprint):
+        if self.preview_fingerprint != fingerprint:
+            return
+        try:
+            current = self._current_release_fingerprint()
+        except (OSError, ValueError):
+            current = None
+        if current != fingerprint:
+            self._invalidate_release()
+        else:
+            self.after(1500, lambda: self._watch_preview_sources(fingerprint))
+
 
     def open_project(self):
         path=filedialog.askopenfilename(title="Открыть проект КранПлан",filetypes=[("Проект КранПлан","project.json"),("JSON","*.json")])
         if not path: return
         try:
             project=load_project(path)
+            self._load_release_config(project.pprk_release)
             for var,value in (
                 (self.project_name,project.name),(self.city,project.city),(self.year,project.year),(self.author,project.author),(self.email,project.email),
                 (self.pit_bottom,project.pit_bottom_m),(self.parapet,project.parapet_m),(self.organization,project.organization),(self.project_code,project.project_code),
@@ -1201,6 +1516,7 @@ class CranePlanApp(tk.Tk):
                 messagebox.showerror("Не векторный PDF", "В документе недостаточно векторных элементов. Растровые сканы в первой версии не поддерживаются.")
                 return
             self.plan_pdf = path
+            self._mark_calculation_changed()
             self.plan_crop_box=(0.0,0.0,1.0,1.0); self._clear_plan_geometry()
             self.plan_label.config(text=f"{Path(path).name}; страниц: {inspection.pages}; векторных элементов: {inspection.vector_lines + inspection.vector_rects}")
             self._show_plan()
@@ -1213,6 +1529,7 @@ class CranePlanApp(tk.Tk):
         path = filedialog.askopenfilename(title="Выберите PDF-разрез", filetypes=[("PDF", "*.pdf")])
         if path:
             self.section_pdf = path
+            self._mark_calculation_changed()
             self.section_crop_box=(0.0,0.0,1.0,1.0); self._clear_section_calibration()
             self.section_label.config(text=Path(path).name)
             self._show_section()
@@ -1390,10 +1707,12 @@ class CranePlanApp(tk.Tk):
     def reset_plan_crop(self):
         if not self.plan_pdf or not self._confirm_crop_reset(): return
         self._rebase_crop(False,(0.0,0.0,1.0,1.0)); self._show_plan(); self._redraw_loaded_markup(); self.status.set("План возвращён к полной странице без потери разметки.")
+        self._mark_calculation_changed()
 
     def reset_section_crop(self):
         if not self.section_pdf or not self._confirm_crop_reset(section=True): return
         self._rebase_crop(True,(0.0,0.0,1.0,1.0)); self._show_section(); self._redraw_section_calibration(); self.status.set("Разрез возвращён к полной странице без потери калибровки.")
+        self._mark_calculation_changed()
 
     def apply_plan_background(self):
         try: self._show_plan(); self._redraw_loaded_markup(); self.status.set("Интенсивность подложки плана обновлена.")
@@ -1464,13 +1783,16 @@ class CranePlanApp(tk.Tk):
             messagebox.showwarning("Недостаточно точек","Для контура здания требуется минимум три точки."); return
         self._normalize_section_building_reference()
         self.section_contour_closed=True; self._redraw_section_building_contour(); self.scenarios=[]; self.status.set("Контур здания на разрезе замкнут.")
+        self._mark_calculation_changed()
 
     def undo_section_contour_point(self):
         if self.section_contour_closed or not self.section_building_points: return
         self.section_building_points.pop(); self._redraw_section_building_contour(); self.scenarios=[]
+        self._mark_calculation_changed()
 
     def clear_section_building_contour(self):
         self.section_building_points.clear(); self.section_contour_pixels.clear(); self.section_contour_closed=False; self.section_canvas.delete("section_building"); self.scenarios=[]; self.status.set("Контур здания на разрезе очищен.")
+        self._mark_calculation_changed()
 
     def set_mode(self, mode):
         if mode != "calibration" and self.m_per_pixel is None:
@@ -1552,6 +1874,7 @@ class CranePlanApp(tk.Tk):
             self._mark_calculation_changed()
         elif self.mode == "storage":
             self.storage_zones.append(self.current_storage_points[:]); self.current_storage_points.clear(); self.contour_pixels["storage"]=[]
+            self._mark_calculation_changed()
             self.status.set(f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. Можно рисовать следующую.")
         else:
             self.closed_contours.add(self.mode)
@@ -1577,6 +1900,7 @@ class CranePlanApp(tk.Tk):
                 self.canvas.create_line(*pixels[index-1], x, y, fill=color, width=2, tags=("markup", draw_tag))
             self.canvas.create_oval(x-3,y-3,x+3,y+3,fill=color,outline=color,tags=("markup", draw_tag))
         self.status.set(f"Последняя вершина отменена. Осталось: {len(pixels)}.")
+        self._mark_calculation_changed()
 
     def clear_markup(self):
         self._clear_plan_geometry()
@@ -1597,6 +1921,7 @@ class CranePlanApp(tk.Tk):
             proposed = [pixel_to_world(point,self.origin_px,self.m_per_pixel) for point in points_px]
             if messagebox.askyesno("Автоматическое предложение", "Предложена рамка по векторным элементам. Использовать её как черновую границу площадки? После этого обязательно проверьте все точки."):
                 self.site_points = proposed
+                self._mark_calculation_changed()
                 self.contour_pixels["site"] = [(px*self.image_scale,py*self.image_scale) for px,py in points_px]
                 self.closed_contours.add("site")
                 coords=[]
@@ -1655,7 +1980,7 @@ class CranePlanApp(tk.Tk):
         )
         excluded={
             id(self.status),id(self.release_variant_var),id(self.report_selection_var),
-            id(self.report_path_var),id(self.calculation_state_var),
+            id(self.report_path_var),id(self.calculation_state_var),id(self.release_status_var),
         }
         self._recalculation_traces=[]
         seen=set()
@@ -1666,6 +1991,7 @@ class CranePlanApp(tk.Tk):
                 self._recalculation_traces.append((value,token))
 
     def _mark_calculation_changed(self) -> None:
+        self._invalidate_release()
         if "recalculation" in self.__dict__:
             self.recalculation.mark_changed()
 
@@ -1781,6 +2107,7 @@ class CranePlanApp(tk.Tk):
         self.status.set("Предупреждение принято для текущей ревизии; выпуск требует экспертной проверки.")
 
     def _reset_calculation_results(self) -> None:
+        self._invalidate_release()
         self.scenarios = []
         self.scenario_verifications = []
         self.selected_release_index = None
@@ -1811,6 +2138,10 @@ class CranePlanApp(tk.Tk):
         # are not themselves engineering inputs; excluding them avoids a
         # circular hash change immediately after accepting a warning.
         data["warning_acceptances"]=[]
+        data.pop("pprk_release", None)
+        for key in ("source_plan_pdf", "source_section_pdf"):
+            if data.get(key):
+                data[key + "_sha256"] = source_digest(data[key])
         return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
     def _calculation_is_current(self, project: ProjectInput) -> bool:
@@ -1906,6 +2237,7 @@ class CranePlanApp(tk.Tk):
                 except ValueError as exc:
                     raise ValueError("Выберите груз") from exc
                 self.work_points.append(WorkPoint(world[0],world[1],level,load_index,f"Точка подачи {len(self.work_points)+1}",special_var.get()))
+                self._mark_calculation_changed()
                 x,y=canvas_point; self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup")
                 self.canvas.create_text(x+7,y-7,text=str(len(self.work_points)),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
                 dialog.destroy(); self.status.set(f"Добавлена точка подачи для груза «{loads[load_index].name}».")
@@ -2005,9 +2337,9 @@ class CranePlanApp(tk.Tk):
             self.results.insert("end","\nДля полного комплекта ППРк рекомендуется дополнить:\n")
             for item in reminders: self.results.insert("end",f"  • {item}\n")
 
-    def _project(self):
-        if len(self.site_points)<3 or len(self.building_points)<3: raise ValueError("Нужно нанести границу площадки и контур здания минимум по трём точкам")
-        if not self.work_points: raise ValueError("Нужно нанести точки подачи грузов на здание")
+    def _project(self, *, require_geometry=True):
+        if require_geometry and (len(self.site_points)<3 or len(self.building_points)<3): raise ValueError("Нужно нанести границу площадки и контур здания минимум по трём точкам")
+        if require_geometry and not self.work_points: raise ValueError("Нужно нанести точки подачи грузов на здание")
         loads=self._collect_loads()
         for wp in self.work_points: wp.load_index=min(wp.load_index,len(loads)-1)
         project = ProjectInput(
@@ -2034,8 +2366,9 @@ class CranePlanApp(tk.Tk):
             project.section_m_per_pixel=self.section_m_per_pixel
         project.organization=self.organization.get().strip(); project.project_code=self.project_code.get().strip()
         project.project_stage=self.project_stage.get().strip() or "ППРк"; project.checked_by=self.checked_by.get().strip(); project.approved_by=self.approved_by.get().strip()
-        input_hash=hashlib.sha256(self._project_snapshot(project).encode("utf-8")).hexdigest()
-        project.warning_acceptances=current_warning_acceptances(self.warning_acceptances,input_hash)
+        if self.warning_acceptances:
+            input_hash=hashlib.sha256(self._project_snapshot(project).encode("utf-8")).hexdigest()
+            project.warning_acceptances=current_warning_acceptances(self.warning_acceptances,input_hash)
         return project
 
     def run_calculation(self):
@@ -2116,152 +2449,117 @@ class CranePlanApp(tk.Tk):
         except Exception as exc: messagebox.showerror("Расчёт не выполнен",str(exc))
 
     def preview_report_pages(self):
-        temp=None
+        temp = None
         try:
-            if not self.scenarios: self.run_calculation()
-            if not self.scenarios: return
-            selected_index=self._selected_release_index()
-            if selected_index is None or selected_index>=len(self.scenario_verifications):
-                messagebox.showwarning("Выберите вариант","Выберите рассчитанный вариант для предпросмотра.")
-                return
-            verification=self.scenario_verifications[selected_index]
-            report_scenario=scenario_for_report(self.scenarios[selected_index],verification)
-            document_status={
-                IntegrationStatus.EXPERT_REVIEW_REQUIRED:(
-                    "ПРЕДУПРЕЖДЕНИЕ ПРИНЯТО — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
-                    if verification.release_allowed else
-                    "НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
-                ),
-                IntegrationStatus.REJECTED:"НЕ ДЛЯ ВЫПУСКА — ВАРИАНТ ОТКЛОНЁН",
-            }.get(verification.status)
-            project=self._project()
-            if not self._calculation_is_current(project):
-                messagebox.showwarning("Расчёт устарел","Исходные данные изменены после расчёта. Выполните расчёт повторно.")
-                return
-            temp=TemporaryDirectory(prefix="craneplan_preview_")
-            preview_path=Path(temp.name)/"preview.pdf"
-            self.status.set("Формируется предпросмотр листов..."); self.update_idletasks()
-            generate_report(preview_path,project,[report_scenario],document_status=document_status)
+            if not self.scenarios:
+                self.run_calculation()
+            inputs = self._current_release_inputs()
+            fingerprint = release_fingerprint(*inputs)
+            view = prepare_release(*inputs[:3])
+            if view.bundle.requested_status != view.bundle.effective_status:
+                project, scenario, verification, _ = inputs
+                draft = replace(project, pprk_release=replace(project.pprk_release, status=ReleaseStatus.PRELIMINARY))
+                view = prepare_release(draft, scenario, verification)
+            temp = TemporaryDirectory(prefix="craneplan_preview_")
+            preview_path = Path(temp.name) / "preview.pdf"
+            self.status.set("Формируется предпросмотр полного ППРк…")
+            self.update_idletasks()
+            publish_release(preview_path, view, fingerprint, self._current_release_fingerprint, render=generate_report)
             from pypdf import PdfReader
-            reader=PdfReader(str(preview_path)); page_count=len(reader.pages); titles=[]
-            for number,page in enumerate(reader.pages,1):
-                lines=[line.strip() for line in (page.extract_text() or "").splitlines() if line.strip()]
-                title=lines[0] if lines else f"Лист {number}"
-                titles.append(title[:100])
-            if getattr(reader,"stream",None): reader.stream.close()
-            if self.report_page_order is None or set(self.report_page_order)!=set(range(page_count)):
-                order=list(range(page_count)); excluded=set()
-            else:
-                order=list(self.report_page_order); excluded=set(self.report_excluded_pages)&set(order)
-            dialog=tk.Toplevel(self); dialog.title("Предпросмотр и состав листов ППРк"); dialog.geometry("1180x760"); dialog.configure(bg=UI["panel"]); dialog.transient(self); dialog.grab_set()
-            left=ttk.Frame(dialog); left.pack(side="left",fill="y",padx=8,pady=8)
-            tree=ttk.Treeview(left,columns=("included","number","title"),show="headings",height=27)
-            tree.heading("included",text="Включён"); tree.heading("number",text="Исх. №"); tree.heading("title",text="Наименование листа")
-            tree.column("included",width=70,anchor="center"); tree.column("number",width=55,anchor="center"); tree.column("title",width=420)
-            tree.pack(fill="y",expand=True)
-            preview=ttk.Label(dialog,anchor="center"); preview.pack(side="right",fill="both",expand=True,padx=8,pady=8)
-            controls=ttk.Frame(left); controls.pack(fill="x",pady=6)
-            preview_photo=[None]
-
-            def rebuild(select_index=None):
-                tree.delete(*tree.get_children())
-                for position,page_index in enumerate(order):
-                    tree.insert("","end",iid=str(page_index),values=("нет" if page_index in excluded else "да",page_index+1,titles[page_index]))
-                if select_index is not None:
-                    tree.selection_set(str(select_index)); tree.focus(str(select_index)); tree.see(str(select_index))
-
+            with preview_path.open("rb") as stream:
+                titles = []
+                for number, page in enumerate(PdfReader(stream).pages, 1):
+                    lines = (page.extract_text() or "").strip().splitlines()
+                    titles.append(lines[0][:100] if lines else f"Лист {number}")
+            dialog = tk.Toplevel(self)
+            dialog.title(f"Предпросмотр ППРк — {view.bundle.effective_status.value}")
+            dialog.geometry(f"{min(1080,self.winfo_screenwidth()-40)}x{min(720,self.winfo_screenheight()-80)}")
+            dialog.transient(self)
+            dialog.grab_set()
+            left = ttk.Frame(dialog)
+            left.pack(side="left", fill="y", padx=6, pady=6)
+            tree = self._release_table(left, ("Стр.", "Физический лист"), 18, (45, 280))
+            for i, title in enumerate(titles):
+                tree.insert("", "end", iid=str(i), values=(i + 1, title))
+            preview = ttk.Label(dialog, anchor="center")
+            preview.pack(side="right", fill="both", expand=True)
             def show_selected(_event=None):
-                selected=tree.selection()
-                if not selected: return
-                page_index=int(selected[0]); image=render_page(preview_path,page_index,.7)
-                image.thumbnail((520,650)); preview_photo[0]=ImageTk.PhotoImage(image)
-                preview.configure(image=preview_photo[0],text="")
-
-            def toggle():
-                selected=tree.selection()
-                if not selected: return
-                page_index=int(selected[0])
-                if page_index in excluded: excluded.remove(page_index)
-                else: excluded.add(page_index)
-                rebuild(page_index); show_selected()
-
-            def move(delta):
-                selected=tree.selection()
-                if not selected: return
-                page_index=int(selected[0]); position=order.index(page_index); target=position+delta
-                if target<0 or target>=len(order): return
-                order[position],order[target]=order[target],order[position]; rebuild(page_index); show_selected()
-
-            def close(save=False):
-                if save:
-                    included=[page for page in order if page not in excluded]
-                    if not included:
-                        messagebox.showwarning("Пустой комплект","Оставьте включённым хотя бы один лист.",parent=dialog); return
-                    self.report_page_order=list(order); self.report_excluded_pages=set(excluded)
-                    self.report_selection_var.set(f"Состав листов: включено {len(included)} из {len(order)}; порядок сохранён")
-                    self.status.set("Состав и порядок листов сохранены для итогового PDF.")
-                dialog.destroy(); temp.cleanup()
-
-            ttk.Button(controls,text="Включить / исключить",command=toggle).pack(side="left")
-            ttk.Button(controls,text="Вверх",command=lambda:move(-1)).pack(side="left",padx=3)
-            ttk.Button(controls,text="Вниз",command=lambda:move(1)).pack(side="left",padx=3)
-            ttk.Button(left,text="Применить состав и порядок",command=lambda:close(True)).pack(fill="x",pady=3)
-            ttk.Button(left,text="Закрыть без изменений",command=lambda:close(False)).pack(fill="x",pady=3)
-            tree.bind("<<TreeviewSelect>>",show_selected); dialog.protocol("WM_DELETE_WINDOW",lambda:close(False))
-            rebuild(order[0]); show_selected(); self.status.set("Предпросмотр готов. Настройте состав и порядок листов.")
+                selected = tree.selection()
+                if selected:
+                    image = render_page(preview_path, int(selected[0]), .7)
+                    image.thumbnail((560, 620))
+                    preview.photo = ImageTk.PhotoImage(image)
+                    preview.configure(image=preview.photo)
+            def close():
+                dialog.destroy()
+                temp.cleanup()
+            ttk.Label(left, text="Порядок соответствует физическим ссылкам.\nСостав меняется на вкладках «Разделы» и «Приложения».",
+                      wraplength=325).pack(anchor="w", pady=4)
+            ttk.Label(left, textvariable=self.report_selection_var, wraplength=325).pack(anchor="w")
+            ttk.Button(left, text="Закрыть", command=close).pack()
+            tree.bind("<<TreeviewSelect>>", show_selected)
+            dialog.protocol("WM_DELETE_WINDOW", close)
+            tree.selection_set("0")
+            self.preview_fingerprint = fingerprint
+            self.report_selection_var.set(f"Предпросмотр актуален • {view.bundle.effective_status.value} • {len(titles)} стр.")
+            self._watch_preview_sources(fingerprint)
+            self.status.set("Предпросмотр готов.")
         except Exception as exc:
-            if temp is not None: temp.cleanup()
-            messagebox.showerror("Предпросмотр не выполнен",str(exc))
+            if temp is not None:
+                temp.cleanup()
+            messagebox.showerror("Предпросмотр не выполнен", str(exc))
 
     def save_and_report(self):
         try:
-            if not self.scenarios: self.run_calculation()
-            if not self.scenarios: return
-            selected_index=self._selected_release_index()
-            verification_issues=release_blockers(self.scenario_verifications,selected_index)
-            if verification_issues:
-                messagebox.showwarning(
-                    "Выпуск ППРк заблокирован",
-                    "\n".join("• "+item for item in verification_issues),
-                )
+            if not self.scenarios:
+                self.run_calculation()
+            index = self._selected_release_index()
+            blockers = release_blockers(self.scenario_verifications, index)
+            if blockers:
+                messagebox.showwarning("Выпуск ППРк заблокирован", "\n".join(blockers))
                 return
-            verification=self.scenario_verifications[selected_index]
-            selected_scenario=self.scenarios[selected_index]
-            project=self._project()
-            if not self._calculation_is_current(project):
-                messagebox.showwarning("Выпуск ППРк заблокирован","Исходные данные изменены после расчёта. Выполните расчёт повторно.")
-                return
-            release_issues=[]
-            if not project.name.strip(): release_issues.append("Не заполнено название объекта.")
-            if not project.city.strip(): release_issues.append("Не заполнен город.")
-            if not project.site.unloading_zone: release_issues.append("Не нанесена зона разгрузки.")
-            if not project.site.storage_zones: release_issues.append("Не нанесена зона складирования.")
-            if not project.site.restricted_zones and not project.restricted_zones_confirmed: release_issues.append("Не подтверждено наличие или отсутствие запретных зон.")
-            if selected_scenario.accounted_lifts!=selected_scenario.total_active_lifts: release_issues.append("Не все активные подъёмы учтены в расчёте.")
-            if release_issues:
-                messagebox.showwarning("Выпуск ППРк заблокирован","Дополните исходные данные:\n\n"+"\n".join("• "+item for item in release_issues)); return
+            inputs = self._current_release_inputs()
+            project, scenario, verification, index = inputs
+            fingerprint = release_fingerprint(*inputs)
+            view = prepare_release(project, scenario, verification)
+            view.require_requested_status()
             if verification.protocol is None:
-                messagebox.showwarning("Выпуск ППРк заблокирован","Для выбранного варианта отсутствует расчётный протокол ядра 2.1.")
-                return
-            self.project_root.mkdir(parents=True,exist_ok=True)
-            folder=create_project_folder(self.project_root,project)
-            if self.plan_pdf: project.source_plan_pdf=str(copy_source_pdf(self.plan_pdf,folder,"план"))
-            if self.section_pdf: project.source_section_pdf=str(copy_source_pdf(self.section_pdf,folder,"разрез"))
-            save_project(
-                folder,
-                project,
-                [s.to_dict() for s in self.scenarios],
-                selected_scenario_index=selected_index,
-                scenario_verifications=[item.to_dict() for item in self.scenario_verifications],
-            )
-            selected_pages=None if self.report_page_order is None else [page for page in self.report_page_order if page not in self.report_excluded_pages]
-            report_scenario=scenario_for_report(selected_scenario,verification)
-            save_protocol_atomic(folder/"reports"/"calculation_protocol_v21.json",verification.protocol)
-            report=generate_report(folder/"reports"/"ППРк_предварительный.pdf",project,[report_scenario],selected_pages=selected_pages)
+                raise ValueError("Для выпуска выполните расчёт с протоколом проверки.")
+            folder = create_project_folder(self.project_root, project)
+            names = {ReleaseStatus.PRELIMINARY: "предварительный", ReleaseStatus.REVIEW: "на_проверку",
+                     ReleaseStatus.COORDINATION: "на_согласование", ReleaseStatus.APPROVED: "утверждённый",
+                     ReleaseStatus.PRODUCTION: "в_производство"}
+            report = folder / "reports" / f"ППРк_{names[view.bundle.effective_status]}.pdf"
+            sources = [project.source_plan_pdf, project.source_section_pdf,
+                       *(doc.attachment_path for doc in project.pprk_release.external_documents)]
+            if any(source and (Path(source).resolve() == report.resolve()
+                               or (report.exists() and Path(source).exists() and report.samefile(source)))
+                   for source in sources):
+                raise ValueError("Исходный PDF совпадает с выходным файлом. Выберите отдельный исходный документ.")
+            def stage_project(directory):
+                saved = replace(project)
+                (directory / "sources").mkdir()
+                (directory / "reports").mkdir()
+                for key, role in (("source_plan_pdf", "план"), ("source_section_pdf", "разрез")):
+                    source = getattr(project, key)
+                    if source:
+                        copied = copy_source_pdf(source, directory, role)
+                        setattr(saved, key, str(folder / copied.relative_to(directory)))
+                save_protocol_atomic(directory / "reports" / "calculation_protocol_v21.json", verification.protocol)
+                save_project(directory, saved, [s.to_dict() for s in self.scenarios], selected_scenario_index=index,
+                             scenario_verifications=[v.to_dict() for v in self.scenario_verifications])
+                return [(p, folder / p.relative_to(directory)) for p in directory.rglob("*") if p.is_file()]
+
+            publish_release(report, view, fingerprint, self._current_release_fingerprint,
+                            render=generate_report, stage_files=stage_project)
             self.report_path_var.set(f"Готово: {report}")
             self.status.set("Проект и PDF сохранены.")
-            messagebox.showinfo("Готово",f"Проект сохранён:\n{folder}")
-        except Exception as exc: messagebox.showerror("Ошибка сохранения",str(exc))
+            messagebox.showinfo("Готово", f"Проект сохранён:\n{folder}")
+        except (ValueError, OSError) as exc:
+            messagebox.showwarning("Выпуск ППРк заблокирован", str(exc))
+        except Exception as exc:
+            messagebox.showerror("Ошибка сохранения", str(exc))
+
 
     def destroy(self):
         if "recalculation" in self.__dict__:

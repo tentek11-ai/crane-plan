@@ -96,6 +96,15 @@ def _documents(documents: Iterable[ExternalDocument], protected=()):
     return accepted, tuple(issues)
 
 
+def inspect_external_document(document: ExternalDocument) -> tuple[CompletenessIssue, ...]:
+    """Preflight a selected local PDF using the same checks as final assembly."""
+    try:
+        _, issues = _documents((document,))
+        return issues
+    except PPRKMergeError as error:
+        return error.issues
+
+
 def _unchanged(snapshots):
     for source, original in snapshots:
         if hashlib.sha256(source.read_bytes()).digest() != hashlib.sha256(original).digest():
