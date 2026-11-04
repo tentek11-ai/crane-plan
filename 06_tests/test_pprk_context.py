@@ -9,6 +9,7 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.engine.domain import SourceKind, SourceLocator  # noqa: E402
+from crane_plan.engine import load_catalog_v3, verify_scenario_v21  # noqa: E402
 from crane_plan.engine.integration import IntegrationStatus, ScenarioVerificationV21  # noqa: E402
 from crane_plan.engine.verification import VerificationCheck, VerificationReport, VerificationStatus  # noqa: E402
 from crane_plan.models import (  # noqa: E402
@@ -149,7 +150,7 @@ def _fixture():
         result_sha256="b" * 64,
         algorithm_version="3.0.1",
         verification=VerificationReport(VerificationStatus.VALID, checks),
-        catalog=(SimpleNamespace(id="CFG-130", max_capacity_kg=6000.0, source=SOURCE),),
+        catalog=(SimpleNamespace(id="CFG-130", capacity_curve=(SimpleNamespace(radius_m=3.0, capacity_kg=6000.0), SimpleNamespace(radius_m=45.0, capacity_kg=1800.0)), source=SOURCE),),
         solution=SimpleNamespace(
             stages=(SimpleNamespace(stage_id="MAIN_STAGE", placements=(solution_placement,), assignments=(assignment,)),)
         ),
@@ -244,7 +245,8 @@ class PPRKContextTests(unittest.TestCase):
 
     def test_requires_every_check_for_every_assignment_and_blocks_rejected_result(self):
         project, scenario, verification = _fixture()
-        second = Placement("CR-2", "Liebherr 130 EC-B 6", 10.0, -8.0, [0], 28.0, 36.0, jib_length_m=40.0)
+        scenario.placements[0].crane_id = "LIEBHERR-SHARED-CONFIG"
+        second = Placement("LIEBHERR-SHARED-CONFIG", "Liebherr 130 EC-B 6", 10.0, -8.0, [0], 28.0, 36.0, jib_length_m=40.0)
         scenario.placements.append(second)
         second_solution = SimpleNamespace(
             id="CR-2", stage_id="MAIN_STAGE", configuration_id="CFG-130", x_m=10.0, y_m=-8.0
@@ -274,6 +276,9 @@ class PPRKContextTests(unittest.TestCase):
         context = build_pprk_context(project, scenario, verification)
 
         fields = {issue.field_id for issue in context.completeness_issues}
+        self.assertEqual(context.crane_ids, ("CR-1", "CR-2"))
+        self.assertEqual(context.values["crane_configuration_ids"], ("LIEBHERR-SHARED-CONFIG", "LIEBHERR-SHARED-CONFIG"))
+        self.assertFalse(any(trace.crane_id == "LIEBHERR-SHARED-CONFIG" for trace in context.traces))
         self.assertIn("verification.status", fields)
         self.assertIn("OP-W2-L1/CR-2/CAPACITY_INSUFFICIENT", fields)
         self.assertIn("OP-W2-L1/CR-2/HEIGHT", fields)
@@ -402,6 +407,70 @@ class PPRKContextTests(unittest.TestCase):
         codes = {issue.code for issue in context.completeness_issues}
         self.assertIn("PPRK_LOADS_UNVERIFIED", codes)
         self.assertIn("PPRK_ZONES_UNVERIFIED", codes)
+
+    def test_real_engine_protocol_builds_context_and_transfers_all_numeric_checks(self):
+        catalog = load_catalog_v3(ROOT / "02_processed_data/cranes/crane_configurations_v3.json")
+        project = ProjectInput(
+            "Дом",
+            "Москва",
+            2026,
+            "",
+            "",
+            -3.0,
+            27.0,
+            SiteInput(
+                [(-80, -80), (80, -80), (80, 80), (-80, 80)],
+                [(20, -10), (40, -10), (40, 10), (20, 10)],
+                unloading_zone=[(-20, -5), (-10, -5), (-10, 5), (-20, 5)],
+                storage_zones=[[(-10, -5), (0, -5), (0, 5), (-10, 5)]],
+                min_crane_to_building_m=1.0,
+                max_crane_to_building_m=25.0,
+            ),
+            [Load("Бадья", 1200.0, 100.0, 1.8, 1.8, 2.4, 12)],
+            [WorkPoint(25.0, 0.0, 20.0, 0, "Подача 1")],
+            loads_verified=True,
+            organization="ООО Проект",
+            project_code="ППРк-REAL",
+        )
+        project.pprk_release.object_address = "Москва, реальный тестовый объект"
+        scenario = ScenarioResult(
+            "PASS",
+            [
+                Placement(
+                    "LIEBHERR-130-ECB-6-60",
+                    "130 EC-B 6",
+                    0.0,
+                    0.0,
+                    [0],
+                    25.0,
+                    25.0,
+                    60.0,
+                    max_free_standing_height_m=44.4,
+                    accepted_crane_height_m=44.4,
+                )
+            ],
+            [],
+            [],
+        )
+        verification = verify_scenario_v21(
+            project,
+            scenario,
+            catalog,
+            scenario_index=0,
+            run_id="RUN-REAL",
+            created_at="2026-11-04T12:00:00+03:00",
+        )
+
+        context = build_pprk_context(project, scenario, verification)
+
+        self.assertEqual(context.crane_ids, ("SCENARIO-1-CRANE-1",))
+        self.assertEqual(context.values["crane_configuration_ids"], ("LIEBHERR-130-ECB-6-60",))
+        self.assertEqual(context.values["max_capacity_t"], 6.0)
+        self.assertEqual(context.trace("verification.base_clearance.measured", "", "SCENARIO-1-CRANE-1").value, 20.0)
+        self.assertEqual(context.trace("verification.danger_zone_inside_site.measured", "OP-W1-L1", "SCENARIO-1-CRANE-1").value, 9.4)
+        numeric_checks = [trace for trace in context.traces if trace.field_id.startswith("verification.") and isinstance(trace.value, (int, float))]
+        self.assertTrue(numeric_checks)
+        self.assertTrue(all(trace.source and trace.rule and trace.algorithm_version for trace in numeric_checks))
 
     def test_missing_protocol_is_explicit_and_never_invented(self):
         project, scenario, verification = _fixture()

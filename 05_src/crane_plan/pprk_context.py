@@ -149,6 +149,37 @@ def build_pprk_context(
         if match:
             operation_ids_by_load.setdefault(int(match.group(1)) - 1, []).append(str(operation.id))
 
+    solution = getattr(protocol, "solution", None)
+    solution_placements: list[tuple[str, object]] = []
+    expected_assignments: set[tuple[str, str]] = set()
+    for stage in getattr(solution, "stages", ()) or ():
+        for placement in getattr(stage, "placements", ()) or ():
+            solution_placements.append((str(getattr(stage, "stage_id", "")), placement))
+        for assignment in getattr(stage, "assignments", ()) or ():
+            expected_assignments.add((str(assignment.operation_id), str(assignment.placement_id)))
+
+    # Canonical identity is the protocol placement ID.  Legacy ``crane_id`` is
+    # a configuration/catalog identifier and is retained separately.
+    unused_solution_indexes = set(range(len(solution_placements)))
+    canonical_crane_ids: list[str] = []
+    for placement_index, legacy in enumerate(scenario.placements):
+        matched_index = next(
+            (
+                index
+                for index in sorted(unused_solution_indexes)
+                if (getattr(solution_placements[index][1], "x_m", None), getattr(solution_placements[index][1], "y_m", None))
+                == (legacy.x, legacy.y)
+            ),
+            None,
+        )
+        if matched_index is None and placement_index in unused_solution_indexes:
+            matched_index = placement_index
+        if matched_index is None:
+            canonical_crane_ids.append(legacy.crane_id)
+        else:
+            unused_solution_indexes.remove(matched_index)
+            canonical_crane_ids.append(str(getattr(solution_placements[matched_index][1], "id", legacy.crane_id)))
+
     active_load_rows = [(index, load) for index, load in enumerate(project.loads) if load.active]
     active_loads = [load for _, load in active_load_rows]
     for original_index, load in active_load_rows:
@@ -163,10 +194,11 @@ def build_pprk_context(
             add("load.length_m", load.length_m, "m", load_source, "User-confirmed load geometry", "PROJECT-SCHEMA-4", operation_id=operation_id, verified=project.loads_verified)
             add("load.lift_count", load.lifts, "count", load_source, "User-entered active lift count", "PROJECT-SCHEMA-4", operation_id=operation_id, verified=project.loads_verified)
 
-    crane_ids = tuple(placement.crane_id for placement in scenario.placements)
+    crane_ids = tuple(canonical_crane_ids)
     for placement_index, placement in enumerate(scenario.placements):
         source = f"ScenarioResult.placements[{placement_index}]"
-        crane_id = placement.crane_id
+        crane_id = canonical_crane_ids[placement_index]
+        traces.append(PPRKValueTrace("crane.configuration_id", placement.crane_id, "", source, "Legacy/catalog configuration identity", algorithm_version, crane_id=crane_id, verified=verified_result))
         for field_id, value, unit, rule in (
             ("crane.x_m", placement.x, "m", "Selected crane base coordinate"),
             ("crane.y_m", placement.y, "m", "Selected crane base coordinate"),
@@ -247,16 +279,22 @@ def build_pprk_context(
     for route_index, route in enumerate(scenario.routes):
         route_operation_ids.append(route.operation_id)
         route_source = f"ScenarioResult.routes[{route_index}] input={route.input_sha256}"
-        add("route.transport_hook_height_m", route.transport_hook_height_m, "m", route_source, "Accepted route transport height", operation_id=route.operation_id)
+        route_crane_id = next((crane_id for operation_id, crane_id in expected_assignments if operation_id == route.operation_id), "")
+        if not route_crane_id:
+            work_match = re.match(r"WP(\d+):", route.operation_id)
+            if work_match:
+                prefix = f"OP-W{work_match.group(1)}-"
+                route_crane_id = next((crane_id for operation_id, crane_id in expected_assignments if operation_id.startswith(prefix)), "")
+        add("route.transport_hook_height_m", route.transport_hook_height_m, "m", route_source, "Accepted route transport height", operation_id=route.operation_id, crane_id=route_crane_id)
         for waypoint_index, waypoint in enumerate(route.waypoints):
             waypoint_source = f"{route_source}.waypoints[{waypoint_index}]"
-            add("route.waypoint.x_m", waypoint.x, "m", waypoint_source, "Accepted route waypoint", operation_id=route.operation_id)
-            add("route.waypoint.y_m", waypoint.y, "m", waypoint_source, "Accepted route waypoint", operation_id=route.operation_id)
-            add("route.waypoint.hook_height_m", waypoint.hook_height_m, "m", waypoint_source, "Accepted route waypoint hook height", operation_id=route.operation_id)
+            add("route.waypoint.x_m", waypoint.x, "m", waypoint_source, "Accepted route waypoint", operation_id=route.operation_id, crane_id=route_crane_id)
+            add("route.waypoint.y_m", waypoint.y, "m", waypoint_source, "Accepted route waypoint", operation_id=route.operation_id, crane_id=route_crane_id)
+            add("route.waypoint.hook_height_m", waypoint.hook_height_m, "m", waypoint_source, "Accepted route waypoint hook height", operation_id=route.operation_id, crane_id=route_crane_id)
         for alternative_index, alternative in enumerate(route.alternatives):
             alternative_source = f"{route_source}.alternatives[{alternative_index}]"
-            add("route.alternative.min_clearance_m", alternative.min_clearance_m, "m", alternative_source, "Accepted route-alternative clearance", operation_id=route.operation_id)
-            add("route.alternative.path_length_m", alternative.path_length_m, "m", alternative_source, "Accepted route-alternative length", operation_id=route.operation_id)
+            add("route.alternative.min_clearance_m", alternative.min_clearance_m, "m", alternative_source, "Accepted route-alternative clearance", operation_id=route.operation_id, crane_id=route_crane_id)
+            add("route.alternative.path_length_m", alternative.path_length_m, "m", alternative_source, "Accepted route-alternative length", operation_id=route.operation_id, crane_id=route_crane_id)
 
     # The protocol route carries the canonical operation/placement identities;
     # legacy scenario routes may retain older logistics labels.
@@ -303,7 +341,7 @@ def build_pprk_context(
         if value is not None:
             add(field_id, value, unit, source, rule)
     for crane_index, work_hours in enumerate(scenario.crane_work_hours):
-        add("schedule.crane_work_hours", work_hours, "hour", f"ScenarioResult.crane_work_hours[{crane_index}]", "Accepted calculated crane work duration", crane_id=scenario.placements[crane_index].crane_id if crane_index < len(scenario.placements) else "")
+        add("schedule.crane_work_hours", work_hours, "hour", f"ScenarioResult.crane_work_hours[{crane_index}]", "Accepted calculated crane work duration", crane_id=canonical_crane_ids[crane_index] if crane_index < len(canonical_crane_ids) else "")
 
     check_source = None
     if verification.engine_result is not None:
@@ -315,14 +353,35 @@ def build_pprk_context(
     checks_by_assignment: dict[tuple[str, str], dict[str, object]] = {}
     work_radii: list[float] = []
     verified_heights: list[float] = []
+    verification_outputs: list[dict[str, object]] = []
     for check in checks:
+        source = _source_text(check.sources, f"CalculationProtocol[{getattr(protocol, 'run_id', '')}]")
+        common = {"operation_id": check.operation_id or "", "crane_id": check.crane_id or "", "verified": bool(check.passed)}
+        code_id = str(check.code).lower()
+        output_row: dict[str, object] = {
+            "code": check.code,
+            "passed": bool(check.passed),
+            "operation_id": check.operation_id or "",
+            "crane_id": check.crane_id or "",
+            "units": check.units,
+        }
+        for role, value in (("measured", check.measured_value), ("limit", check.limit)):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                add(
+                    f"verification.{code_id}.{role}",
+                    value,
+                    check.units,
+                    source,
+                    f"Independent engine verification output {check.code} ({role})",
+                    **common,
+                )
+                output_row[role] = value
+        verification_outputs.append(output_row)
         if check.code not in required_checks:
             continue
         assignment_key = (check.operation_id or "", check.crane_id or "")
         checks_by_assignment.setdefault(assignment_key, {})[check.code] = check
-        source = _source_text(check.sources, f"CalculationProtocol[{getattr(protocol, 'run_id', '')}]")
         rule = _CHECK_RULES[check.code]
-        common = {"operation_id": check.operation_id or "", "crane_id": check.crane_id or "", "verified": bool(check.passed)}
         if check.code == "REACH":
             add("reach.required_m", check.measured_value, check.units, source, rule, **common)
             add("reach.available_m", check.limit, check.units, source, rule, **common)
@@ -336,15 +395,6 @@ def build_pprk_context(
             add("height.available_m", check.limit, check.units, source, rule, **common)
             if isinstance(check.measured_value, (int, float)):
                 verified_heights.append(float(check.measured_value))
-
-    solution = getattr(protocol, "solution", None)
-    expected_assignments: set[tuple[str, str]] = set()
-    solution_placements: list[tuple[str, object]] = []
-    for stage in getattr(solution, "stages", ()) or ():
-        for placement in getattr(stage, "placements", ()) or ():
-            solution_placements.append((str(getattr(stage, "stage_id", "")), placement))
-        for assignment in getattr(stage, "assignments", ()) or ():
-            expected_assignments.add((str(assignment.operation_id), str(assignment.placement_id)))
 
     if protocol is None:
         issues.append(CompletenessIssue("PPRK_PROTOCOL_REQUIRED", "Отсутствует проверенный расчетный протокол.", True, "verification.protocol"))
@@ -406,16 +456,29 @@ def build_pprk_context(
         if str(getattr(selected, "configuration_id", "")) in catalog_by_id
     ]
     selected_configurations = [config for _, config in selected_configuration_pairs]
-    passport_capacities = [float(config.max_capacity_kg) for config in selected_configurations]
+    passport_capacities: list[float] = []
+    for config in selected_configurations:
+        curve_capacities = [
+            float(point.capacity_kg)
+            for point in (getattr(config, "capacity_curve", ()) or ())
+            if isinstance(getattr(point, "capacity_kg", None), (int, float))
+        ]
+        if curve_capacities:
+            passport_capacities.append(max(curve_capacities))
+        else:
+            require("PPRK_CAPACITY_CURVE_REQUIRED", f"Для конфигурации {config.id} отсутствует паспортная грузовая характеристика.", f"catalog/{config.id}/capacity_curve")
     if solution_placements and len(selected_configurations) != len(solution_placements):
         require("PPRK_CONFIGURATION_REQUIRED", "Не для всех выбранных кранов найдена паспортная конфигурация.", "verification.catalog")
     for selected, config in selected_configuration_pairs:
+        curve_capacities = [float(point.capacity_kg) for point in (getattr(config, "capacity_curve", ()) or ())]
+        if not curve_capacities:
+            continue
         add(
             "crane.passport_max_capacity_kg",
-            config.max_capacity_kg,
+            max(curve_capacities),
             "kg",
             _source_text((getattr(config, "source", None),), f"CalculationProtocol.catalog[{config.id}]"),
-            "Passport maximum capacity of selected configuration",
+            "Maximum published capacity value in selected configuration capacity curve",
             crane_id=str(selected.id),
         )
 
@@ -431,6 +494,7 @@ def build_pprk_context(
         "object_address": project.pprk_release.object_address,
         "crane_count": len(scenario.placements),
         "crane_model": ", ".join(dict.fromkeys(placement.model for placement in scenario.placements)),
+        "crane_configuration_ids": tuple(placement.crane_id for placement in scenario.placements),
         "crane_configurations": tuple(f"{placement.model}; стрела {placement.jib_length_m:g} м" for placement in scenario.placements),
         "building_height_m": building_height_m,
         "floors": project.floors,
@@ -454,6 +518,7 @@ def build_pprk_context(
         "comparison_score": scenario.score,
         "crane_work_hours": tuple(scenario.crane_work_hours),
         "joint_work_schedule": tuple(scenario.joint_plan.schedule_stages) if scenario.joint_plan else (),
+        "verification_outputs": tuple(verification_outputs),
     }
     add("crane.count", len(scenario.placements), "count", "ScenarioResult.placements", "Count of accepted crane placements")
     if passport_capacities:
