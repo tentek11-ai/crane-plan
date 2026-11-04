@@ -42,6 +42,23 @@ class PPRKValueTrace:
 
 
 @dataclass(frozen=True)
+class PPRKActiveLoad:
+    """Immutable project evidence passed through composition to appendices."""
+
+    load_index: int
+    name: str
+    active: bool
+    load_kg: float
+    rigging_kg: float
+    total_kg: float
+    dimensions_m: tuple[float, float, float]
+    operation_ids: tuple[str, ...]
+    confirmed: bool
+    warnings: tuple[str, ...] = ()
+    sling_fields: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class PPRKContext:
     object_name: str
     object_address: str
@@ -58,6 +75,7 @@ class PPRKContext:
     completeness_issues: tuple[CompletenessIssue, ...]
     scenario_render_snapshot: str = ""
     scenario_render_sha256: str = ""
+    active_loads: tuple[PPRKActiveLoad, ...] | None = None
 
     def trace(self, field_id: str, operation_id: str = "", crane_id: str = "") -> PPRKValueTrace:
         for item in self.traces:
@@ -658,4 +676,13 @@ def build_pprk_context(
         tuple(issues),
         render_snapshot,
         scenario_render_sha256(scenario),
+        tuple(
+            PPRKActiveLoad(
+                index, load.name, load.active, load.load_kg, load.rigging_kg,
+                load.total_kg, (load.length_m, load.width_m, load.height_m),
+                tuple(operation_ids_by_load.get(index, ())), project.loads_verified,
+                (() if operation_ids_by_load.get(index) else ("Груз не связан с проверенной операцией.",)),
+            )
+            for index, load in active_load_rows
+        ),
     )

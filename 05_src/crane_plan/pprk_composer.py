@@ -15,7 +15,7 @@ import unicodedata
 from typing import Mapping, Sequence
 
 from .pprk_assets import ASSET_ROOT, PPRKAssetRecord, load_asset_manifest, safe_asset_path
-from .pprk_context import PPRKContext
+from .pprk_context import PPRKActiveLoad, PPRKContext
 from .pprk_models import (
     CompletenessIssue,
     PPRKReleaseConfig,
@@ -109,6 +109,7 @@ class PPRKBundle:
     production_allowed: bool
     preliminary_available: bool = True
     calculation_binding: PPRKCalculationBinding | None = None
+    active_loads: tuple[PPRKActiveLoad, ...] | None = None
 
     def part(self, part_id: str) -> PPRKDocumentPart:
         for item in self.parts:
@@ -734,4 +735,5 @@ def compose_pprk(
         production_allowed,
         True,
         _calculation_binding(context),
+        context.active_loads,
     )
