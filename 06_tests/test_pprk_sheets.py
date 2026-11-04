@@ -533,6 +533,35 @@ class PPRKSheetTests(unittest.TestCase):
                             self.assertLess(right, width - 4 * mm)
                             self.assertLess(top, height - 4 * mm)
 
+    def test_uncalibrated_section_notes_clear_the_printed_masts_by_three_mm(self):
+        import pdfplumber
+        from reportlab.lib.units import mm
+        from crane_plan.pprk_sheets import CalculatedSheetRenderContext, draw_calculated_sheet, plan_calculated_sheets
+
+        project, scenario = _project(), _scenario()
+        sheet, = plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, scenario)
+        self.assertEqual(sheet.sheet_format.name, "A2")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.pdf"
+            canvas = Canvas(str(path))
+            draw_calculated_sheet(canvas, sheet, CalculatedSheetRenderContext(project, scenario))
+            canvas.save()
+            with pdfplumber.open(path) as pdf:
+                page = pdf.pages[0]
+                masts = [r for r in page.rects if abs(r["width"] - 7 * mm) < 0.01 and r["height"] > 100 * mm]
+                self.assertEqual(len(masts), 2)
+                for text in (
+                    "Разность осей стрел 3.0 м = высота конструкции 2.0 м + свободный зазор 1.0 м.",
+                    "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF.",
+                    "Проверить по паспорту крана и проекту пристёжек",
+                ):
+                    with self.subTest(note=text):
+                        note, = page.search(text, regex=False)
+                        for mast in masts:
+                            gap = max(mast["x0"] - note["x1"], note["x0"] - mast["x1"],
+                                      mast["top"] - note["bottom"], note["top"] - mast["bottom"])
+                            self.assertGreaterEqual(gap - mast["linewidth"] / 2, 3 * mm)
+
     def test_section_refuses_overwide_text_even_when_all_anchor_coordinates_fit(self):
         from crane_plan.pprk_sheets import plan_calculated_sheets
 

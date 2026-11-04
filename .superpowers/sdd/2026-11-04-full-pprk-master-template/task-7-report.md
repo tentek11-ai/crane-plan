@@ -206,3 +206,23 @@ dimension and label are visible inside the right frame. At (450, 270), the
 planner fails before creating the output file. The existing uncalibrated
 A2 layout still places part of the lower note across the mast, as in the
 round-3 preview; this is an internal overlap, not a frame overflow.
+
+### Round 4 follow-up — lower-note clearance
+
+The issued A2 PDF reproduced the overlap above. The new regression locates
+the full text of all three notes and both 7 mm-wide crane mast rectangles.
+It compares the PDF glyph boxes against the mast strokes, including half the
+stroke width, and requires at least 3 mm clearance. Before the change both
+the joint-work note and the calibration note failed this check.
+
+Uncalibrated sheets now wrap and stack the notes in the checked lower-left
+area beside the stamp. The sheet proof and issued output replay the same
+text commands. The format planner rejects a candidate if its wrapped block
+exceeds the available width or height. Only printed note positions changed.
+
+Poppler visual inspection of the new ordinary A2 showed the notes under the
+crane bases and clear of the stamp. All three complete lines were extracted.
+Measured minimum stroke-to-text clearances were 16.87, 20.87 and 24.87 mm,
+respectively. All four targeted tests and all 90 focused tests passed.
+Full unittest discovery passed 353 tests in 81.460 s. compileall for 05_src
+and 06_tests and git diff --check passed.

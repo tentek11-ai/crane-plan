@@ -21,7 +21,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.pdfgen.pathobject import PDFPathObject
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from reportlab.lib.utils import ImageReader
+from reportlab.lib.utils import ImageReader, simpleSplit
 
 from .geometry import distance_to_polygon, offset_polygon, polygon_bounds, polygon_centroid
 from .models import ProjectInput, ScenarioResult
@@ -77,8 +77,12 @@ def _table(rows, font, widths=None, size=8, header=True):
     return table
 
 
+def _stamp_left(page_width):
+    return page_width - 190 * mm
+
+
 def _project_stamp(canvas, project: ProjectInput, sheet_title: str, sheet_number: str = ""):
-    font=_font(); width,_=canvas._pagesize; x=width-190*mm; y=5*mm; w=185*mm; h=40*mm
+    font=_font(); width,_=canvas._pagesize; x=_stamp_left(width); y=5*mm; w=185*mm; h=40*mm
     canvas.setStrokeColor(colors.black); canvas.setLineWidth(.5)
     # Низ и правая сторона совпадают с рамкой листа: отдельной пересекающей рамки нет.
     canvas.line(x,y,x,y+h); canvas.line(x,y+h,x+w,y+h)
@@ -367,6 +371,7 @@ class SectionDrawing:
     background_rect: tuple[float, float, float, float] | None
     background_image: Callable | None
     table_clears_inset: bool
+    notes_fit: bool
 
     def draw(self, canvas, *, draw_source=True):
         if canvas._pagesize != self.page_size:
@@ -384,7 +389,7 @@ class SectionDrawing:
         """Measure the same vectors, positioned glyphs, table cells and stamp as output."""
         import pypdfium2 as pdfium
 
-        if not self.table_clears_inset:
+        if not self.table_clears_inset or not self.notes_fit:
             return False
         width, height = self.page_size
         # PDFium's conservative path bounds include one line width around the
@@ -409,6 +414,26 @@ class SectionDrawing:
         with pdfium.PdfDocument(packet.getvalue()) as document:
             page = document[0]
             return all(inside(obj.get_bounds()) for obj in page.get_objects(max_depth=1))
+
+
+def _uncalibrated_section_notes(canvas, page_width, font, notes):
+    """Stack complete notes to the left of the stamp, below the crane bases."""
+    left = 22 * mm
+    available_width = _stamp_left(page_width) - 3 * mm - left
+    size = 7
+    lines = [(color, line) for color, note in notes for line in simpleSplit(note, font, size, available_width)]
+    leading = 4 * mm
+    baseline = 8 * mm + (len(lines) - 1) * leading
+    ascent, _ = pdfmetrics.getAscentDescent(font, size)
+    fits = baseline + ascent <= 20 * mm and all(
+        pdfmetrics.stringWidth(line, font, size) <= available_width for _, line in lines
+    )
+    canvas.setFont(font, size)
+    for color, line in lines:
+        canvas.setFillColor(color)
+        canvas.drawString(left, baseline, line)
+        baseline -= leading
+    return fits
 
 
 def build_section_drawing(project, scenario, number, page_size, transform_contract, stage_label=""):
@@ -496,9 +521,16 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
         for angle in (-half,half): canvas.line(cx,cy,cx+ray*cos(angle),cy+ray*sin(angle))
         canvas.setStrokeColor(colors.HexColor("#0066CC")); canvas.line(cx+ray*cos(half)+3*mm,cy-15*mm,cx+ray*cos(half)+3*mm,cy+15*mm)
         canvas.setFillColor(colors.black); canvas.setFont(font,5.5); canvas.drawCentredString(cx+8*mm,cy-19*mm,f"План: две тяги {project.tie_length_m:.1f} м; угол {project.tie_angle_deg:.0f}°")
+    notes = []
     if scenario.joint_plan:
         canvas.setFillColor(RED); canvas.setFont(font,7)
-        joint=scenario.joint_plan; canvas.drawString(22*mm,53*mm,f"Разность осей стрел {joint.vertical_separation_m:.1f} м = высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор 1.0 м.")
+        joint = scenario.joint_plan
+        joint_note = (f"Разность осей стрел {joint.vertical_separation_m:.1f} м = "
+                      f"высота конструкции {joint.jib_structural_height_m:.1f} м + свободный зазор 1.0 м.")
+        if calibrated:
+            canvas.drawString(22*mm,53*mm,joint_note)
+        else:
+            notes.append((RED, joint_note))
         if len(scenario.placements)>=2:
             higher_index=joint.higher_crane_index-1; lower_index=1-higher_index
             low=scenario.placements[lower_index].jib_level_m or scenario.placements[lower_index].required_hook_height_m; high=scenario.placements[higher_index].jib_level_m or scenario.placements[higher_index].required_hook_height_m
@@ -507,9 +539,16 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
             canvas.drawString(dim_x+3*mm,(yl+yh)/2,"чистый зазор 1.0 м")
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     note="Привязка выполнена по двум точкам PDF-разреза. Схема пристёжек предварительная; узлы и нагрузки - отдельный проект." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
-    canvas.drawString(105*mm,49*mm,note); canvas.drawRightString(width-7*mm,49*mm,"Проверить по паспорту крана и проекту пристёжек")
+    passport_note = "Проверить по паспорту крана и проекту пристёжек"
+    notes_fit = True
+    if calibrated:
+        canvas.drawString(105*mm,49*mm,note)
+        canvas.drawRightString(width-7*mm,49*mm,passport_note)
+    else:
+        notes.extend(((colors.black, note), (colors.black, passport_note)))
+        notes_fit = _uncalibrated_section_notes(canvas, width, font, notes)
     _sheet_frame(canvas,project,"Высотная привязка башенного крана",str(number))
-    return SectionDrawing(page_size, tuple(canvas.commands), background_rect, background_image, table_clears_inset)
+    return SectionDrawing(page_size, tuple(canvas.commands), background_rect, background_image, table_clears_inset, notes_fit)
 
 
 def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str,
