@@ -198,6 +198,25 @@ def _reference_overrides(documents, accepted, first_page):
     return overrides
 
 
+def external_document_issues(bundle):
+    """Known composer issues requiring a pending register even without records."""
+    return tuple(issue for issue in bundle.completeness_issues if issue.code in {
+        "PPRK_TIE_PROJECT_REQUIRED", "PPRK_EXTERNAL_DOCUMENT_REQUIRED",
+    })
+
+
+def _implicit_pending_rows(bundle, documents):
+    configured = {document.document_id for document in documents}
+    rows = {}
+    for issue in sorted(external_document_issues(bundle), key=lambda item: (item.field_id, item.code, item.message)):
+        document_id = issue.field_id.removeprefix("external_documents/")
+        if not document_id or document_id == issue.field_id:
+            document_id = "tie_in_project" if issue.code == "PPRK_TIE_PROJECT_REQUIRED" else "external_document"
+        if document_id not in configured:
+            rows.setdefault(document_id, []).append(issue.message)
+    return tuple((document_id, "; ".join(dict.fromkeys(messages))) for document_id, messages in rows.items())
+
+
 def _with_register(bundle, documents, overrides, issues):
     from .pprk_composer import PPRKDocumentPart, PPRKSheet, PPRKContentsEntry
     register_id = "section.external_register"
@@ -209,6 +228,8 @@ def _with_register(bundle, documents, overrides, issues):
             f"организация: {document.organization or 'не заполнено'}; проверка: {document.verification_status}; "
             f"{overrides.get('external.' + document.document_id, 'ОЖИДАЕТ ВКЛЮЧЕНИЯ')}"
         )
+    for document_id, message in _implicit_pending_rows(bundle, documents):
+        paragraphs.append(f"ОЖИДАЕТ ВКЛЮЧЕНИЯ: {document_id} — {message}")
     register = PPRKDocumentPart(register_id, "Реестр внешних документов", "note", (PPRKSheet(register_id, "Реестр внешних документов", "note"),), rendered_text="\n\n".join(paragraphs))
     parts = list(bundle.parts)
     insert = next((index for index, part in enumerate(parts) if part.kind not in ("service", "note")), len(parts))

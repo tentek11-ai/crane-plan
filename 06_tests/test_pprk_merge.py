@@ -311,6 +311,69 @@ class MergeTests(unittest.TestCase):
                 generate_report(output, sample_project(), [], bundle=bundle)
             self.assertEqual(output.read_bytes(), before)
 
+    def test_55_distinct_external_documents_paginate_contents_and_keep_references(self):
+        from test_pprk_sheets import _bundle, _project, _scenario
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = [replace(record(fixture(root / f"source-{i:02}.pdf", (f"SOURCE-{i:03}",)), f"doc_{i:02}"), title=f"DOCUMENT-{i:03}") for i in range(55)]
+            base = _bundle(("LOAD_SCHEDULE",))
+            external = self.bundle(docs).parts[-55:]
+            note = replace(base.parts[4], sheets=(replace(base.parts[4].sheets[0], reference_keys=("drawing.LOAD_SCHEDULE", "external.doc_00", "external.doc_54")),))
+            bundle = replace(base, parts=(*base.parts[:4], note, *base.parts[5:], *external), contents=(*base.contents, *(PPRKContentsEntry(p.part_id, p.part_id, p.title, "", "external") for p in external)))
+            self.assertEqual(len(bundle.contents), 61)
+            project = _project()
+            project.pprk_release.external_documents = list(reversed(docs))
+            output = generate_report(root / "final-55.pdf", project, [_scenario()], bundle=bundle)
+            pages = PdfReader(output).pages
+            self.assertEqual([p.extract_text().strip().splitlines()[0] for p in pages[-55:]], [f"SOURCE-{i:03}" for i in range(55)])
+            contents = "\n".join(p.extract_text() for p in pages if "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ" in p.extract_text())
+            self.assertEqual(sorted(map(int, re.findall(r"стр\. (\d+)", contents))), list(range(1, len(pages)+1)))
+            register_pages = [p for p in pages[:-55] if any(f"doc_{i:02} —" in p.extract_text() for i in range(55)) and "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ" not in p.extract_text()]
+            register = "\n".join(p.extract_text() for p in register_pages)
+            for i in range(55):
+                self.assertEqual(contents.count(f"DOCUMENT-{i:03}"), 1)
+                self.assertEqual(register.count(f"doc_{i:02} —"), 1)
+                self.assertRegex(register, rf"doc_{i:02} — DOCUMENT-{i:03}.*?стр\. {len(pages)-54+i}\b")
+            graphic_page = next(i for i,p in enumerate(pages,1) if "Грузовая ведомость" in p.extract_text() and "1920" not in p.extract_text() and "СОСТАВ ПРОЕКТА / ИТОГОВЫЙ" not in p.extract_text())
+            note_text = pages[4].extract_text()
+            self.assertIn(f"ГЧ-01 / стр. {graphic_page}", note_text)
+            self.assertIn(f"стр. {len(pages)-54}", note_text)
+            self.assertIn(f"стр. {len(pages)}", note_text)
+            self.assertNotIn("ОЖИДАЕТ ВКЛЮЧЕНИЯ", register)
+
+    def test_implicit_external_issues_create_pending_preliminary_register_without_records(self):
+        from crane_plan.pprk_models import CompletenessIssue
+        with tempfile.TemporaryDirectory() as tmp:
+            for code, document_id, message in (
+                ("PPRK_TIE_PROJECT_REQUIRED", "tie_in_project", "Требуется внешний проект крепления крана к зданию"),
+                ("PPRK_EXTERNAL_DOCUMENT_REQUIRED", "foundation_project", "Требуется внешний проект основания крана"),
+            ):
+                with self.subTest(code=code):
+                    project = sample_project()
+                    issue = CompletenessIssue(code, message, False, f"external_documents/{document_id}")
+                    bundle = replace(sample_bundle(), completeness_issues=(issue, issue))
+                    output = generate_report(Path(tmp) / f"{document_id}.pdf", project, [], bundle=bundle)
+                    text = "\n".join(p.extract_text() for p in PdfReader(output).pages)
+                    self.assertIn("Реестр внешних документов", text)
+                    self.assertIn("ОЖИДАЕТ ВКЛЮЧЕНИЯ", text)
+                    self.assertEqual(text.count(message), 1)
+                    self.assertIn(document_id, text)
+                    self.assertEqual(project.pprk_release.external_documents, [])
+                    self.assertFalse(any(p.kind == "external" for p in bundle.parts))
+
+    def test_implicit_generic_external_issue_blocks_production_atomically(self):
+        from crane_plan.pprk_models import CompletenessIssue
+        api = self.api()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = fixture(Path(tmp) / "out.pdf", ("OLD",))
+            before = output.read_bytes()
+            issue = CompletenessIssue("PPRK_EXTERNAL_DOCUMENT_REQUIRED", "Missing foundation structural project", True, "external_documents/foundation_project")
+            bundle = replace(sample_bundle(), requested_status=ReleaseStatus.PRODUCTION, completeness_issues=(issue,))
+            with self.assertRaises(api.PPRKMergeError) as caught:
+                generate_report(output, sample_project(), [], bundle=bundle)
+            self.assertEqual(caught.exception.issues, (issue,))
+            self.assertEqual(output.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

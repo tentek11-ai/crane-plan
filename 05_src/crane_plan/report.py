@@ -923,6 +923,10 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
     if appendix_issues and bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
         raise ValueError("Приложения ППРк не готовы к окончательному выпуску: " + "; ".join(issue.message for issue in appendix_issues))
     rendered_bundle = expand_bundle_appendices(rendered_bundle, appendices)
+    if external_page_overrides is not None:
+        # Final assembly replaces page 4 with paginated physical contents.
+        # Keep this provisional leaf independent of the original entry count.
+        rendered_bundle = replace(rendered_bundle, contents=())
     omitted_appendices = {
         part.part_id: "НЕ ПРИМЕНИМО: нет активных грузов"
         for part in bundle.parts
@@ -1011,15 +1015,14 @@ def generate_report(
 ) -> Path:
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
     if bundle is not None:
-        from .pprk_merge import PPRKMergeError, assemble_pprk_report
+        from .pprk_merge import PPRKMergeError, assemble_pprk_report, external_document_issues
         from .pprk_models import ReleaseStatus
         external_blockers = tuple(
-            issue for issue in bundle.completeness_issues
-            if issue.blocking and issue.code in {"PPRK_TIE_PROJECT_REQUIRED", "PPRK_EXTERNAL_DOCUMENT_REQUIRED"}
+            issue for issue in external_document_issues(bundle) if issue.blocking
         )
         if bundle.requested_status == ReleaseStatus.PRODUCTION and external_blockers:
             raise PPRKMergeError(external_blockers)
-        if project.pprk_release.external_documents or any(part.kind == "external" for part in bundle.parts):
+        if project.pprk_release.external_documents or any(part.kind == "external" for part in bundle.parts) or external_document_issues(bundle):
             assemble_pprk_report(
                 path, project, bundle,
                 lambda main, prepared, overrides: _render_bundle_report(
