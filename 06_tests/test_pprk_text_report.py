@@ -10,6 +10,7 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from pypdf import PdfReader  # noqa: E402
+import pdfplumber  # noqa: E402
 
 from crane_plan.models import ProjectInput, SiteInput  # noqa: E402
 from crane_plan.pprk_assets import load_asset_manifest  # noqa: E402
@@ -428,6 +429,36 @@ class PPRKTextReportTests(unittest.TestCase):
             "05 ноября 2026 года",
         ):
             self.assertIn(" ".join(value.split()), normalized)
+
+    def test_very_long_project_title_fits_reserved_area_without_overlap(self):
+        bundle = sample_bundle()
+        long_title = ("TITLE548 полный проект производства работ кранами " * 20)[:548]
+        self.assertEqual(len(long_title), 548)
+        title_sheet = bundle.sheet("service.title")
+        fields = dict(title_sheet.fields)
+        fields["title"] = long_title
+        parts = list(bundle.parts)
+        parts[0] = replace(
+            parts[0],
+            sheets=(replace(title_sheet, fields=tuple(fields.items())),),
+        )
+        bundle = replace(bundle, parts=tuple(parts))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = render_pprk_text_report(Path(temporary) / "long-title.pdf", bundle)
+            extracted = PdfReader(str(path)).pages[0].extract_text() or ""
+            with pdfplumber.open(path) as document:
+                words = document.pages[0].extract_words()
+
+        self.assertIn(" ".join(long_title.split()), " ".join(extracted.split()))
+        title_words = [word for word in words if word["text"] == "TITLE548"]
+        self.assertGreater(len(title_words), 1)
+        table_top_points = 112 * 72 / 25.4
+        self.assertLess(max(word["bottom"] for word in title_words), table_top_points)
+        self.assertGreaterEqual(
+            min(word["bottom"] - word["top"] for word in title_words),
+            5.0,
+        )
 
     def test_inline_missing_marker_is_emphasized_without_exposing_markup(self):
         bundle = sample_bundle()

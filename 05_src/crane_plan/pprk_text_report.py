@@ -129,12 +129,18 @@ def _draw_cell_text(
     font_size: float,
     alignment: int = TA_LEFT,
     placeholder: bool = False,
+    min_font_size: float = 4.2,
 ) -> None:
     """Fit complete text into a bounded cell without slicing its value."""
 
     safe_text = escape(text).replace("\n", "<br/>")
-    for candidate in (font_size, font_size - 0.6, font_size - 1.2, font_size - 1.8, 4.2):
-        candidate = max(4.2, candidate)
+    candidates: list[float] = []
+    candidate = font_size
+    while candidate > min_font_size:
+        candidates.append(candidate)
+        candidate -= 0.6
+    candidates.append(min_font_size)
+    for candidate in candidates:
         style = ParagraphStyle(
             "CellFit",
             fontName=_font(),
@@ -184,18 +190,18 @@ def draw_title_page(
     canvas.drawRightString(width - 24 * mm, height - 42 * mm, "СОГЛАСОВАНО")
     canvas.setFont(_font(), 15)
     canvas.drawCentredString(width / 2, height - 75 * mm, "ПРОЕКТ ПРОИЗВОДСТВА РАБОТ КРАНАМИ")
-    canvas.setFont(_font(), 11)
     title, title_missing = _field_text(fields.get("title"))
-    _draw_wrapped(
+    _draw_cell_text(
         canvas,
         title,
         30 * mm,
-        height - 86 * mm,
+        height - 108 * mm,
         width - 60 * mm,
+        22 * mm,
         font_size=11,
-        leading=14,
         alignment=TA_CENTER,
         placeholder=title_missing,
+        min_font_size=6.0,
     )
     rows = (
         ("Вид подъемного сооружения", "lifting_equipment_type"),
