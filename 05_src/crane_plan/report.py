@@ -172,9 +172,13 @@ def _draw_sector_overlay(canvas, center, radius, placement, color, exclusion_inn
     if placement.allowed_sector_start_deg is None or placement.allowed_sector_end_deg is None:
         return
     x,y=center; start=placement.allowed_sector_start_deg; end=placement.allowed_sector_end_deg
-    extent=max(0.0,min(360.0,end-start))
+    def angular_extent(first, last):
+        delta = last - first
+        return 360.0 if abs(delta) >= 360.0 else delta % 360.0
+    extent=angular_extent(start,end)
     canvas.setStrokeColor(color); canvas.setLineWidth(2.2); canvas.setDash()
-    canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=start,extent=extent)
+    if extent:
+        canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=start,extent=extent)
     for angle in (start,end):
         rad=angle*pi/180; canvas.line(x,y,x+radius*cos(rad),y+radius*sin(rad))
     if extent<359.5:
@@ -186,8 +190,10 @@ def _draw_sector_overlay(canvas, center, radius, placement, color, exclusion_inn
         canvas.setStrokeColor(RED); canvas.setFillColor(colors.HexColor("#F8CECC")); canvas.setLineWidth(1.2); canvas.setDash(3,2)
         for angle in (ex_start,ex_end):
             rad=angle*pi/180; canvas.line(x+exclusion_inner_radius*cos(rad),y+exclusion_inner_radius*sin(rad),x+radius*cos(rad),y+radius*sin(rad))
-        canvas.arc(x-exclusion_inner_radius,y-exclusion_inner_radius,x+exclusion_inner_radius,y+exclusion_inner_radius,startAng=ex_start,extent=ex_end-ex_start)
-        canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=ex_start,extent=ex_end-ex_start)
+        ex_extent=angular_extent(ex_start,ex_end)
+        if ex_extent:
+            canvas.arc(x-exclusion_inner_radius,y-exclusion_inner_radius,x+exclusion_inner_radius,y+exclusion_inner_radius,startAng=ex_start,extent=ex_extent)
+            canvas.arc(x-radius,y-radius,x+radius,y+radius,startAng=ex_start,extent=ex_extent)
         canvas.setDash()
 
 
