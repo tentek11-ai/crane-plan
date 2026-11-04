@@ -889,6 +889,117 @@ def _apply_document_status(path: Path, text: str, *, reference_page_start: int |
     temporary.replace(path)
 
 
+def _render_bundle_report(path, project, scenarios, selected_pages, document_status, bundle, external_page_overrides=None):
+    from dataclasses import replace
+    from .pprk_assets import load_asset_manifest
+    from .pprk_appendices import draw_asset_appendix, expand_bundle_appendices, plan_asset_appendices
+    from .pprk_models import ReleaseStatus
+    from .pprk_text_report import render_pprk_text_report
+    from .pprk_sheets import (
+        CalculatedSheetRenderContext,
+        bind_calculated_scenario,
+        calculated_sheet_page_map,
+        draw_calculated_sheet,
+        expand_bundle_graphical_parts,
+        plan_calculated_sheets,
+    )
+
+    if selected_pages is not None:
+        raise ValueError("Состав и порядок bundle-ППРк фиксированы; выбор отдельных листов недопустим")
+    has_graphics = any(part.kind == "graphical" for part in bundle.parts)
+    if has_graphics:
+        if not scenarios:
+            raise ValueError("Для расчётных графических листов отсутствует сценарий")
+        scenario = bind_calculated_scenario(bundle, scenarios)
+        plans = plan_calculated_sheets(bundle, project, scenario)
+        rendered_bundle = expand_bundle_graphical_parts(bundle, plans)
+    else:
+        scenario = None
+        plans = ()
+        rendered_bundle = bundle
+    assets = load_asset_manifest()
+    appendices = plan_asset_appendices(rendered_bundle, assets)
+    appendix_issues = tuple(issue for appendix in appendices for issue in appendix.issues)
+    if appendix_issues and bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
+        raise ValueError("Приложения ППРк не готовы к окончательному выпуску: " + "; ".join(issue.message for issue in appendix_issues))
+    rendered_bundle = expand_bundle_appendices(rendered_bundle, appendices)
+    omitted_appendices = {
+        part.part_id: "НЕ ПРИМЕНИМО: нет активных грузов"
+        for part in bundle.parts
+        if part.part_id == "appendix.SLINGING_CARDS" and bundle.active_loads == ()
+    }
+    render_pprk_text_report(path, rendered_bundle, author=project.author or "", page_overrides=None if plans else {**omitted_appendices, **(external_page_overrides or {})})
+    if plans or appendices:
+        from pypdf import PdfReader, PdfWriter
+        writer = PdfWriter()
+        text_page_count = len(PdfReader(str(path)).pages)
+        designation_by_id = {plan.sheet_id: plan.designation for plan in plans}
+        for plan in plans:
+            designation_by_id.setdefault(plan.source_sheet_id, plan.designation)
+        for _ in range(4):
+            page_map = calculated_sheet_page_map(plans, text_page_count + 1)
+            overrides = {**omitted_appendices, **(external_page_overrides or {}), **{
+                sheet_id: f"{designation_by_id[sheet_id]} / стр. {page}"
+                for sheet_id, page in page_map.items()
+                if sheet_id in designation_by_id
+            }}
+            for index, appendix in enumerate(appendices, text_page_count + len(plans) + 1):
+                overrides[appendix.sheet_id] = f"стр. {index}"
+                overrides.setdefault(appendix.source_sheet_id, f"стр. {index}")
+            render_pprk_text_report(
+                path,
+                rendered_bundle,
+                author=project.author or "",
+                page_overrides=overrides,
+            )
+            updated_count = len(PdfReader(str(path)).pages)
+            if updated_count == text_page_count:
+                break
+            text_page_count = updated_count
+        else:
+            raise ValueError("Карта страниц ППРк не стабилизировалась")
+        text_pages = PdfReader(str(path)).pages
+        for page in text_pages:
+            writer.add_page(page)
+        if any(page_map[plan.sheet_id] != len(text_pages) + index for index, plan in enumerate(plans, 1)):
+            raise ValueError("Нарушена карта физических графических листов")
+        binding = bundle.calculation_binding
+        render_context = CalculatedSheetRenderContext(
+            project,
+            scenario,
+            verified_danger_zone_offset_m=(binding.verified_danger_zone_offset_m if binding else None),
+            require_verified_danger_zone=bool(binding and binding.scenario_render_sha256),
+        )
+        for plan in plans:
+            packet = io.BytesIO()
+            sheet_canvas = Canvas(packet, pagesize=plan.sheet_format.page_size)
+            draw_calculated_sheet(sheet_canvas, plan, render_context)
+            sheet_canvas.save()
+            packet.seek(0)
+            generated = PdfReader(packet)
+            if len(generated.pages) != 1:
+                raise ValueError(f"Лист {plan.sheet_id} должен формировать ровно одну страницу")
+            writer.add_page(generated.pages[0])
+        for index, appendix in enumerate(appendices, len(text_pages) + len(plans) + 1):
+            packet = io.BytesIO()
+            appendix_canvas = Canvas(packet)
+            draw_asset_appendix(appendix_canvas, replace(appendix, page_number=index), assets)
+            appendix_canvas.save()
+            packet.seek(0)
+            generated = PdfReader(packet)
+            if len(generated.pages) != 1:
+                raise ValueError(f"Приложение {appendix.sheet_id} должно формировать ровно одну страницу")
+            writer.add_page(generated.pages[0])
+        temporary = path.with_suffix(".calculated.tmp.pdf")
+        with temporary.open("wb") as stream:
+            writer.write(stream)
+        temporary.replace(path)
+    if document_status:
+        _apply_document_status(path, document_status, reference_page_start=(len(text_pages) + len(plans) + 1) if appendices else None)
+    return path
+
+
+
 def generate_report(
     path: str | Path,
     project: ProjectInput,
@@ -900,113 +1011,23 @@ def generate_report(
 ) -> Path:
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
     if bundle is not None:
-        from dataclasses import replace
-        from .pprk_assets import load_asset_manifest
-        from .pprk_appendices import draw_asset_appendix, expand_bundle_appendices, plan_asset_appendices
+        from .pprk_merge import PPRKMergeError, assemble_pprk_report
         from .pprk_models import ReleaseStatus
-        from .pprk_text_report import render_pprk_text_report
-        from .pprk_sheets import (
-            CalculatedSheetRenderContext,
-            bind_calculated_scenario,
-            calculated_sheet_page_map,
-            draw_calculated_sheet,
-            expand_bundle_graphical_parts,
-            plan_calculated_sheets,
+        external_blockers = tuple(
+            issue for issue in bundle.completeness_issues
+            if issue.blocking and issue.code in {"PPRK_TIE_PROJECT_REQUIRED", "PPRK_EXTERNAL_DOCUMENT_REQUIRED"}
         )
-
-        if selected_pages is not None:
-            raise ValueError("Состав и порядок bundle-ППРк фиксированы; выбор отдельных листов недопустим")
-        has_graphics = any(part.kind == "graphical" for part in bundle.parts)
-        if has_graphics:
-            if not scenarios:
-                raise ValueError("Для расчётных графических листов отсутствует сценарий")
-            scenario = bind_calculated_scenario(bundle, scenarios)
-            plans = plan_calculated_sheets(bundle, project, scenario)
-            rendered_bundle = expand_bundle_graphical_parts(bundle, plans)
-        else:
-            scenario = None
-            plans = ()
-            rendered_bundle = bundle
-        assets = load_asset_manifest()
-        appendices = plan_asset_appendices(rendered_bundle, assets)
-        appendix_issues = tuple(issue for appendix in appendices for issue in appendix.issues)
-        if appendix_issues and bundle.requested_status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
-            raise ValueError("Приложения ППРк не готовы к окончательному выпуску: " + "; ".join(issue.message for issue in appendix_issues))
-        rendered_bundle = expand_bundle_appendices(rendered_bundle, appendices)
-        omitted_appendices = {
-            part.part_id: "НЕ ПРИМЕНИМО: нет активных грузов"
-            for part in bundle.parts
-            if part.part_id == "appendix.SLINGING_CARDS" and bundle.active_loads == ()
-        }
-        render_pprk_text_report(path, rendered_bundle, author=project.author or "", page_overrides=omitted_appendices if not plans else None)
-        if plans or appendices:
-            from pypdf import PdfReader, PdfWriter
-            writer = PdfWriter()
-            text_page_count = len(PdfReader(str(path)).pages)
-            designation_by_id = {plan.sheet_id: plan.designation for plan in plans}
-            for plan in plans:
-                designation_by_id.setdefault(plan.source_sheet_id, plan.designation)
-            for _ in range(4):
-                page_map = calculated_sheet_page_map(plans, text_page_count + 1)
-                overrides = {**omitted_appendices, **{
-                    sheet_id: f"{designation_by_id[sheet_id]} / стр. {page}"
-                    for sheet_id, page in page_map.items()
-                    if sheet_id in designation_by_id
-                }}
-                for index, appendix in enumerate(appendices, text_page_count + len(plans) + 1):
-                    overrides[appendix.sheet_id] = f"стр. {index}"
-                    overrides.setdefault(appendix.source_sheet_id, f"стр. {index}")
-                render_pprk_text_report(
-                    path,
-                    rendered_bundle,
-                    author=project.author or "",
-                    page_overrides=overrides,
-                )
-                updated_count = len(PdfReader(str(path)).pages)
-                if updated_count == text_page_count:
-                    break
-                text_page_count = updated_count
-            else:
-                raise ValueError("Карта страниц ППРк не стабилизировалась")
-            text_pages = PdfReader(str(path)).pages
-            for page in text_pages:
-                writer.add_page(page)
-            if any(page_map[plan.sheet_id] != len(text_pages) + index for index, plan in enumerate(plans, 1)):
-                raise ValueError("Нарушена карта физических графических листов")
-            binding = bundle.calculation_binding
-            render_context = CalculatedSheetRenderContext(
-                project,
-                scenario,
-                verified_danger_zone_offset_m=(binding.verified_danger_zone_offset_m if binding else None),
-                require_verified_danger_zone=bool(binding and binding.scenario_render_sha256),
+        if bundle.requested_status == ReleaseStatus.PRODUCTION and external_blockers:
+            raise PPRKMergeError(external_blockers)
+        if project.pprk_release.external_documents or any(part.kind == "external" for part in bundle.parts):
+            assemble_pprk_report(
+                path, project, bundle,
+                lambda main, prepared, overrides: _render_bundle_report(
+                    main, project, scenarios, selected_pages, document_status, prepared, overrides,
+                ),
             )
-            for plan in plans:
-                packet = io.BytesIO()
-                sheet_canvas = Canvas(packet, pagesize=plan.sheet_format.page_size)
-                draw_calculated_sheet(sheet_canvas, plan, render_context)
-                sheet_canvas.save()
-                packet.seek(0)
-                generated = PdfReader(packet)
-                if len(generated.pages) != 1:
-                    raise ValueError(f"Лист {plan.sheet_id} должен формировать ровно одну страницу")
-                writer.add_page(generated.pages[0])
-            for index, appendix in enumerate(appendices, len(text_pages) + len(plans) + 1):
-                packet = io.BytesIO()
-                appendix_canvas = Canvas(packet)
-                draw_asset_appendix(appendix_canvas, replace(appendix, page_number=index), assets)
-                appendix_canvas.save()
-                packet.seek(0)
-                generated = PdfReader(packet)
-                if len(generated.pages) != 1:
-                    raise ValueError(f"Приложение {appendix.sheet_id} должно формировать ровно одну страницу")
-                writer.add_page(generated.pages[0])
-            temporary = path.with_suffix(".calculated.tmp.pdf")
-            with temporary.open("wb") as stream:
-                writer.write(stream)
-            temporary.replace(path)
-        if document_status:
-            _apply_document_status(path, document_status, reference_page_start=(len(text_pages) + len(plans) + 1) if appendices else None)
-        return path
+            return path
+        return _render_bundle_report(path, project, scenarios, selected_pages, document_status, bundle)
     font=_font(); styles=getSampleStyleSheet()
     for style in styles.byName.values(): style.fontName=font
     title=ParagraphStyle("PPRKTitle",parent=styles["Title"],fontName=font,fontSize=17,leading=21,textColor=colors.black,alignment=TA_CENTER,spaceAfter=8*mm)
