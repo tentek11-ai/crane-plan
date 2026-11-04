@@ -9,9 +9,11 @@ sequences for explanatory pages and graphical sheets.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import hashlib
+import re
 from typing import Mapping, Sequence
 
-from .pprk_assets import PPRKAssetRecord
+from .pprk_assets import ASSET_ROOT, PPRKAssetRecord, safe_asset_path
 from .pprk_context import PPRKContext
 from .pprk_models import (
     CompletenessIssue,
@@ -27,6 +29,14 @@ from .pprk_templates import (
 
 
 @dataclass(frozen=True)
+class PPRKAssetIdentity:
+    asset_id: str
+    sha256: str
+    category: str
+    quality_status: str
+
+
+@dataclass(frozen=True)
 class PPRKSheet:
     sheet_id: str
     title: str
@@ -36,8 +46,12 @@ class PPRKSheet:
     section_id: str = ""
     fields: tuple[tuple[str, str], ...] = ()
     approval_slots: tuple[tuple[str, str, str, str, str], ...] = ()
-    asset_ids: tuple[str, ...] = ()
+    asset_identities: tuple[PPRKAssetIdentity, ...] = ()
     reference_keys: tuple[str, ...] = ()
+
+    @property
+    def asset_ids(self) -> tuple[str, ...]:
+        return tuple(item.asset_id for item in self.asset_identities)
 
 
 @dataclass(frozen=True)
@@ -123,10 +137,12 @@ def _condition_met(condition: str, values: Mapping[str, object]) -> bool:
 
 
 def _approval_rows(config: PPRKReleaseConfig) -> tuple[tuple[str, str, str, str, str], ...]:
-    return tuple(
+    rows = [
         (slot.organization, slot.position, slot.full_name, slot.signature, slot.date)
-        for slot in config.approvals
-    )
+        for slot in config.approvals[:8]
+    ]
+    rows.extend(("", "", "", "", "") for _ in range(8 - len(rows)))
+    return tuple(rows)
 
 
 def _with_page_numbers(parts: Sequence[PPRKDocumentPart]) -> tuple[PPRKDocumentPart, ...]:
@@ -146,17 +162,37 @@ def _with_page_numbers(parts: Sequence[PPRKDocumentPart]) -> tuple[PPRKDocumentP
     return tuple(result)
 
 
-def _asset_for_appendix(reference: str, available: set[str]) -> tuple[str, ...]:
-    mapping = {
-        "SLINGING_CARDS": "slinging",
-        "STORAGE_SCHEMES": "storage",
-        "SAFETY_SIGNS": "safety_signs",
-        "HAND_SIGNALS": "hand_signals",
-        "FENCING_SCHEMES": "fencing",
-        "PROTECTIVE_SCREENS": "protective_screens",
-    }
-    asset_id = mapping.get(reference)
-    return (asset_id,) if asset_id in available else ()
+_ASSET_APPENDIX_MAP = {
+    "SLINGING_CARDS": "slinging",
+    "STORAGE_SCHEMES": "storage",
+    "SAFETY_SIGNS": "safety_signs",
+    "HAND_SIGNALS": "hand_signals",
+    "FENCING": "fencing",
+    "PROTECTIVE_SCREENS": "protective_screens",
+}
+
+_STATUS_ORDER = (
+    ReleaseStatus.PRELIMINARY,
+    ReleaseStatus.REVIEW,
+    ReleaseStatus.COORDINATION,
+    ReleaseStatus.APPROVED,
+    ReleaseStatus.PRODUCTION,
+)
+_TECHNICAL_SCOPE = frozenset(
+    (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION)
+)
+_APPROVAL_SCOPE = frozenset((ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION))
+_EXTERNAL_SCOPE = frozenset((ReleaseStatus.PRODUCTION,))
+
+
+def _effective_status(
+    requested: ReleaseStatus, blocked_statuses: frozenset[ReleaseStatus]
+) -> ReleaseStatus:
+    requested_index = _STATUS_ORDER.index(requested)
+    for candidate in reversed(_STATUS_ORDER[: requested_index + 1]):
+        if candidate not in blocked_statuses:
+            return candidate
+    return ReleaseStatus.PRELIMINARY
 
 
 def compose_pprk(
@@ -171,14 +207,27 @@ def compose_pprk(
     values.setdefault("object_name", context.object_name)
     values.setdefault("object_address", context.object_address)
     requested_status = ReleaseStatus(config.status)
-    issues: list[CompletenessIssue] = list(context.completeness_issues)
-    issue_keys = {(item.code, item.field_id, item.message) for item in issues}
+    issues: list[CompletenessIssue] = []
+    issue_scopes: list[frozenset[ReleaseStatus]] = []
+    issue_keys: set[tuple[str, str, str]] = set()
 
-    def issue(code: str, message: str, field_id: str, *, blocking: bool = True) -> None:
+    def issue(
+        code: str,
+        message: str,
+        field_id: str,
+        *,
+        scope: frozenset[ReleaseStatus] = _TECHNICAL_SCOPE,
+    ) -> None:
         key = (code, field_id, message)
         if key not in issue_keys:
-            issues.append(CompletenessIssue(code, message, blocking, field_id))
+            issues.append(
+                CompletenessIssue(code, message, requested_status in scope, field_id)
+            )
+            issue_scopes.append(scope)
             issue_keys.add(key)
+
+    for context_issue in context.completeness_issues:
+        issue(context_issue.code, context_issue.message, context_issue.field_id)
 
     object_address = str(config.object_address or context.object_address).strip()
     if not object_address:
@@ -186,6 +235,39 @@ def compose_pprk(
         issue("PPRK_ADDRESS_REQUIRED", "Не заполнен адрес объекта.", "object_address")
     values["object_address"] = object_address
     values["object_name"] = str(values.get("object_name") or context.object_name)
+
+    crane_model = str(values.get("crane_model") or "").strip()
+    configurations_value = values.get("crane_configurations", ())
+    if isinstance(configurations_value, str):
+        crane_configurations = configurations_value.strip()
+    else:
+        crane_configurations = "; ".join(str(item) for item in configurations_value or ())
+    title_fields = (
+        ("title", config.title),
+        ("lifting_equipment_type", config.lifting_equipment_type),
+        ("crane_model", crane_model),
+        ("crane_configurations", crane_configurations),
+        ("approval_marks", "УТВЕРЖДАЮ / СОГЛАСОВАНО"),
+        ("object_name", str(values["object_name"])),
+        ("object_address", object_address),
+        ("organization", config.developer_organization or context.organization),
+        ("project_code", config.project_code or context.project_code),
+        ("developer_position", config.developer_position),
+        ("developer_name", config.developer_name),
+        ("developer_date", config.developer_date),
+        ("manager_position", config.manager_position),
+        ("manager_name", config.manager_name),
+        ("manager_date", config.manager_date),
+        ("issue_city", config.issue_city),
+        ("issue_year", "" if config.issue_year is None else str(config.issue_year)),
+    )
+    for field_name, field_value in title_fields:
+        if field_name != "approval_marks" and not str(field_value).strip():
+            issue(
+                "PPRK_TITLE_FIELD_REQUIRED",
+                f"Не заполнено обязательное поле титульного листа: {field_name}.",
+                f"title/{field_name}",
+            )
 
     service_parts = [
         PPRKDocumentPart(
@@ -197,13 +279,7 @@ def compose_pprk(
                     "service.title",
                     "Титульный лист",
                     "service",
-                    fields=(
-                        ("title", config.title),
-                        ("object_name", str(values["object_name"])),
-                        ("object_address", object_address),
-                        ("organization", config.developer_organization or context.organization),
-                        ("project_code", config.project_code or context.project_code),
-                    ),
+                    fields=title_fields,
                 ),
             ),
             include_reason="required",
@@ -238,16 +314,31 @@ def compose_pprk(
         ),
     ]
 
-    if len(config.approvals) != 8 or any(not any(row) for row in _approval_rows(config)):
+    approval_rows = _approval_rows(config)
+    if len(config.approvals) != 8:
+        issue(
+            "PPRK_APPROVAL_COUNT_INVALID",
+            "Лист согласований нормализован до восьми блоков; исходное количество некорректно.",
+            "approvals",
+            scope=_APPROVAL_SCOPE,
+        )
+    if any(not all(row) for row in approval_rows):
         issue(
             "PPRK_APPROVALS_INCOMPLETE",
-            "Лист согласований содержит незаполненные поля для ручного оформления.",
+            "Лист согласований содержит незаполненные обязательные поля.",
             "approvals",
-            blocking=False,
+            scope=_APPROVAL_SCOPE,
         )
 
     manual_include = set(config.included_section_ids)
     manual_exclude = set(config.excluded_section_ids)
+    known_section_ids = {section.section_id for section in templates}
+    for unknown_id in sorted((manual_include | manual_exclude) - known_section_ids):
+        issue(
+            "PPRK_UNKNOWN_SECTION_ID",
+            f"В настройках выпуска указан неизвестный раздел: {unknown_id}.",
+            f"sections/{unknown_id}",
+        )
     included_sections: list[TemplateSection] = []
     inclusion_reasons: list[tuple[str, str]] = []
     exclusion_reasons: list[tuple[str, str]] = []
@@ -301,22 +392,82 @@ def compose_pprk(
                 f"overrides/{conflict.paragraph_id}",
             )
 
-    available_assets = {asset.asset_id for asset in assets}
+    valid_assets: dict[str, PPRKAssetIdentity] = {}
+    for asset in assets:
+        valid = True
+        if (
+            not re.fullmatch(r"[0-9a-f]{64}", str(asset.sha256))
+            or asset.quality_status != "verified"
+            or not asset.category
+        ):
+            valid = False
+        expected_category = asset.asset_id if asset.asset_id in set(_ASSET_APPENDIX_MAP.values()) else None
+        if expected_category is not None and asset.category != expected_category:
+            valid = False
+        if asset.asset_id in valid_assets:
+            valid = False
+        try:
+            asset_path = safe_asset_path(ASSET_ROOT, asset.file_name)
+            if (
+                not asset_path.is_file()
+                or hashlib.sha256(asset_path.read_bytes()).hexdigest() != asset.sha256
+            ):
+                valid = False
+        except (OSError, ValueError):
+            valid = False
+        if not valid:
+            issue(
+                "PPRK_ASSET_INVALID",
+                f"Ресурс {asset.asset_id} не прошел проверку идентичности и статуса.",
+                f"assets/{asset.asset_id}",
+            )
+            continue
+        valid_assets[asset.asset_id] = PPRKAssetIdentity(
+            asset.asset_id,
+            asset.sha256,
+            asset.category,
+            asset.quality_status,
+        )
     section_parts: list[PPRKDocumentPart] = []
     sheet_link_order: list[str] = []
     appendix_link_order: list[str] = []
+    tie_levels = values.get("tie_levels_m", ()) or ()
+    external_by_id = {document.document_id: document for document in config.external_documents}
+    tie_document = external_by_id.get("tie_in_project")
+    tie_document_ready = bool(
+        tie_document
+        and tie_document.present
+        and tie_document.verification_status == "VERIFIED"
+    )
+    if tie_levels and not tie_document_ready:
+        issue(
+            "PPRK_TIE_PROJECT_REQUIRED",
+            "Для окончательного выпуска требуется проверенный внешний проект крепления крана к зданию.",
+            "external_documents/tie_in_project",
+            scope=_EXTERNAL_SCOPE,
+        )
+    for document in config.external_documents:
+        if document.required and (not document.present or document.verification_status != "VERIFIED"):
+            issue(
+                "PPRK_EXTERNAL_DOCUMENT_REQUIRED",
+                f"Обязательный внешний документ «{document.title}» отсутствует или не проверен.",
+                f"external_documents/{document.document_id}",
+                scope=_EXTERNAL_SCOPE,
+            )
     for section in included_sections:
         for paragraph in section.paragraphs:
             for reference in paragraph.sheet_links:
                 if reference not in sheet_link_order:
                     sheet_link_order.append(reference)
             for reference in paragraph.appendix_links:
+                if reference == "TIE_IN_PROJECT":
+                    continue
                 if reference not in appendix_link_order:
                     appendix_link_order.append(reference)
-        section_assets: tuple[str, ...] = ()
+        section_assets: tuple[PPRKAssetIdentity, ...] = ()
         if section.section_id == "concrete_bucket":
-            if "slinging" in available_assets:
-                section_assets = ("slinging",)
+            if "slinging" in valid_assets:
+                section_assets = (valid_assets["slinging"],)
             else:
                 issue(
                     "PPRK_ASSET_REQUIRED",
@@ -332,9 +483,14 @@ def compose_pprk(
                     for reference in paragraph.sheet_links
                 ]
                 + [
-                    f"appendix.{reference}"
+                    (
+                        "external.tie_in_project"
+                        if reference == "TIE_IN_PROJECT"
+                        else f"appendix.{reference}"
+                    )
                     for paragraph in section.paragraphs
                     for reference in paragraph.appendix_links
+                    if reference != "TIE_IN_PROJECT" or (tie_levels and tie_document_ready)
                 ]
             )
         )
@@ -349,7 +505,7 @@ def compose_pprk(
                         section.title,
                         "note",
                         section_id=section.section_id,
-                        asset_ids=section_assets,
+                        asset_identities=section_assets,
                         reference_keys=resolved_references,
                     ),
                 ),
@@ -368,41 +524,36 @@ def compose_pprk(
         )
         for reference in sheet_link_order
     ]
-    appendix_parts = [
-        PPRKDocumentPart(
-            f"appendix.{reference}",
-            reference,
-            "appendix",
-            (
-                PPRKSheet(
-                    f"appendix.{reference}",
-                    reference,
-                    "appendix",
-                    asset_ids=_asset_for_appendix(reference, available_assets),
+    appendix_parts: list[PPRKDocumentPart] = []
+    for reference in appendix_link_order:
+        identity: tuple[PPRKAssetIdentity, ...] = ()
+        required_asset_id = _ASSET_APPENDIX_MAP.get(reference)
+        if required_asset_id:
+            asset_identity = valid_assets.get(required_asset_id)
+            if asset_identity is None:
+                issue(
+                    "PPRK_ASSET_REQUIRED",
+                    f"Для приложения {reference} отсутствует проверенный ресурс {required_asset_id}.",
+                    f"assets/{required_asset_id}",
+                )
+            else:
+                identity = (asset_identity,)
+        appendix_parts.append(
+            PPRKDocumentPart(
+                f"appendix.{reference}",
+                reference,
+                "appendix",
+                (
+                    PPRKSheet(
+                        f"appendix.{reference}",
+                        reference,
+                        "appendix",
+                        asset_identities=identity,
+                    ),
                 ),
-            ),
-            include_reason="template_reference",
+                include_reason="template_reference",
+            )
         )
-        for reference in appendix_link_order
-    ]
-
-    tie_levels = values.get("tie_levels_m", ()) or ()
-    external_by_id = {document.document_id: document for document in config.external_documents}
-    if tie_levels:
-        tie_document = external_by_id.get("tie_in_project")
-        if not tie_document or not tie_document.present or tie_document.verification_status != "VERIFIED":
-            issue(
-                "PPRK_TIE_PROJECT_REQUIRED",
-                "Для окончательного выпуска требуется проверенный внешний проект крепления крана к зданию.",
-                "external_documents/tie_in_project",
-            )
-    for document in config.external_documents:
-        if document.required and (not document.present or document.verification_status != "VERIFIED"):
-            issue(
-                "PPRK_EXTERNAL_DOCUMENT_REQUIRED",
-                f"Обязательный внешний документ «{document.title}» отсутствует или не проверен.",
-                f"external_documents/{document.document_id}",
-            )
 
     external_parts = [
         PPRKDocumentPart(
@@ -447,12 +598,9 @@ def compose_pprk(
         for part in numbered_parts
     )
 
-    production_allowed = not any(item.blocking for item in issues)
-    effective_status = (
-        ReleaseStatus.PRELIMINARY
-        if requested_status == ReleaseStatus.PRODUCTION and not production_allowed
-        else requested_status
-    )
+    blocked_statuses = frozenset(status for scope in issue_scopes for status in scope)
+    production_allowed = ReleaseStatus.PRODUCTION not in blocked_statuses
+    effective_status = _effective_status(requested_status, blocked_statuses)
     return PPRKBundle(
         numbered_parts,
         tuple(contents),

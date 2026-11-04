@@ -89,6 +89,30 @@ class PPRKReleaseModelTests(unittest.TestCase):
 
         self.assertEqual(restored.status, ReleaseStatus.PRELIMINARY)
 
+    def test_release_round_trip_preserves_full_template_and_title_inputs(self):
+        release = PPRKReleaseConfig(
+            lifting_equipment_type="Башенный кран",
+            project_basis="Задание заказчика",
+            plan_sheet_refs="ГЧ-01, ГЧ-02",
+            responsible_fire_safety="назначается приказом",
+            max_wind_speed_m_s=10.0,
+            fall_protection_system="анкерная линия и страховочная привязь",
+            power_supply_scheme="самостоятельная линия от ВРУ",
+            waste_plan="контейнерный вывоз",
+            external_document_register="по ведомости приложений",
+            receiving_platform_ids=["ПП-1"],
+            opening_ids=["ПР-1"],
+            bucket_volume_m3=1.0,
+            developer_date="2026-11-04",
+            manager_date="2026-11-04",
+        )
+
+        restored = PPRKReleaseConfig.from_dict(release.to_dict())
+
+        self.assertEqual(restored, release)
+        self.assertEqual(restored.receiving_platform_ids, ["ПП-1"])
+        self.assertEqual(restored.opening_ids, ["ПР-1"])
+
     def test_completeness_issue_records_blocking_scope(self):
         issue = CompletenessIssue("ADDRESS_REQUIRED", "Не заполнен адрес", True, "object_address")
 

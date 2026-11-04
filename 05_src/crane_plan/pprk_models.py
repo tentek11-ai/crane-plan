@@ -80,14 +80,28 @@ def _blank_approval_slots() -> list[ApprovalSlot]:
 class PPRKReleaseConfig:
     title: str = ""
     object_address: str = ""
+    lifting_equipment_type: str = ""
     developer_organization: str = ""
     project_code: str = ""
     developer_position: str = ""
     developer_name: str = ""
+    developer_date: str = ""
     manager_position: str = ""
     manager_name: str = ""
+    manager_date: str = ""
     issue_city: str = ""
     issue_year: int | None = None
+    project_basis: str = ""
+    plan_sheet_refs: str = ""
+    responsible_fire_safety: str = ""
+    max_wind_speed_m_s: float | None = None
+    fall_protection_system: str = ""
+    power_supply_scheme: str = ""
+    waste_plan: str = ""
+    external_document_register: str = ""
+    receiving_platform_ids: list[str] = field(default_factory=list)
+    opening_ids: list[str] = field(default_factory=list)
+    bucket_volume_m3: float | None = None
     approvals: list[ApprovalSlot] = field(default_factory=_blank_approval_slots)
     included_section_ids: list[str] = field(default_factory=list)
     excluded_section_ids: list[str] = field(default_factory=list)
@@ -127,7 +141,12 @@ class PPRKReleaseConfig:
                 if isinstance(item, dict)
                 and all(key in item for key in ("paragraph_id", "base_version", "replacement_text"))
             ]
-        for key in ("included_section_ids", "excluded_section_ids"):
+        for key in (
+            "included_section_ids",
+            "excluded_section_ids",
+            "receiving_platform_ids",
+            "opening_ids",
+        ):
             if key in fields:
                 fields[key] = [str(item) for item in fields[key]] if isinstance(fields[key], list) else []
         return cls(**fields)

@@ -543,10 +543,41 @@ def build_pprk_context(
         "crane_work_hours": tuple(scenario.crane_work_hours),
         "joint_work_schedule": tuple(scenario.joint_plan.schedule_stages) if scenario.joint_plan else (),
         "verification_outputs": tuple(verification_outputs),
+        "project_basis": project.pprk_release.project_basis,
+        "plan_sheet_refs": project.pprk_release.plan_sheet_refs,
+        "responsible_fire_safety": project.pprk_release.responsible_fire_safety,
+        "max_wind_speed_m_s": project.pprk_release.max_wind_speed_m_s,
+        "fall_protection_system": project.pprk_release.fall_protection_system,
+        "power_supply_scheme": project.pprk_release.power_supply_scheme,
+        "waste_plan": project.pprk_release.waste_plan,
+        "external_document_register": project.pprk_release.external_document_register,
+        "receiving_platform_ids": tuple(project.pprk_release.receiving_platform_ids),
+        "opening_ids": tuple(project.pprk_release.opening_ids),
+        "bucket_volume_m3": project.pprk_release.bucket_volume_m3,
     }
     add("crane.count", len(scenario.placements), "count", "ScenarioResult.placements", "Count of accepted crane placements")
     if passport_capacities:
         add("capacity.passport_maximum_t", values["max_capacity_t"], "t", "CalculationProtocol.catalog", "Selected configuration passport maximum converted kg to t")
+    if project.pprk_release.max_wind_speed_m_s is not None:
+        add(
+            "release.max_wind_speed_m_s",
+            project.pprk_release.max_wind_speed_m_s,
+            "m/s",
+            "ProjectInput.pprk_release.max_wind_speed_m_s",
+            "User-entered release requirement",
+            "PROJECT-SCHEMA-4",
+            verified=True,
+        )
+    if project.pprk_release.bucket_volume_m3 is not None:
+        add(
+            "release.bucket_volume_m3",
+            project.pprk_release.bucket_volume_m3,
+            "m3",
+            "ProjectInput.pprk_release.bucket_volume_m3",
+            "User-entered active bucket volume",
+            "PROJECT-SCHEMA-4",
+            verified=True,
+        )
 
     if not project.pprk_release.object_address.strip():
         require("PPRK_ADDRESS_REQUIRED", "Не заполнен адрес объекта.", "object_address")

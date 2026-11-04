@@ -1,5 +1,7 @@
 import sys
 import unittest
+import importlib
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -11,8 +13,9 @@ from crane_plan.pprk_composer import (  # noqa: E402
     compose_pprk,
     check_completeness,
 )
-from crane_plan.pprk_context import PPRKContext  # noqa: E402
+from crane_plan.pprk_context import PPRKContext, build_pprk_context  # noqa: E402
 from crane_plan.pprk_models import (  # noqa: E402
+    ApprovalSlot,
     ExternalDocument,
     PPRKReleaseConfig,
     ReleaseStatus,
@@ -84,6 +87,44 @@ def compose(context=None, config=None):
         load_asset_manifest(),
         config or PPRKReleaseConfig(),
     )
+
+
+def complete_release(*, status=ReleaseStatus.PRELIMINARY, approvals=None, **changes):
+    values = dict(
+        title="ППРк на возведение монолитного здания",
+        object_address="г. Москва, ул. Проектная, д. 1",
+        developer_organization="ООО Проект",
+        project_code="ППРК-01",
+        developer_position="Главный инженер проекта",
+        developer_name="Иванов И.И.",
+        developer_date="2026-11-04",
+        manager_position="Технический директор",
+        manager_name="Петров П.П.",
+        manager_date="2026-11-04",
+        issue_city="Москва",
+        issue_year=2026,
+        lifting_equipment_type="Башенный кран",
+        project_basis="Задание заказчика",
+        plan_sheet_refs="ГЧ-01, ГЧ-02",
+        responsible_fire_safety="назначается приказом",
+        max_wind_speed_m_s=10.0,
+        fall_protection_system="анкерная линия и страховочная привязь",
+        power_supply_scheme="самостоятельная линия от ВРУ",
+        waste_plan="контейнерный вывоз",
+        external_document_register="по ведомости приложений",
+        status=status,
+    )
+    values.update(changes)
+    if approvals is not None:
+        values["approvals"] = approvals
+    return PPRKReleaseConfig(**values)
+
+
+def complete_approvals():
+    return [
+        ApprovalSlot("Организация", "Должность", f"Фамилия {index}", "Подпись", "2026-11-04")
+        for index in range(1, 9)
+    ]
 
 
 class PPRKComposerTests(unittest.TestCase):
@@ -167,17 +208,24 @@ class PPRKComposerTests(unittest.TestCase):
         self.assertEqual(dict(title.fields)["object_address"], MISSING_VALUE_TEMPLATE.format(name="object_address"))
         self.assertFalse(bundle.production_allowed)
         self.assertTrue(bundle.preliminary_available)
-        self.assertEqual(bundle.effective_status, ReleaseStatus.PRELIMINARY)
+        self.assertEqual(bundle.effective_status, ReleaseStatus.REVIEW)
         self.assertIn("PPRK_ADDRESS_REQUIRED", {issue.code for issue in check_completeness(bundle)})
 
     def test_missing_tie_project_blocks_only_final_production_release(self):
         context = make_context(tie_levels_m=(38.4,))
-        preliminary = compose(context, PPRKReleaseConfig(status=ReleaseStatus.PRELIMINARY))
-        final = compose(context, PPRKReleaseConfig(status=ReleaseStatus.PRODUCTION))
+        preliminary = compose(
+            context,
+            complete_release(status=ReleaseStatus.PRELIMINARY, approvals=complete_approvals()),
+        )
+        final = compose(
+            context,
+            complete_release(status=ReleaseStatus.PRODUCTION, approvals=complete_approvals()),
+        )
         supplied = compose(
             context,
-            PPRKReleaseConfig(
+            complete_release(
                 status=ReleaseStatus.PRODUCTION,
+                approvals=complete_approvals(),
                 external_documents=[
                     ExternalDocument(
                         "tie_in_project",
@@ -194,7 +242,7 @@ class PPRKComposerTests(unittest.TestCase):
         self.assertEqual(preliminary.effective_status, ReleaseStatus.PRELIMINARY)
         self.assertIn("PPRK_TIE_PROJECT_REQUIRED", {issue.code for issue in check_completeness(preliminary)})
         self.assertFalse(final.production_allowed)
-        self.assertEqual(final.effective_status, ReleaseStatus.PRELIMINARY)
+        self.assertEqual(final.effective_status, ReleaseStatus.APPROVED)
         self.assertNotIn("PPRK_TIE_PROJECT_REQUIRED", {issue.code for issue in check_completeness(supplied)})
         self.assertTrue(supplied.production_allowed)
         self.assertEqual(supplied.effective_status, ReleaseStatus.PRODUCTION)
@@ -217,6 +265,163 @@ class PPRKComposerTests(unittest.TestCase):
         part = bundle.part("section.general")
         self.assertIn("Пользовательский текст для Жилой дом", part.rendered_text)
         self.assertFalse(any(issue.code == "PPRK_OVERRIDE_CONFLICT" for issue in check_completeness(bundle)))
+
+    def test_real_verified_pipeline_fills_explicit_template_inputs(self):
+        engine_fixtures = importlib.import_module("06_tests.test_engine_integration")
+        project = engine_fixtures.make_project()
+        project.organization = "ООО Проект"
+        project.project_code = "ППРК-01"
+        release = complete_release(bucket_volume_m3=1.0)
+        project.pprk_release = release
+        scenario = engine_fixtures.make_scenario()
+        verification = engine_fixtures.verify(project, scenario)
+
+        context = build_pprk_context(project, scenario, verification)
+        bundle = compose_pprk(
+            context,
+            load_template_catalog(),
+            load_asset_manifest(),
+            release,
+        )
+
+        self.assertFalse(
+            [issue for issue in check_completeness(bundle) if issue.code == "PPRK_TEMPLATE_VALUE_REQUIRED"]
+        )
+        self.assertIn("concrete_bucket", bundle.included_section_ids)
+
+    def test_required_assets_fail_closed_and_preserve_verified_identity(self):
+        missing = compose_pprk(make_context(), load_template_catalog(), (), complete_release())
+        self.assertIn("PPRK_ASSET_REQUIRED", {issue.code for issue in check_completeness(missing)})
+
+        records = load_asset_manifest()
+        slinging = next(record for record in records if record.asset_id == "slinging")
+        for corrupt in (
+            replace(slinging, sha256="0" * 64),
+            replace(slinging, quality_status="unverified"),
+            replace(slinging, category="storage"),
+        ):
+            with self.subTest(corrupt=corrupt):
+                assets = tuple(corrupt if item.asset_id == "slinging" else item for item in records)
+                bundle = compose_pprk(make_context(), load_template_catalog(), assets, complete_release())
+                self.assertIn("PPRK_ASSET_INVALID", {issue.code for issue in check_completeness(bundle)})
+
+        accepted = compose_pprk(make_context(), load_template_catalog(), records, complete_release())
+        sheet = accepted.sheet("appendix.SLINGING_CARDS")
+        identity = next(item for item in sheet.asset_identities if item.asset_id == "slinging")
+        self.assertEqual(identity.sha256, slinging.sha256)
+        self.assertEqual(identity.category, "slinging")
+        self.assertEqual(identity.quality_status, "verified")
+
+    def test_tie_project_reference_resolves_to_verified_external_document(self):
+        config = complete_release(
+            external_documents=[
+                ExternalDocument(
+                    "tie_in_project",
+                    "Проект крепления крана",
+                    required=True,
+                    present=True,
+                    verification_status="VERIFIED",
+                    attachment_path="attachments/tie.pdf",
+                )
+            ]
+        )
+        bundle = compose(make_context(tie_levels_m=(38.4,)), config)
+
+        construction = bundle.sheet("section.construction_stages")
+        self.assertIn("external.tie_in_project", construction.reference_keys)
+        self.assertNotIn("appendix.TIE_IN_PROJECT", {sheet.sheet_id for part in bundle.parts for sheet in part.sheets})
+        self.assertEqual(
+            len([part for part in bundle.parts if part.part_id == "external.tie_in_project"]),
+            1,
+        )
+
+    def test_approval_sheet_always_has_eight_blocks_and_guards_final_status(self):
+        for count in (0, 1, 10):
+            with self.subTest(count=count):
+                approvals = [ApprovalSlot(organization=f"Организация {index}") for index in range(count)]
+                bundle = compose(config=complete_release(status=ReleaseStatus.PRELIMINARY, approvals=approvals))
+                self.assertEqual(len(bundle.sheet("service.approvals").approval_slots), 8)
+
+        incomplete = compose(
+            config=complete_release(status=ReleaseStatus.APPROVED, approvals=[ApprovalSlot()])
+        )
+        complete = compose(
+            config=complete_release(status=ReleaseStatus.APPROVED, approvals=complete_approvals())
+        )
+        self.assertIn("PPRK_APPROVALS_INCOMPLETE", {issue.code for issue in check_completeness(incomplete)})
+        self.assertNotEqual(incomplete.effective_status, ReleaseStatus.APPROVED)
+        self.assertEqual(complete.effective_status, ReleaseStatus.APPROVED)
+
+    def test_status_matrix_separates_technical_approval_and_external_guards(self):
+        expected_technical = {
+            ReleaseStatus.PRELIMINARY: ReleaseStatus.PRELIMINARY,
+            ReleaseStatus.REVIEW: ReleaseStatus.REVIEW,
+            ReleaseStatus.COORDINATION: ReleaseStatus.REVIEW,
+            ReleaseStatus.APPROVED: ReleaseStatus.REVIEW,
+            ReleaseStatus.PRODUCTION: ReleaseStatus.REVIEW,
+        }
+        for requested, effective in expected_technical.items():
+            with self.subTest(kind="technical", requested=requested):
+                bundle = compose(
+                    make_context(object_address=""),
+                    complete_release(status=requested, object_address=""),
+                )
+                self.assertEqual(bundle.effective_status, effective)
+
+        for requested in ReleaseStatus:
+            with self.subTest(kind="external", requested=requested):
+                bundle = compose(
+                    make_context(tie_levels_m=(38.4,)),
+                    complete_release(status=requested, approvals=complete_approvals()),
+                )
+                expected = ReleaseStatus.APPROVED if requested == ReleaseStatus.PRODUCTION else requested
+                self.assertEqual(bundle.effective_status, expected)
+
+        approval_blocked = compose(
+            config=complete_release(status=ReleaseStatus.PRODUCTION, approvals=[ApprovalSlot()])
+        )
+        self.assertEqual(approval_blocked.effective_status, ReleaseStatus.COORDINATION)
+
+    def test_title_has_full_service_payload_and_guards_missing_fields(self):
+        config = complete_release(approvals=complete_approvals())
+        bundle = compose(config=config)
+        fields = dict(bundle.sheet("service.title").fields)
+        expected = {
+            "title",
+            "lifting_equipment_type",
+            "crane_model",
+            "crane_configurations",
+            "approval_marks",
+            "object_name",
+            "object_address",
+            "organization",
+            "project_code",
+            "developer_position",
+            "developer_name",
+            "developer_date",
+            "manager_position",
+            "manager_name",
+            "manager_date",
+            "issue_city",
+            "issue_year",
+        }
+        self.assertEqual(set(fields), expected)
+        self.assertTrue(all(fields[name] for name in expected))
+
+        missing = compose(config=complete_release(status=ReleaseStatus.APPROVED, developer_name=""))
+        self.assertIn("PPRK_TITLE_FIELD_REQUIRED", {issue.code for issue in check_completeness(missing)})
+        self.assertNotEqual(missing.effective_status, ReleaseStatus.APPROVED)
+
+    def test_unknown_manual_section_ids_are_explicit_configuration_errors(self):
+        config = complete_release(
+            status=ReleaseStatus.APPROVED,
+            included_section_ids=["removed.section"],
+            excluded_section_ids=["unknown.section"],
+        )
+        bundle = compose(config=config)
+
+        self.assertIn("PPRK_UNKNOWN_SECTION_ID", {issue.code for issue in check_completeness(bundle)})
+        self.assertNotEqual(bundle.effective_status, ReleaseStatus.APPROVED)
 
 
 if __name__ == "__main__":

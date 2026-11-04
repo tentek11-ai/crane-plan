@@ -193,6 +193,42 @@ class PPRKContextTests(unittest.TestCase):
         self.assertEqual(context.values["building_height_m"], 33.0)
         self.assertEqual(context.values["storage_zone_count"], 1)
 
+    def test_transfers_explicit_release_inputs_without_invented_defaults(self):
+        project, scenario, verification = _fixture()
+        release = project.pprk_release
+        release.project_basis = "Задание заказчика"
+        release.plan_sheet_refs = "ГЧ-01, ГЧ-02"
+        release.responsible_fire_safety = "назначается приказом"
+        release.max_wind_speed_m_s = 10.0
+        release.fall_protection_system = "страховочная система"
+        release.power_supply_scheme = "линия от ВРУ"
+        release.waste_plan = "контейнерный вывоз"
+        release.external_document_register = "по ведомости"
+        release.receiving_platform_ids = ["ПП-1"]
+        release.opening_ids = ["ПР-1"]
+        release.bucket_volume_m3 = 1.0
+
+        context = build_pprk_context(project, scenario, verification)
+
+        for field_name in (
+            "project_basis",
+            "plan_sheet_refs",
+            "responsible_fire_safety",
+            "max_wind_speed_m_s",
+            "fall_protection_system",
+            "power_supply_scheme",
+            "waste_plan",
+            "external_document_register",
+            "receiving_platform_ids",
+            "opening_ids",
+            "bucket_volume_m3",
+        ):
+            with self.subTest(field_name=field_name):
+                expected = getattr(release, field_name)
+                if field_name in ("receiving_platform_ids", "opening_ids"):
+                    expected = tuple(expected)
+                self.assertEqual(context.values[field_name], expected)
+
     def test_capacity_reach_and_height_come_from_verification_not_recalculation(self):
         project, scenario, verification = _fixture()
         scenario.placements[0].max_radius_m = 31.0
