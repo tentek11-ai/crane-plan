@@ -277,7 +277,8 @@ class PPRKContextTests(unittest.TestCase):
 
         fields = {issue.field_id for issue in context.completeness_issues}
         self.assertEqual(context.crane_ids, ("CR-1", "CR-2"))
-        self.assertEqual(context.values["crane_configuration_ids"], ("LIEBHERR-SHARED-CONFIG", "LIEBHERR-SHARED-CONFIG"))
+        self.assertEqual(context.values["crane_configuration_ids"], ("CFG-130", "CFG-130"))
+        self.assertEqual(context.values["legacy_configuration_references"], ("LIEBHERR-SHARED-CONFIG", "LIEBHERR-SHARED-CONFIG"))
         self.assertFalse(any(trace.crane_id == "LIEBHERR-SHARED-CONFIG" for trace in context.traces))
         self.assertIn("verification.status", fields)
         self.assertIn("OP-W2-L1/CR-2/CAPACITY_INSUFFICIENT", fields)
@@ -464,7 +465,10 @@ class PPRKContextTests(unittest.TestCase):
         context = build_pprk_context(project, scenario, verification)
 
         self.assertEqual(context.crane_ids, ("SCENARIO-1-CRANE-1",))
-        self.assertEqual(context.values["crane_configuration_ids"], ("LIEBHERR-130-ECB-6-60",))
+        self.assertEqual(context.values["crane_configuration_ids"], ("LIEBHERR-130-ECB-6-60-V3",))
+        self.assertEqual(context.values["legacy_configuration_references"], ("LIEBHERR-130-ECB-6-60",))
+        self.assertEqual(context.trace("crane.configuration_id", "", "SCENARIO-1-CRANE-1").value, "LIEBHERR-130-ECB-6-60-V3")
+        self.assertEqual(context.trace("crane.legacy_configuration_reference", "", "SCENARIO-1-CRANE-1").value, "LIEBHERR-130-ECB-6-60")
         self.assertEqual(context.values["max_capacity_t"], 6.0)
         self.assertEqual(context.trace("verification.base_clearance.measured", "", "SCENARIO-1-CRANE-1").value, 20.0)
         self.assertEqual(context.trace("verification.danger_zone_inside_site.measured", "OP-W1-L1", "SCENARIO-1-CRANE-1").value, 9.4)

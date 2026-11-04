@@ -162,6 +162,7 @@ def build_pprk_context(
     # a configuration/catalog identifier and is retained separately.
     unused_solution_indexes = set(range(len(solution_placements)))
     canonical_crane_ids: list[str] = []
+    selected_solution_for_legacy: list[object | None] = []
     for placement_index, legacy in enumerate(scenario.placements):
         matched_index = next(
             (
@@ -176,9 +177,12 @@ def build_pprk_context(
             matched_index = placement_index
         if matched_index is None:
             canonical_crane_ids.append(legacy.crane_id)
+            selected_solution_for_legacy.append(None)
         else:
             unused_solution_indexes.remove(matched_index)
-            canonical_crane_ids.append(str(getattr(solution_placements[matched_index][1], "id", legacy.crane_id)))
+            selected = solution_placements[matched_index][1]
+            canonical_crane_ids.append(str(getattr(selected, "id", legacy.crane_id)))
+            selected_solution_for_legacy.append(selected)
 
     active_load_rows = [(index, load) for index, load in enumerate(project.loads) if load.active]
     active_loads = [load for _, load in active_load_rows]
@@ -198,7 +202,26 @@ def build_pprk_context(
     for placement_index, placement in enumerate(scenario.placements):
         source = f"ScenarioResult.placements[{placement_index}]"
         crane_id = canonical_crane_ids[placement_index]
-        traces.append(PPRKValueTrace("crane.configuration_id", placement.crane_id, "", source, "Legacy/catalog configuration identity", algorithm_version, crane_id=crane_id, verified=verified_result))
+        selected_solution = selected_solution_for_legacy[placement_index]
+        authoritative_configuration_id = str(getattr(selected_solution, "configuration_id", ""))
+        if not authoritative_configuration_id:
+            require("PPRK_CONFIGURATION_ID_REQUIRED", f"Для установки {crane_id} отсутствует ID выбранной конфигурации протокола.", f"placements/{crane_id}/configuration_id")
+        add(
+            "crane.configuration_id",
+            authoritative_configuration_id,
+            "",
+            f"CalculationProtocol.solution.placements[{crane_id}]" if selected_solution is not None else "missing",
+            "Selected protocol configuration identity",
+            crane_id=crane_id,
+        )
+        add(
+            "crane.legacy_configuration_reference",
+            placement.crane_id,
+            "",
+            source,
+            "Legacy scenario configuration reference retained for migration/audit only",
+            crane_id=crane_id,
+        )
         for field_id, value, unit, rule in (
             ("crane.x_m", placement.x, "m", "Selected crane base coordinate"),
             ("crane.y_m", placement.y, "m", "Selected crane base coordinate"),
@@ -494,7 +517,8 @@ def build_pprk_context(
         "object_address": project.pprk_release.object_address,
         "crane_count": len(scenario.placements),
         "crane_model": ", ".join(dict.fromkeys(placement.model for placement in scenario.placements)),
-        "crane_configuration_ids": tuple(placement.crane_id for placement in scenario.placements),
+        "crane_configuration_ids": tuple(str(getattr(selected, "configuration_id", "")) for selected in selected_solution_for_legacy),
+        "legacy_configuration_references": tuple(placement.crane_id for placement in scenario.placements),
         "crane_configurations": tuple(f"{placement.model}; стрела {placement.jib_length_m:g} м" for placement in scenario.placements),
         "building_height_m": building_height_m,
         "floors": project.floors,
