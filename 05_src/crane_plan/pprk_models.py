@@ -27,22 +27,14 @@ class ApprovalSlot:
     role: str = ""
 
 
-_EVIDENCE_SENTINELS = {
-    "нет", "нд", "na", "none", "null", "tbd", "pending", "unknown", "unverified",
-    "notfilled", "notspecified", "notprovided", "notapplicable", "notverified",
-    "отсутствует", "отсутствуют", "нетданных", "нетсведений", "ожидается", "ожидает", "ожидание",
-    "уточнить", "уточняется", "уточнение", "требуется",
-    *(stem + ending for stem in ("незаполнен", "неуказан", "неподтвержден", "непроверен", "неприменим", "непредоставлен")
-      for ending in ("", "о", "а", "ы")),
-    *(stem + ending for stem in ("незаполнен", "неуказан", "неподтвержден", "непроверен", "непредоставлен")
-      for ending in ("ный", "ная", "ное", "ные", "ного", "ной", "ному", "ным", "ными", "ных")),
-    *("неприменим" + ending for ending in ("ый", "ая", "ое", "ые", "ого", "ой", "ому", "ым", "ыми", "ых")),
-    *(stem + ending for stem in ("отсутствующ", "ожидающ")
-      for ending in ("ий", "ая", "ее", "ие", "его", "ей", "ему", "им", "ими", "их")),
-    "подлежитуточнению",
-}
 _EVIDENCE_LABELS = ("типоснастки", "тип", "номерстропа", "номер", "паспорт", "строп", "документ", "passport")
 _EVIDENCE_SEPARATOR = r"[\W_]*"
+_WORD_START, _WORD_END = r"(?<![^\W_])", r"(?![^\W_])"
+_RIGGING_FIELD_LABELS = {
+    "rigging_type": ("типоснастки", "тип", "оснастка"),
+    "sling_identification": ("номерстропа", "номер", "строп", "идентификатор"),
+    "rigging_evidence": ("подтверждающийдокумент", "документ", "паспорт", "passport", "осмотр", "акт"),
+}
 
 
 def _evidence_phrase_pattern(value):
@@ -50,21 +42,78 @@ def _evidence_phrase_pattern(value):
 
 
 _EVIDENCE_SENTINEL_PATTERN = re.compile(
-    r"(?<![^\W_])(?:(?:" + "|".join(map(_evidence_phrase_pattern, _EVIDENCE_LABELS)) + ")" + _EVIDENCE_SEPARATOR + r")?(?:"
-    + "|".join(_evidence_phrase_pattern(word) for word in sorted(_EVIDENCE_SENTINELS, key=lambda word: (-len(word), word)))
-    + r")(?![^\W_])")
+    _WORD_START + r"(?:(?:" + "|".join(map(_evidence_phrase_pattern, _EVIDENCE_LABELS)) + ")" + _EVIDENCE_SEPARATOR + r")?(?:"
+    # Russian stems accept case/gender endings without enumerating suffixes.
+    # Boundaries keep these phrases out of unrelated identifiers.
+    + "|".join(_evidence_phrase_pattern(stem) + r"[а-я]*" for stem in (
+        "отсутств", "незаполнен", "неуказан", "неподтвержден", "непроверен", "неприменим", "непредоставлен",
+        "ожида", "уточня", "уточнени", "подлежитуточнени", "требуется"))
+    + "|" + "|".join(map(_evidence_phrase_pattern, (
+        "нд", "na", "none", "null", "tbd", "pending", "unknown", "unverified", "notfilled", "notspecified",
+        "notprovided", "notapplicable", "notverified", "нетданных", "нетсведений", "уточнить")))
+    + ")" + _WORD_END)
+
+# These statements negate defects, not the existence/verification of evidence.
+# Remove only the bounded quality phrase: independent missing references are
+# still checked, and the selected field must retain identifying information.
+_QUALITY_NOUN = r"(?:дефект|замечани|повреждени|недостатк|нарушени)[а-я]*"
+_QUALITY_GAP = r"[^\w.,:;!?\n]*"
+_QUALITY_PREFIX_GAP = r"[^\S\r\n]*"
+_ABSENCE_QUALIFIER = r"(?:пока|еще|уже|вообще|совсем|также)"
+_QUALITY_ABSENCE_GAP = _QUALITY_GAP + "(?:" + _ABSENCE_QUALIFIER + _QUALITY_GAP + ")*"
+_QUALITY_PREFIX_ABSENCE_GAP = _QUALITY_PREFIX_GAP + "(?:" + _ABSENCE_QUALIFIER + _QUALITY_PREFIX_GAP + ")*"
+_QUALITY_SUBJECT = r"(?:(?:ни)?каки[а-я]*(?:[\W_]+либо)?" + _QUALITY_GAP + ")?" + _QUALITY_NOUN
+_QUALITY_NOUN_LIST = _QUALITY_SUBJECT + r"(?:(?:\s+(?:и|или)\s+|[ \t]*,[ \t]*)" + _QUALITY_SUBJECT + ")*"
+_QUALITY_COMMENT_PATTERN = re.compile(_WORD_START + r"(?:"
+    + r"нет" + _QUALITY_PREFIX_ABSENCE_GAP + _QUALITY_NOUN_LIST
+    + "|" + _QUALITY_NOUN_LIST + _QUALITY_ABSENCE_GAP + r"(?:нет|отсутств[а-я]*)"
+    # A leading absence predicate must directly govern its quality subject;
+    # punctuation can instead terminate a missing passport/equipment clause.
+    + r"|отсутств[а-я]*" + _QUALITY_PREFIX_ABSENCE_GAP + _QUALITY_NOUN_LIST
+    + r"|не\s*применим[а-я]*" + _QUALITY_GAP + r"элемент[а-я]*" + _QUALITY_GAP + r"нет"
+    + ")" + _WORD_END)
+_EVIDENCE_TARGET = r"(?:схем|оснастк|строп|паспорт|документ|ведомост|идентификатор|номер|тип|сведени|данн|подтверждени)[а-я]*"
+_EVIDENCE_TARGET_PHRASE = _EVIDENCE_TARGET + r"(?:\s+строповк[а-я]*)?"
+_QUALITY_REMAINDER_LABELS = re.compile(_WORD_START + "(?:" + _EVIDENCE_TARGET
+    + r"|к|по|на|для|от|и|или|с|в|при)" + _WORD_END)
+_ABSENCE_FILLER_PATTERN = re.compile(_WORD_START + _ABSENCE_QUALIFIER + _WORD_END)
+_TARGET_ABSENCE_GAP = _EVIDENCE_SEPARATOR + "(?:" + _ABSENCE_QUALIFIER + _EVIDENCE_SEPARATOR + ")*"
+_TARGETED_NET_PATTERN = re.compile(_WORD_START + r"(?:"
+    + _EVIDENCE_TARGET_PHRASE + _TARGET_ABSENCE_GAP + _evidence_phrase_pattern("нет")
+    + "|" + _evidence_phrase_pattern("нет") + _TARGET_ABSENCE_GAP + _EVIDENCE_TARGET_PHRASE
+    + ")" + _WORD_END)
+_FIELD_LABEL_PATTERNS = {
+    field_id: re.compile(_WORD_START + "(?:" + "|".join(map(_evidence_phrase_pattern, labels)) + ")" + _WORD_END)
+    for field_id, labels in _RIGGING_FIELD_LABELS.items()
+}
 
 
-def meaningful_evidence_text(value: object) -> bool:
-    """A confirmation cannot turn an empty/sentinel value into evidence."""
+def meaningful_evidence_text(value: object, *, field_id: str = "") -> bool:
+    """Check identity and missing-data semantics in the selected field's scope."""
     if not isinstance(value, str):
         return False
     normalized = unicodedata.normalize("NFKC", value).casefold().replace("ё", "е")
     cleaned = "".join(c for c in normalized if c.isalnum())
     if not cleaned or cleaned in {"нет", "нд", "na", "none", "null", "no"}:
         return False
-    return _EVIDENCE_SENTINEL_PATTERN.search(normalized) is None
-
+    if not field_id:
+        # Approval names are not inspection statements; keep their strict
+        # generic placeholder check without rigging quality allowances.
+        return (_EVIDENCE_SENTINEL_PATTERN.search(normalized) is None
+                and re.search(_WORD_START + _evidence_phrase_pattern("нет") + _WORD_END, normalized) is None)
+    if field_id not in _FIELD_LABEL_PATTERNS:
+        return False
+    evidence, quality_comments = _QUALITY_COMMENT_PATTERN.subn(" ", normalized)
+    if _EVIDENCE_SENTINEL_PATTERN.search(evidence) or _TARGETED_NET_PATTERN.search(evidence):
+        return False
+    identity = _FIELD_LABEL_PATTERNS[field_id].sub(" ", evidence)
+    identity = _ABSENCE_FILLER_PATTERN.sub(" ", identity)
+    if quality_comments:
+        # A remark or its generic subject/field label does not identify a
+        # particular type, sling or evidence document on its own.
+        identity = _QUALITY_REMAINDER_LABELS.sub(" ", identity)
+    cleaned = "".join(c for c in identity if c.isalnum())
+    return bool(cleaned and cleaned not in {"нет", "нд", "na", "none", "null", "no"})
 
 @dataclass
 class ExternalDocument:

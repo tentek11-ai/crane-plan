@@ -238,3 +238,55 @@ tmp/pprk-r4-ns/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full_pp
 ```
 
 No persisted schema fields, invented confirmation, regulatory promotion, network or OCR dependency. Caller/source paths remain unchanged; controlled temporary copies never enter project JSON. Author self-review covers the exact three reviewer repros, real races, parser entry, physical cards and valid production control. Independent integration re-review remains with the parent.
+
+## Integration re-review: round 5
+
+Base: `d299d33d36dff64752441e2dbb848f0bb23699b5`. Two Important findings addressed together at the central rigging-text predicate; one completion commit, no delegation/merge/push/publication.
+
+1. **Grammatical missing evidence:** finite suffix enumeration was the cause of the accepted accusative forms. The predicate now uses bounded Russian stems with open case/gender endings, including separated/punctuated negative prefixes. `Заявка на отсутствующую схему строповки`, `Ссылка на непроверенную ведомость оснастки`, `не заполненную` and `не применимую` are incomplete in all three rigging text fields. No status/confirmation flag promotes them. Preliminary physical cards remain unconfirmed; all four advanced statuses block at prepared/public boundaries and retain prior PDF/project/protocol/revision bytes.
+2. **Negation scope and field identity:** context passes the explicit field role (`rigging_type`, `sling_identification`, `rigging_evidence`) into the central predicate. Bare/essential `нет`, missing label assignments and targeted absence of a scheme/sling/evidence remain incomplete. Bounded statements about absent defects, damage, remarks or inapplicable elements are removed only from semantic evaluation; they remain unchanged in the physical card. Remaining identifying information is required for the selected field. A positive exact inspection sentence can therefore support a confirmed production card; a quality statement by itself or an independent missing/unverified reference in the same value cannot. Generic approval-name validation receives no rigging quality allowance.
+
+Nine new methods exercise literal positive/negative corpora across all three fields, reviewer physical repros, every advanced status, atomic outputs and valid production. A controlled registry data-path fixture isolates existing regulatory prerequisites without patching any production gate or changing a shipped registry row.
+
+| Condition | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+|---|---|---|---|---|---|
+| Inflected missing/unverified rigging reference | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Essential `нет`, missing label assignment, targeted noun + `нет` | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Only a no-defect/quality statement, no identity | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Actual identities plus positive inspection remarks | eligible | eligible | eligible | eligible | eligible |
+| Positive remark plus independent missing reference | unconfirmed draft | blocked | blocked | blocked | blocked |
+
+Other independent release requirements still apply; the shipped registry is not promoted.
+
+TDD: `tmp/hardening-r5-red.log`: **7 tests / 73.578 s / 40 assertion failures + one expected positive-production gate error**, all caused by the reviewed semantic behavior, no fixture errors. First core/old-sentinel compatibility GREEN: **9/9 / 46.374 s**, `tmp/hardening-r5-core-green.log`. Author negation-scope self-review added quality-only noun lists/labels before the next source change: **1 test / 5.994 s / 13 failures** (`tmp/hardening-r5-scope-red.log`), proving that a remark or its generic subject must not substitute for identity.
+
+- Round-5 module: **8/8 / 106.627 s / OK**, exit 0 before the final qualifier extension (`tmp/hardening-r5-green.log`); all nine final methods are included in the fresh focused/full suites.
+- Final focused: **94/94 / 858.666 s / OK**, exit 0 (`tmp/hardening-r5-focused-clause-final.log`).
+- Final full: **487/487 / 1109.583 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r5-full-clause-final.log`).
+- Compileall and staged/unstaged diff checks: **exit 0**, compileall plus staged/unstaged diff checks after the final clause-scope edit.
+- Evidence/render/contact sheets: **50 pages / 50 fresh PNGs / six inspected contact sheets**, no new clipping/overlap; literal page map and canonical image identities retained. `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, byte-identical to the previous inspected artifact. Minimum ink `0.008339601257019215`.
+- Final portable/own-runtime/source bytes: `tmp/pprk-r5-clause-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,676,697 bytes**, SHA-256 `67c1ecfc9e66b50d8587b22f22d9200feeaaa616d27dc8b1c3a5225de7f61328`. Own runtime with `-B`: **8364 files / six assets / 50 public-GUI pages**, exit 0; CRC, archive/disk inventory, offline-library and source/cache/secret exclusions passed (`tmp/hardening-r5-portable-clause-final-smoke.log`). All **44 Python modules + README + guide + registry (47 files)** match current source bytes. Temporary 19-file library input moved to `tmp/hardening-r5-clause-final-library-input` after containment checks; original library/source unchanged; earlier round-5 builds superseded.
+
+Exact commands use `C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe`, `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8` and worktree-local `TEMP=TMP=<worktree>/tmp/test-temp`:
+
+```text
+python -m unittest test_pprk_final_round5 -v
+python -m unittest test_pprk_final_round5 test_pprk_final_round4 test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+git diff --check
+git diff --cached --check
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r5-clause-final
+tmp/pprk-r5-clause-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r5-clause-final/CranePlan_Portable_3.0.1
+```
+
+No new persisted fields or migration; no invented confirmation, regulatory relaxation, network or OCR dependency. Author self-review specifically covers grammatical inflection, negation scope, quality-only input, independent missing clauses and real production output. Independent integration re-review remains with the parent.
+
+Round-5 author qualifier self-review: `Пока нет`, `Паспорт: ещё нет`, `Схемы пока нет` and quality-only `Вообще нет замечаний` still counted filler words as identity. Added a ninth method before the next source edit: **1 test / 6.697 s / 24 assertion failures** (`tmp/hardening-r5-qualifier-red.log`), then **4/4 / 20.029 s / OK** including positive/mixed/list scopes (`tmp/hardening-r5-qualifier-green.log`). Bounded absence qualifiers now participate in targeted absence and cannot themselves identify a field; qualified no-defect subjects remain eligible with real evidence. The earlier focused/full runs were interrupted, not counted as final, and source/PDF/build verification restarted after this edit.
+
+The first portable-smoke invocation omitted bytecode suppression: Python generated 462 `.pyc` files in the extracted folder, so the strict archive/disk inventory failed as intended. After retaining that folder/log and extracting the unchanged ZIP afresh, the own runtime with `-B` passed the unchanged 8364-file inventory and GUI smoke. That initial ZIP was subsequently superseded by the final qualifier source edit; the final build/smoke uses `-B` from its first invocation. No archive check was weakened.
+
+Retained real public-GUI card evidence: `tmp/round5-card-evidence/{positive,missing,unverified}-card.png`, all page 42, generated after the qualifier edit and before the final clause-boundary change (`tmp/hardening-r5-cards-evidence.log`). The production card retains exact passport/inspection text, `ПОДТВЕРЖДЕНО` and no missing marker; both reviewer draft cards show `НЕ ПОДТВЕРЖДЕНО`/pending data. All three rendered cards inspected without clipping/overlap. Final 50-page evidence regeneration remains byte-identical to the inspected six contact sheets.
+
+Clause-scope self-review found that a quality phrase could cross punctuation after an actual missing passport. RED **1 / 4.862 s / nine failures** (`tmp/hardening-r5-clause-red.log`) covers comma/colon/dash after `Паспорт №123 отсутствует`; comma-separated quality-only lists additionally gave RED **1 / 8.226 s / six failures** (`tmp/hardening-r5-comma-list-red.log`). Leading quality predicates now govern their subject directly without crossing punctuation; suffix `Дефектов — нет` and explicit quality noun lists remain supported. GREEN **4/4 / 24.587 s / OK**, including qualifier and positive scopes (`tmp/hardening-r5-clause-green.log`). Prior qualified focused/full runs and build were superseded; final focused/full, evidence and own-runtime build restarted after this last source edit.

@@ -684,8 +684,8 @@ def build_pprk_context(
             warnings.append("Протокол не разрешён независимой проверкой.")
         rigging_valid = (
             load.rigging_verified is True
-            and all(meaningful_evidence_text(value) for value in
-                    (load.rigging_type, load.sling_identification, load.rigging_evidence))
+            and all(meaningful_evidence_text(getattr(load, field_id), field_id=field_id) for field_id in
+                    ("rigging_type", "sling_identification", "rigging_evidence"))
             and type(load.rigging_branch_count) is int and load.rigging_branch_count > 0
             and type(load.rigging_capacity_kg) in (int, float)
             and isfinite(load.rigging_capacity_kg) and load.rigging_capacity_kg >= load.total_kg > 0)
