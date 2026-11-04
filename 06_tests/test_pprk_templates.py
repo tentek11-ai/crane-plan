@@ -1,4 +1,5 @@
 import json
+import csv
 import sys
 import tempfile
 import unittest
@@ -79,8 +80,26 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
         catalog = load_template_catalog()
         registry_ids = load_regulation_ids(ROOT / "02_processed_data/regulations/regulation_registry.csv")
 
-        self.assertEqual(registry_ids, {f"REG-{index:03d}" for index in range(1, 10)})
+        self.assertTrue({f"REG-{index:03d}" for index in range(1, 10)}.issubset(registry_ids))
         self.assertEqual(validate_catalog_regulations(catalog, registry_ids), ())
+
+    def test_specialized_sections_reference_semantically_matching_registry_documents(self):
+        registry_path = ROOT / "02_processed_data/regulations/regulation_registry.csv"
+        with registry_path.open("r", encoding="utf-8-sig", newline="") as stream:
+            rows = {row["rule_id"]: row for row in csv.DictReader(stream)}
+        catalog = {section.section_id: section for section in load_template_catalog()}
+
+        self.assertIn("REG-010", catalog["fire_safety"].normative_keys)
+        self.assertIn("пожар", (rows["REG-010"]["topic"] + rows["REG-010"]["document"]).lower())
+        self.assertIn("1479", rows["REG-010"]["document"])
+        self.assertIn("REG-011", catalog["work_at_height"].normative_keys)
+        self.assertIn("высот", (rows["REG-011"]["topic"] + rows["REG-011"]["document"]).lower())
+        self.assertIn("782н", rows["REG-011"]["document"])
+        self.assertIn("REG-012", catalog["electrical_safety"].normative_keys)
+        self.assertIn("электроустанов", (rows["REG-012"]["topic"] + rows["REG-012"]["document"]).lower())
+        self.assertIn("903н", rows["REG-012"]["document"])
+        self.assertIn("REG-013", catalog["electrical_safety"].normative_keys)
+        self.assertIn("811", rows["REG-013"]["document"])
 
     def test_full_note_preserves_operational_depth_and_accurate_provenance(self):
         catalog = {section.section_id: section for section in load_template_catalog()}
@@ -96,6 +115,49 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
         environment = " ".join(paragraph.text for paragraph in catalog["environmental_protection"].paragraphs).lower()
         self.assertNotIn("шумные работы", environment)
         self.assertNotIn("слепящего", environment)
+
+    def test_master_numeric_clearances_prohibitions_and_fire_inventory_are_preserved(self):
+        catalog = {section.section_id: section for section in load_template_catalog()}
+        safe = {paragraph.paragraph_id: paragraph.text.lower() for paragraph in catalog["safe_crane_operations"].paragraphs}
+        movement = safe["safe.load_movement"]
+        self.assertRegex(movement, r"1(?:[,.]0)?\s*м[^.]{0,80}горизонт")
+        self.assertRegex(movement, r"0[,.]5\s*м[^.]{0,80}вертикал")
+        page_23 = " ".join(
+            paragraph.text.lower()
+            for paragraph in catalog["safe_crane_operations"].paragraphs
+            if paragraph.source_page == 23
+        )
+        for required in (
+            "находящимися на нем людьми",
+            "примерзшего",
+            "наклонном положении",
+            "защемленных ветвей",
+            "поправка стропов на весу",
+            "концевыми выключателями",
+            "выведенных из строя прибор",
+            "под которыми размещены помещения",
+            "в кузове или кабине",
+            "между поднимаемым",
+            "поврежденными строповочными узлами",
+            "на вилы погрузчика",
+            "без стропальщика",
+            "оставлять груз на крюке",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, page_23)
+        fire = " ".join(paragraph.text.lower() for paragraph in catalog["fire_safety"].paragraphs)
+        for required in (
+            "лом — 1 шт",
+            "багор — 1 шт",
+            "ведро — 2 шт",
+            "лопата штыковая — 1 шт",
+            "лопата совковая — 1 шт",
+            "0,2 м³",
+            "0,5 м³",
+            "огнетушитель — 2 шт",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, fire)
 
     def test_calculated_object_text_uses_structured_variables_not_opaque_blobs(self):
         catalog = {section.section_id: section for section in load_template_catalog()}
