@@ -14,8 +14,10 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A1, A2, A3, landscape
 from reportlab.lib.units import mm
 
+from .geometry import distance_to_polygon, offset_polygon
 from .models import ProjectInput, ScenarioResult
 from .pprk_composer import PPRKBundle, PPRKContentsEntry, PPRKDocumentPart, PPRKSheet
+from .pprk_context import scenario_render_sha256
 
 if TYPE_CHECKING:
     from reportlab.pdfgen.canvas import Canvas
@@ -49,6 +51,8 @@ class CalculatedSheetRenderContext:
     project: ProjectInput
     scenario: ScenarioResult
     pprk_context: "PPRKContext | None" = None
+    verified_danger_zone_offset_m: float | None = None
+    require_verified_danger_zone: bool = False
 
 
 _FORMATS = (
@@ -56,6 +60,93 @@ _FORMATS = (
     SheetFormat("A2", landscape(A2), 559.0, 370.0),
     SheetFormat("A1", landscape(A1), 806.0, 544.0),
 )
+
+_LOAD_WIDTHS = [12 * mm, 80 * mm, 25 * mm, 27 * mm, 25 * mm, 42 * mm, 20 * mm]
+_LOAD_HEADER = ["№", "Груз", "Груз, кг", "Оснастка, кг", "Итого, кг", "Габарит, м", "Подъёмов"]
+
+
+def _load_schedule_rows(project: ProjectInput, item_start: int, item_end: int) -> list[list[str]]:
+    active = [item for item in project.loads if item.active]
+    rows = [_LOAD_HEADER]
+    for index, load in enumerate(active[item_start:item_end], item_start + 1):
+        rows.append([
+            str(index), load.name, f"{load.load_kg:g}", f"{load.rigging_kg:g}",
+            f"{load.total_kg:g}", f"{load.length_m:g}×{load.width_m:g}×{load.height_m:g}", str(load.lifts),
+        ])
+    return rows
+
+
+def load_schedule_table_height(project: ProjectInput, item_start: int, item_end: int) -> float:
+    from .report import _canvas_table_height, _font
+
+    return _canvas_table_height(_load_schedule_rows(project, item_start, item_end), _LOAD_WIDTHS, _font(), 7)
+
+
+def _measured_ranges(
+    item_count: int,
+    height_for_range,
+    available_height: float,
+) -> tuple[tuple[int, int], ...] | None:
+    if item_count == 0:
+        return ((0, 0),) if height_for_range(0, 0) <= available_height else None
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    while start < item_count:
+        if height_for_range(start, start + 1) > available_height:
+            return None
+        end = start + 1
+        while end < item_count and height_for_range(start, end + 1) <= available_height:
+            end += 1
+        ranges.append((start, end))
+        start = end
+    return tuple(ranges)
+
+
+def _load_schedule_layout(project: ProjectInput) -> tuple[SheetFormat, tuple[tuple[int, int], ...]]:
+    count = sum(1 for load in project.loads if load.active)
+    for sheet_format in _FORMATS:
+        available = sheet_format.page_size[1] - 73 * mm
+        ranges = _measured_ranges(count, lambda start, end: load_schedule_table_height(project, start, end), available)
+        if ranges is not None:
+            return sheet_format, ranges
+    raise ValueError("Строка грузовой ведомости не помещается на A1")
+
+
+def sozr_table_height(plan, item_start: int, item_end: int) -> float:
+    from .sozr_report import measure_sozr_table_height
+
+    return measure_sozr_table_height(plan, item_start, item_end)
+
+
+def _sozr_layout(plan, minimum_format: SheetFormat) -> tuple[SheetFormat, tuple[tuple[int, int], ...]]:
+    start_index = next(index for index, item in enumerate(_FORMATS) if item.name == minimum_format.name)
+    for sheet_format in _FORMATS[start_index:]:
+        available = sheet_format.page_size[1] - 92 * mm
+        ranges = _measured_ranges(
+            len(plan.points),
+            lambda start, end: sozr_table_height(plan, start, end),
+            available,
+        )
+        if ranges is not None:
+            return sheet_format, ranges
+    raise ValueError("Строка таблицы СОЗР не помещается на A1")
+
+
+def _section_schedule_height(project: ProjectInput, scenario: ScenarioResult) -> float:
+    from .report import _canvas_table_height, _font
+
+    rows = [["Кран / прист.", "Отметка", "Этаж", "Секц.", "H крана", "Тяга"]]
+    for crane_index, placement in enumerate(scenario.placements, 1):
+        for tie_index, level in enumerate(placement.tie_in_levels_m):
+            sections = placement.tie_in_stage_sections[tie_index] if tie_index < len(placement.tie_in_stage_sections) else "?"
+            floor = placement.tie_nearest_floors[tie_index] if tie_index < len(placement.tie_nearest_floors) else "?"
+            rows.append([
+                f"К{crane_index}/П{tie_index + 1}", f"{level:.1f}", str(floor), str(sections),
+                f"{placement.accepted_crane_height_m:.1f}",
+                f"{project.tie_length_m:.1f}/{placement.required_tie_length_m:.1f}",
+            ])
+    widths = [15*mm,13*mm,10*mm,10*mm,15*mm,20*mm]
+    return _canvas_table_height(rows, widths, _font(), 5.2)
 
 
 def choose_sheet_format(
@@ -82,7 +173,11 @@ def choose_sheet_format(
     raise ValueError("Расчётная схема не помещается на A1 при принятом масштабе")
 
 
-def calculated_plan_world_bounds(project: ProjectInput, scenario: ScenarioResult) -> tuple[float, float, float, float]:
+def calculated_plan_world_bounds(
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    verified_danger_zone_offset_m: float | None = None,
+) -> tuple[float, float, float, float]:
     """Return the exact world envelope consumed by the site-plan primitive."""
 
     points: list[tuple[float, float]] = []
@@ -95,6 +190,8 @@ def calculated_plan_world_bounds(project: ProjectInput, scenario: ScenarioResult
         points.extend(polygon or ())
     for zone in project.site.restricted_zones:
         points.extend(zone.polygon)
+    if verified_danger_zone_offset_m is not None and project.site.building:
+        points.extend(offset_polygon(project.site.building, verified_danger_zone_offset_m))
     points.extend(work_point.point for work_point in project.work_points)
     for placement in scenario.placements:
         radius = placement.jib_length_m or placement.max_radius_m
@@ -141,12 +238,15 @@ def _format_for_kind(
     project: ProjectInput,
     scenario: ScenarioResult,
     crane_index: int | None = None,
+    verified_danger_zone_offset_m: float | None = None,
 ) -> SheetFormat:
     if kind in {"site_plan", "sozr", "route_plan", "joint_work_plan"}:
         if kind in {"sozr", "route_plan"}:
             min_x, min_y, max_x, max_y = _sozr_world_bounds(scenario, crane_index)
         else:
-            min_x, min_y, max_x, max_y = calculated_plan_world_bounds(project, scenario)
+            min_x, min_y, max_x, max_y = calculated_plan_world_bounds(
+                project, scenario, verified_danger_zone_offset_m
+            )
         # The main plan is issued at 1:200.  СОЗР sheets reserve a fixed
         # 170 mm band for their point table and may use 1:286 for the plan
         # viewport; labels and line weights remain at their paper sizes.
@@ -170,8 +270,31 @@ def _format_for_kind(
                     *(placement.tie_in_levels_m or ()),
                 )
             )
-        height_m = max(elevations)
-        required = (0.0, 0.0, 500.0, max(180.0, height_m * 5.0))
+        contour = tuple(project.section_building_contour or ())
+        left_crane_extent_m = 0.0
+        right_crane_extent_m = 0.0
+        if contour:
+            horizontal_span_m = max(point[0] for point in contour) - min(point[0] for point in contour)
+            elevations.extend(point[1] for point in contour)
+            for placement_index, placement in enumerate(scenario.placements):
+                offset_m = distance_to_polygon((placement.x, placement.y), project.site.building)
+                if placement_index % 2 == 0:
+                    left_crane_extent_m = max(left_crane_extent_m, offset_m)
+                else:
+                    right_crane_extent_m = max(right_crane_extent_m, offset_m)
+        else:
+            horizontal_span_m = 0.0
+        min_elevation_m = min(elevations)
+        max_elevation_m = max(elevations)
+        elevation_span_m = max_elevation_m - min_elevation_m
+        # The uncalibrated renderer uses one millimetre per horizontal metre;
+        # include jib symbols, labels and the tie table on the right.
+        required_width = max(
+            500.0,
+            horizontal_span_m + left_crane_extent_m + right_crane_extent_m + 2 * 70.0 + 100.0,
+        )
+        table_height_mm = _section_schedule_height(project, scenario) / mm + 40.0
+        required = (0.0, 0.0, required_width, max(180.0, elevation_span_m * 5.0, table_height_mm))
         return choose_sheet_format(required, 2.5)
     return _FORMATS[0]
 
@@ -195,6 +318,11 @@ def plan_calculated_sheets(
     """Expand graphical bundle references into deterministic physical sheets."""
 
     result: list[CalculatedSheetPlan] = []
+    verified_danger_offset = (
+        bundle.calculation_binding.verified_danger_zone_offset_m
+        if bundle.calculation_binding is not None
+        else None
+    )
     for part in bundle.parts:
         if part.kind != "graphical":
             continue
@@ -202,25 +330,27 @@ def plan_calculated_sheets(
         reference = source.sheet_id.removeprefix("drawing.")
         render_kind = _RENDER_KINDS.get(reference)
         if render_kind is None:
-            continue
+            raise ValueError(f"Неизвестная графическая ссылка {reference}: {source.sheet_id}")
         expansions: list[tuple[str, int | None]]
         if render_kind in {"sozr", "route_plan"}:
             available = [index for index, placement in enumerate(scenario.placements) if placement.sozr_plan is not None]
-            expansions = [("accepted", index) for index in available] or [("accepted", None)]
+            expansions = []
+            for index in available:
+                minimum = _format_for_kind(render_kind, project, scenario, index, verified_danger_offset)
+                sheet_format, ranges = _sozr_layout(scenario.placements[index].sozr_plan, minimum)
+                expansions.extend(("accepted", index, start, end, sheet_format) for start, end in ranges)
+            if not expansions:
+                expansions = [("accepted", None, 0, 0, _FORMATS[0])]
         elif render_kind == "load_schedule":
-            count = sum(1 for load in project.loads if load.active)
-            capacity = 24
-            expansions = [
-                ("accepted", None, start, min(start + capacity, count))
-                for start in range(0, max(count, 1), capacity)
-            ]
+            sheet_format, ranges = _load_schedule_layout(project)
+            expansions = [("accepted", None, start, end, sheet_format) for start, end in ranges]
         else:
-            expansions = [("accepted", None)]
+            expansions = [("accepted", None, 0, 0, _format_for_kind(render_kind, project, scenario, None, verified_danger_offset))]
         normalized_expansions = [
-            row if len(row) == 4 else (*row, 0, 0)
+            row if len(row) == 5 else (*row, 0, 0, _format_for_kind(render_kind, project, scenario, row[1], verified_danger_offset))
             for row in expansions
         ]
-        for expansion_index, (stage, crane_index, item_start, item_end) in enumerate(normalized_expansions, 1):
+        for expansion_index, (stage, crane_index, item_start, item_end, sheet_format) in enumerate(normalized_expansions, 1):
             suffix = f".{expansion_index}" if len(expansions) > 1 else ""
             stage_title = {
                 "accepted": "",
@@ -234,7 +364,7 @@ def plan_calculated_sheets(
                     render_kind=render_kind,
                     designation=f"{source.designation}{suffix}",
                     stage=stage,
-                    sheet_format=_format_for_kind(render_kind, project, scenario, crane_index),
+                    sheet_format=sheet_format,
                     crane_index=crane_index,
                     item_start=item_start,
                     item_end=item_end,
@@ -300,6 +430,10 @@ def bind_calculated_scenario(
         return scenarios[0]
 
     def matches(scenario: ScenarioResult) -> bool:
+        if str(scenario.status).upper() in {"REJECTED", "BLOCKED", "INVALID"}:
+            return False
+        if binding.scenario_render_sha256:
+            return scenario_render_sha256(scenario) == binding.scenario_render_sha256
         if len(scenario.placements) != len(binding.placements):
             return False
         for actual, expected in zip(scenario.placements, binding.placements):
@@ -347,19 +481,10 @@ def _draw_load_schedule(canvas: "Canvas", plan: CalculatedSheetPlan, context: Ca
     canvas.setFillColor(colors.HexColor("#17365D"))
     canvas.setFont(font, 14)
     canvas.drawString(22 * mm, height - 14 * mm, "ГРУЗОВАЯ ВЕДОМОСТЬ И РАСЧЁТНЫЕ МАССЫ")
-    rows = [["№", "Груз", "Груз, кг", "Оснастка, кг", "Итого, кг", "Габарит, м", "Подъёмов"]]
-    active = [item for item in project.loads if item.active]
-    for index, load in enumerate(active[plan.item_start:plan.item_end], plan.item_start + 1):
-        rows.append([
-            str(index),
-            load.name,
-            f"{load.load_kg:g}",
-            f"{load.rigging_kg:g}",
-            f"{load.total_kg:g}",
-            f"{load.length_m:g}×{load.width_m:g}×{load.height_m:g}",
-            str(load.lifts),
-        ])
-    _canvas_table(canvas, rows, 22 * mm, height - 23 * mm, [12 * mm, 80 * mm, 25 * mm, 27 * mm, 25 * mm, 42 * mm, 20 * mm], font, 7)
+    rows = _load_schedule_rows(project, plan.item_start, plan.item_end)
+    table_height = _canvas_table(canvas, rows, 22 * mm, height - 23 * mm, _LOAD_WIDTHS, font, 7)
+    if table_height > height - 73 * mm + 0.01:
+        raise ValueError("Грузовая ведомость не помещается в выбранный формат листа")
     _sheet_frame(canvas, project, "Грузовая ведомость", plan.designation)
     canvas.restoreState()
     canvas.showPage()
@@ -379,7 +504,15 @@ def draw_calculated_sheet(
     scenario = context.scenario
     stage_label = ""
     if sheet.render_kind == "site_plan":
-        report._plan_page(canvas, context.project, scenario, sheet.designation, stage_label=stage_label)
+        report._plan_page(
+            canvas,
+            context.project,
+            scenario,
+            sheet.designation,
+            stage_label=stage_label,
+            verified_danger_zone_offset_m=context.verified_danger_zone_offset_m,
+            require_verified_danger_zone=context.require_verified_danger_zone,
+        )
     elif sheet.render_kind == "vertical_section":
         report._section_page(canvas, context.project, scenario, sheet.designation, stage_label=stage_label)
     elif sheet.render_kind in {"sozr", "route_plan"}:
@@ -395,6 +528,8 @@ def draw_calculated_sheet(
             placement.sozr_plan,
             sheet.designation,
             title_prefix=title_prefix,
+            point_start=sheet.item_start,
+            point_end=sheet.item_end,
         )
     elif sheet.render_kind == "joint_work_plan":
         report._coordination_page(canvas, context.project, scenario, 1, sheet.designation)

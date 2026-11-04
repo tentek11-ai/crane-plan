@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).parents[1]
@@ -14,6 +15,7 @@ from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 
 from crane_plan.models import (  # noqa: E402
     JointCranePlan,
+    LiftRoute,
     Load,
     Placement,
     ProjectInput,
@@ -22,6 +24,8 @@ from crane_plan.models import (  # noqa: E402
     SOZRPlan,
     SOZRPoint,
     SOZRRestrictionClass,
+    RouteAlternative,
+    RouteWaypoint,
     WorkPoint,
 )
 from crane_plan.pprk_composer import (  # noqa: E402
@@ -33,6 +37,7 @@ from crane_plan.pprk_composer import (  # noqa: E402
     PPRKSheet,
 )
 from crane_plan.pprk_models import ReleaseStatus  # noqa: E402
+from crane_plan.pprk_context import scenario_render_sha256  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
 
 
@@ -157,6 +162,33 @@ def _bundle(graphical_ids):
     return PPRKBundle(tuple(parts), contents, ("general",), (), (), (), ReleaseStatus.PRELIMINARY, ReleaseStatus.PRELIMINARY, False)
 
 
+def _bound_bundle(graphical_ids, scenario=None, danger_offset=9.4):
+    scenario = scenario or _scenario()
+    placements = tuple(
+        PPRKPlacementBinding(
+            legacy_configuration_reference=placement.crane_id,
+            model=placement.model,
+            x_m=placement.x,
+            y_m=placement.y,
+            max_radius_m=placement.max_radius_m,
+            jib_length_m=placement.jib_length_m,
+            required_hook_height_m=placement.required_hook_height_m,
+            jib_level_m=placement.jib_level_m,
+        )
+        for placement in scenario.placements
+    )
+    return replace(
+        _bundle(graphical_ids),
+        calculation_binding=PPRKCalculationBinding(
+            "a" * 64,
+            "b" * 64,
+            placements,
+            scenario_render_sha256=scenario_render_sha256(scenario),
+            verified_danger_zone_offset_m=danger_offset,
+        ),
+    )
+
+
 class PPRKSheetTests(unittest.TestCase):
     def test_choose_sheet_format_uses_smallest_standard_that_preserves_extents(self):
         from crane_plan.pprk_sheets import choose_sheet_format
@@ -278,8 +310,26 @@ class PPRKSheetTests(unittest.TestCase):
             plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, _scenario())
 
         project = _project()
+        project.section_building_contour = [(0, 0), (20, 0), (20, 30), (0, 30)]
         scenario = _scenario()
         scenario.placements[0].accepted_crane_height_m = 200
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, scenario)
+
+        project = _project()
+        project.section_building_contour = [(-1000, 0), (1000, 0), (1000, 30), (-1000, 30)]
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, _scenario())
+
+        project = _project()
+        project.section_building_contour = [(0, -1000), (20, -1000), (20, 1000), (0, 1000)]
+        with self.assertRaisesRegex(ValueError, "A1"):
+            plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, _scenario())
+
+        project = _project()
+        project.section_building_contour = [(0, 0), (20, 0), (20, 30), (0, 30)]
+        scenario = _scenario()
+        scenario.placements[0].x = 1000
         with self.assertRaisesRegex(ValueError, "A1"):
             plan_calculated_sheets(_bundle(("VERTICAL_SECTION",)), project, scenario)
 
@@ -308,23 +358,7 @@ class PPRKSheetTests(unittest.TestCase):
         rejected.status = "REJECTED"
         rejected.placements[0].model = "ОШИБОЧНЫЙ КРАН"
         rejected.placements[0].x = 999
-        placements = tuple(
-            PPRKPlacementBinding(
-                legacy_configuration_reference=placement.crane_id,
-                model=placement.model,
-                x_m=placement.x,
-                y_m=placement.y,
-                max_radius_m=placement.max_radius_m,
-                jib_length_m=placement.jib_length_m,
-                required_hook_height_m=placement.required_hook_height_m,
-                jib_level_m=placement.jib_level_m,
-            )
-            for placement in selected.placements
-        )
-        bundle = replace(
-            _bundle(("SITE_PLAN",)),
-            calculation_binding=PPRKCalculationBinding("a" * 64, "b" * 64, placements),
-        )
+        bundle = _bound_bundle(("SITE_PLAN",), selected)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "selected.pdf"
             generate_report(path, _project(), [rejected, selected], bundle=bundle)
@@ -334,6 +368,72 @@ class PPRKSheetTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "сценар"):
             generate_report(Path(tempfile.gettempdir()) / "ambiguous.pdf", _project(), [selected, deepcopy(selected)], bundle=bundle)
+
+    def test_canonical_binding_rejects_any_changed_render_engineering_state(self):
+        from crane_plan.pprk_sheets import bind_calculated_scenario
+
+        selected = _scenario()
+        bundle = _bound_bundle(("SITE_PLAN",), selected)
+        mutations = []
+        changed = deepcopy(selected); changed.status = "REJECTED"; mutations.append(changed)
+        changed = deepcopy(selected); changed.placements[0].accepted_crane_height_m += 5; mutations.append(changed)
+        changed = deepcopy(selected); changed.placements[0].allowed_sector_start_deg = 20; mutations.append(changed)
+        changed = deepcopy(selected); changed.placements[0].tie_in_levels_m = [27]; mutations.append(changed)
+        changed = deepcopy(selected); changed.routes = [LiftRoute("OP-1", (RouteWaypoint(0, 0, 10, "slew"),), 10, (RouteAlternative("direct", True, 3, 5),), "c" * 64)]; mutations.append(changed)
+        changed = deepcopy(selected); changed.placements[0].sozr_plan = replace(changed.placements[0].sozr_plan, points=()); mutations.append(changed)
+        changed = deepcopy(selected); changed.joint_plan.schedule_stages.append("подмена"); mutations.append(changed)
+        for changed in mutations:
+            with self.subTest(change=changed.to_dict()):
+                with self.assertRaisesRegex(ValueError, "сценар"):
+                    bind_calculated_scenario(bundle, [changed])
+                self.assertIs(bind_calculated_scenario(bundle, [changed, selected]), selected)
+
+    def test_long_load_names_split_by_measured_wrapped_height_and_fit_each_sheet(self):
+        from crane_plan.pprk_sheets import load_schedule_table_height, plan_calculated_sheets
+
+        project = _project()
+        project.loads = [
+            Load(("Сверхдлинное наименование элемента монолитного здания " * 18) + str(index), 1000, 100, 2, 1, 1, lifts=1)
+            for index in range(100)
+        ]
+        plans = plan_calculated_sheets(_bundle(("LOAD_SCHEDULE",)), project, _scenario())
+        self.assertGreater(len(plans), 5)
+        self.assertEqual(sum(plan.item_end - plan.item_start for plan in plans), 100)
+        for plan in plans:
+            available = plan.sheet_format.page_size[1] - 73 * 72 / 25.4
+            self.assertLessEqual(load_schedule_table_height(project, plan.item_start, plan.item_end), available + 0.01)
+
+    def test_long_sozr_point_table_splits_and_each_physical_table_fits(self):
+        from crane_plan.pprk_sheets import plan_calculated_sheets, sozr_table_height
+
+        scenario = _scenario()
+        template = scenario.placements[0].sozr_plan.points[0]
+        points = tuple(replace(template, label=f"К1-{index}", x=float(index % 40), condition="условие " * 25) for index in range(120))
+        scenario.placements[0].sozr_plan = replace(scenario.placements[0].sozr_plan, points=points)
+        plans = [plan for plan in plan_calculated_sheets(_bundle(("SOZR_PLAN",)), _project(), scenario) if plan.crane_index == 0]
+        self.assertGreater(len(plans), 1)
+        self.assertEqual(sum(plan.item_end - plan.item_start for plan in plans), len(points))
+        for plan in plans:
+            available = plan.sheet_format.page_size[1] - 92 * 72 / 25.4
+            self.assertLessEqual(sozr_table_height(scenario.placements[0].sozr_plan, plan.item_start, plan.item_end), available + 0.01)
+
+    def test_bundle_site_plan_uses_verified_danger_offset_without_normative_recalculation(self):
+        selected = _scenario()
+        bundle = _bound_bundle(("SITE_PLAN",), selected, danger_offset=12.75)
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "crane_plan.report.danger_zone_offset_from_outer_edge",
+            side_effect=AssertionError("legacy recalculation must not run"),
+        ):
+            path = Path(tmp) / "verified-danger.pdf"
+            generate_report(path, _project(), [selected], bundle=bundle)
+            text = "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+        self.assertIn("12.75", text)
+
+    def test_unknown_graphical_reference_is_rejected_not_silently_removed(self):
+        from crane_plan.pprk_sheets import plan_calculated_sheets
+
+        with self.assertRaisesRegex(ValueError, "UNKNOWN_DRAWING"):
+            plan_calculated_sheets(_bundle(("UNKNOWN_DRAWING",)), _project(), _scenario())
 
     def test_contents_lists_every_emitted_graphical_designation_once(self):
         project = _project()
@@ -349,6 +449,7 @@ class PPRKSheetTests(unittest.TestCase):
             emitted_designations.extend(token.rstrip(";,.:") for token in text.split() if token.startswith("ГЧ-"))
         for designation in sorted(set(emitted_designations)):
             self.assertEqual(contents.count(designation), 1, designation)
+        self.assertIn("стр.", contents)
 
 
 if __name__ == "__main__":

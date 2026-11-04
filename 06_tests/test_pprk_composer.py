@@ -128,6 +128,15 @@ def complete_approvals():
 
 
 class PPRKComposerTests(unittest.TestCase):
+    def test_calculated_drawings_aggregate_resolves_to_concrete_physical_targets(self):
+        bundle = compose()
+        target_ids = {sheet.sheet_id for part in bundle.parts for sheet in part.sheets}
+        self.assertNotIn("drawing.CALCULATED_DRAWINGS", target_ids)
+        for part in bundle.parts:
+            for sheet in part.sheets:
+                self.assertNotIn("drawing.CALCULATED_DRAWINGS", sheet.reference_keys)
+                self.assertTrue(all(key in target_ids for key in sheet.reference_keys if key.startswith("drawing.")))
+
     def test_first_four_service_pages_and_numbering_are_exact(self):
         bundle = compose()
 

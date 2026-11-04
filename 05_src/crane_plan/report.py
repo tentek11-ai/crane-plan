@@ -226,7 +226,17 @@ def _merge_vector_background(overlay_page, source: Path, left: float, bottom: fl
     return result
 
 
-def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str, draw_source: bool = True, stage_label: str = "") -> None:
+def _plan_page(
+    canvas: Canvas,
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    number: int | str,
+    draw_source: bool = True,
+    stage_label: str = "",
+    *,
+    verified_danger_zone_offset_m: float | None = None,
+    require_verified_danger_zone: bool = False,
+) -> None:
     font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     stage_suffix=f". {stage_label}" if stage_label else ""
     canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. Вариант {number}: расположение башенных кранов{stage_suffix}")
@@ -245,7 +255,7 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
         # Use the same exact envelope as the format planner: crane radii and
         # remote СОЗР/route geometry must not be clipped outside the site.
         from .pprk_sheets import calculated_plan_world_bounds
-        min_x,min_y,max_x,max_y=calculated_plan_world_bounds(project,scenario)
+        min_x,min_y,max_x,max_y=calculated_plan_world_bounds(project,scenario,verified_danger_zone_offset_m)
         scale=min(draw_w/max(1,max_x-min_x),draw_h/max(1,max_y-min_y))
         transform=lambda p:(left+(p[0]-min_x)*scale,bottom+(p[1]-min_y)*scale)
     _draw_polygon(canvas,project.site.boundary,transform,colors.black)
@@ -253,12 +263,17 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
     for zone in project.site.restricted_zones: _draw_polygon(canvas,zone,transform,RED,colors.HexColor("#FADBD8"),1.5)
     _draw_polygon(canvas,project.site.unloading_zone,transform,colors.HexColor("#E67E00"),colors.HexColor("#FDEBD0"),1.5)
     for zone in project.site.storage_zones: _draw_polygon(canvas,zone,transform,colors.HexColor("#7A1FA2"),colors.HexColor("#E8DAEF"),1.5)
-    try:
-        offsets=[danger_zone_offset_from_outer_edge(wp.level_m,project.loads[wp.load_index].largest_dimension_m) for wp in project.work_points if 0<=wp.load_index<len(project.loads)]
-        if offsets:
-            canvas.setDash(5,3); _draw_polygon(canvas,offset_polygon(project.site.building,max(offsets)),transform,colors.HexColor("#D00000"),None,1.0); canvas.setDash()
-    except NormativeInputError:
-        pass
+    danger_offset = verified_danger_zone_offset_m
+    if require_verified_danger_zone and danger_offset is None and project.work_points:
+        raise ValueError("Для графического листа отсутствует подтверждённый вылет опасной зоны")
+    if danger_offset is None and not require_verified_danger_zone:
+        try:
+            offsets=[danger_zone_offset_from_outer_edge(wp.level_m,project.loads[wp.load_index].largest_dimension_m) for wp in project.work_points if 0<=wp.load_index<len(project.loads)]
+            danger_offset=max(offsets) if offsets else None
+        except NormativeInputError:
+            danger_offset=None
+    if danger_offset is not None:
+        canvas.setDash(5,3); _draw_polygon(canvas,offset_polygon(project.site.building,danger_offset),transform,colors.HexColor("#D00000"),None,1.0); canvas.setDash()
     visible_work_points = [
         (index, wp)
         for index, wp in enumerate(project.work_points, 1)
@@ -295,6 +310,8 @@ def _plan_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, 
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     canvas.drawString(22*mm,52*mm,"Синий - здание; красный - запрет/опасная огибающая; оранжевый - разгрузка; фиолетовый - склад; ТПГ - точка подачи груза.")
     canvas.drawString(22*mm,48.5*mm,"Толстая дуга - разрешённый сектор; красная штриховая дуга - блокировка; розовая линза - зона взаимного доступа кранов.")
+    if danger_offset is not None:
+        canvas.drawString(22*mm,55.5*mm,f"Подтверждённый вылет опасной зоны от контура здания: {danger_offset:.2f} м.")
     canvas.drawRightString(width-7*mm,48.5*mm,"Эскиз спроецирован на загруженный план PDF")
     _sheet_frame(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number)); canvas.restoreState(); canvas.showPage()
 
@@ -322,9 +339,26 @@ def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResul
             py=project.section_origin_y_px+(value*uy-horizontal*ux)/project.section_m_per_pixel
             return left+px*scale,bottom+(shown_h/scale-py)*scale
     else:
-        origin=(70*mm,35*mm); available=height-65*mm; max_height=max([(p.accepted_crane_height_m or p.jib_level_m or p.required_hook_height_m) for p in scenario.placements]+[project.parapet_m-project.pit_bottom_m,1])
-        cv_height=lambda value:(origin[0],origin[1]+value/max_height*available)
-        section_transform=lambda point:(origin[0]+point[0]*mm,origin[1]+point[1]/max_height*available)
+        elevations=[0.0,project.parapet_m-project.pit_bottom_m]
+        for placement in scenario.placements:
+            elevations.extend([
+                placement.accepted_crane_height_m or placement.jib_level_m or placement.required_hook_height_m,
+                placement.required_hook_height_m,
+                *placement.tie_in_levels_m,
+            ])
+        elevations.extend(point[1] for point in project.section_building_contour)
+        min_elevation,max_elevation=min(elevations),max(elevations)
+        elevation_span=max(1.0,max_elevation-min_elevation)
+        contour_min_x=min((point[0] for point in project.section_building_contour),default=0.0)
+        left_crane_extent=0.0
+        if project.section_building_contour:
+            left_crane_extent=max(
+                (distance_to_polygon((placement.x,placement.y),project.site.building) for index,placement in enumerate(scenario.placements) if index%2==0),
+                default=0.0,
+            )
+        origin=(22*mm+70*mm+left_crane_extent*mm,35*mm); available=height-65*mm
+        cv_height=lambda value:(origin[0],origin[1]+(value-min_elevation)/elevation_span*available)
+        section_transform=lambda point:(origin[0]+(point[0]-contour_min_x)*mm,origin[1]+(point[1]-min_elevation)/elevation_span*available)
     ox,oy=cv_height(0); px,py=cv_height(project.parapet_m-project.pit_bottom_m)
     building_height=project.parapet_m-project.pit_bottom_m
     building_x=ox+25*mm
@@ -417,13 +451,25 @@ def _wrapped(canvas, text, x, y, width_chars=55, leading=3.5*mm, max_lines=4):
     for index,line in enumerate(lines[:max_lines]): canvas.drawString(x,y-index*leading,line)
 
 
-def _canvas_table(canvas, rows, x, y_top, widths, font, size=6.2, header=True):
+def _canvas_table_object(rows, widths, font, size=6.2, header=True):
     style=ParagraphStyle("CanvasCell",fontName=font,fontSize=size,leading=size+1,alignment=TA_CENTER,textColor=colors.black)
     data=[[Paragraph(str(value),style) for value in row] for row in rows]
     table=Table(data,colWidths=widths,repeatRows=1 if header else 0)
     commands=[("FONTNAME",(0,0),(-1,-1),font),("GRID",(0,0),(-1,-1),.45,colors.black),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("LEFTPADDING",(0,0),(-1,-1),2),("RIGHTPADDING",(0,0),(-1,-1),2),("TOPPADDING",(0,0),(-1,-1),2),("BOTTOMPADDING",(0,0),(-1,-1),2)]
     if header: commands.append(("BACKGROUND",(0,0),(-1,0),colors.HexColor("#E8E8E8")))
-    table.setStyle(TableStyle(commands)); _,height=table.wrap(sum(widths),1000*mm); table.drawOn(canvas,x,y_top-height); return height
+    table.setStyle(TableStyle(commands))
+    return table
+
+
+def _canvas_table_height(rows, widths, font, size=6.2, header=True):
+    table=_canvas_table_object(rows,widths,font,size,header)
+    _,height=table.wrap(sum(widths),1000*mm)
+    return height
+
+
+def _canvas_table(canvas, rows, x, y_top, widths, font, size=6.2, header=True):
+    table=_canvas_table_object(rows,widths,font,size,header)
+    _,height=table.wrap(sum(widths),1000*mm); table.drawOn(canvas,x,y_top-height); return height
 
 
 def _sling_type(name: str) -> tuple[str,str]:
@@ -735,14 +781,41 @@ def generate_report(
         if plans:
             from pypdf import PdfReader, PdfWriter
             writer = PdfWriter()
+            text_page_count = len(PdfReader(str(path)).pages)
+            designation_by_id = {plan.sheet_id: plan.designation for plan in plans}
+            for plan in plans:
+                designation_by_id.setdefault(plan.source_sheet_id, plan.designation)
+            for _ in range(4):
+                page_map = calculated_sheet_page_map(plans, text_page_count + 1)
+                render_pprk_text_report(
+                    path,
+                    rendered_bundle,
+                    author=project.author or "",
+                    page_overrides={
+                        sheet_id: f"{designation_by_id[sheet_id]} / стр. {page}"
+                        for sheet_id, page in page_map.items()
+                        if sheet_id in designation_by_id
+                    },
+                )
+                updated_count = len(PdfReader(str(path)).pages)
+                if updated_count == text_page_count:
+                    break
+                text_page_count = updated_count
+            else:
+                raise ValueError("Карта страниц ППРк не стабилизировалась")
             text_pages = PdfReader(str(path)).pages
             for page in text_pages:
                 writer.add_page(page)
-            page_map = calculated_sheet_page_map(plans, len(text_pages) + 1)
             if any(page_map[plan.sheet_id] != len(text_pages) + index for index, plan in enumerate(plans, 1)):
                 raise ValueError("Нарушена карта физических графических листов")
             assert scenario is not None
-            render_context = CalculatedSheetRenderContext(project, scenario)
+            binding = bundle.calculation_binding
+            render_context = CalculatedSheetRenderContext(
+                project,
+                scenario,
+                verified_danger_zone_offset_m=(binding.verified_danger_zone_offset_m if binding else None),
+                require_verified_danger_zone=bool(binding and binding.scenario_render_sha256),
+            )
             for plan in plans:
                 packet = io.BytesIO()
                 sheet_canvas = Canvas(packet, pagesize=plan.sheet_format.page_size)

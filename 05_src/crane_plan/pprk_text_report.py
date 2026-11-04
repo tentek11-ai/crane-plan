@@ -427,6 +427,7 @@ def build_explanatory_note_story(
     bundle: PPRKBundle,
     *,
     font_name: str | None = None,
+    reference_overrides: Mapping[str, int | str] | None = None,
 ) -> list[object]:
     """Build Platypus flowables for every included explanatory-note part."""
 
@@ -466,6 +467,15 @@ def build_explanatory_note_story(
             paragraphs = ["⟦НЕ ЗАПОЛНЕНО: section_text⟧"]
         for paragraph in paragraphs:
             story.append(Paragraph(_paragraph_markup(paragraph), body_style))
+        reference_keys = tuple(
+            dict.fromkeys(key for sheet in part.sheets for key in sheet.reference_keys)
+        )
+        if reference_keys and reference_overrides:
+            resolved = [str(reference_overrides[key]) for key in reference_keys if key in reference_overrides]
+            if len(resolved) != len(reference_keys):
+                missing = [key for key in reference_keys if key not in reference_overrides]
+                raise ValueError(f"Не определены физические страницы ссылок: {', '.join(missing)}")
+            story.append(Paragraph("Расчётные листы: " + "; ".join(resolved), body_style))
         story.append(Spacer(1, 2 * mm))
     return story
 
@@ -484,6 +494,7 @@ def render_pprk_text_report(
     bundle: PPRKBundle,
     *,
     author: str = "",
+    page_overrides: Mapping[str, int | str] | None = None,
 ) -> Path:
     """Render service sheets and the full bundle-driven explanatory note."""
 
@@ -511,7 +522,7 @@ def render_pprk_text_report(
         page_offset=4,
     )
     document.build(
-        build_explanatory_note_story(bundle),
+        build_explanatory_note_story(bundle, reference_overrides=page_overrides),
         onFirstPage=note_frame,
         onLaterPages=note_frame,
     )
@@ -521,6 +532,8 @@ def render_pprk_text_report(
         document.section_pages,
         rendered_page_count=rendered_page_count,
     )
+    if page_overrides:
+        contents_page_map.update(page_overrides)
     service_sheets = [bundle.part(part_id).sheets[0] for part_id in _SERVICE_ORDER]
     front_buffer = io.BytesIO()
     front = Canvas(front_buffer, pagesize=A4)

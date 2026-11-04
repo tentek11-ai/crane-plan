@@ -97,3 +97,43 @@ and inspected all three pages:
   this task deliberately emits one accepted configuration rather than
   fabricating construction stages.
 - Exact reference slinging clips remain Task 8 scope.
+
+## Fix round 2 — fail-closed transfer and measured physical pages
+
+The calculation binding now stores a canonical snapshot and SHA-256 of the
+complete `ScenarioResult`. Report generation accepts exactly one non-rejected
+scenario with the identical snapshot. Regressions mutate accepted height,
+sectors, ties, routes, SOZR data, joint-work schedule and status independently;
+every substitution is rejected, as are zero and duplicate matches.
+
+The remaining layout and transfer findings were closed as follows:
+
+- vertical-sheet sizing includes the actual section contour in both axes,
+  crane-to-building offsets, crane/jib/tie elevations and the measured tie
+  table; 200 m, ±1000 m and remote-axis adversarial inputs fail before output;
+- load and SOZR tables use the same ReportLab `Paragraph`/`Table` objects for
+  planning and drawing, repeat headers, split into physical sheets by measured
+  wrapped height, and fail if one row cannot fit A1;
+- the verified danger-zone offset is transferred from protocol evidence through
+  `PPRKContext`; canonical bundle rendering never invokes the legacy normative
+  helper and blocks when required verified evidence is absent;
+- physical sheets are expanded before final contents/reference rendering; the
+  stabilized production page map supplies actual designations and PDF pages;
+- the template aggregate `CALCULATED_DRAWINGS` resolves to concrete targets,
+  while any unknown graphical key raises an explicit error.
+
+Round-2 RED evidence covered canonical substitutions, negative/oversize section
+geometry, 100 extremely long load names, 120 long SOZR conditions, forbidden
+danger-zone recalculation, page-map parity and unknown graphical references.
+
+Verification after GREEN:
+
+```text
+Focused Task 7/context/composer/text/SOZR/IO: Ran 84 tests — OK
+Full suite after the final vertical-bound regression: Ran 347 tests in 80.354s — OK
+```
+
+Visual QA re-rendered A3/A2/A1 representative sheets at 80 dpi and inspected
+them for clipping. A separate long-table packet confirmed five heavily wrapped
+load rows fit an A3 page and 24 heavily wrapped SOZR rows fit an A2 page with
+the stamp and safety note unobstructed.

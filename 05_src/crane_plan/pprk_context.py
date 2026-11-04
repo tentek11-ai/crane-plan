@@ -7,12 +7,14 @@ checks into a uniform evidence ledger for the PPRk composer.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
+from enum import Enum
 from math import isfinite
 import re
 from typing import Any, Mapping
 
 from .engine.integration import ScenarioVerificationV21
+from .engine.protocol import canonical_json, sha256_hex
 from .models import ProjectInput, ScenarioResult
 from .pprk_models import CompletenessIssue
 
@@ -54,6 +56,8 @@ class PPRKContext:
     values: Mapping[str, object]
     traces: tuple[PPRKValueTrace, ...]
     completeness_issues: tuple[CompletenessIssue, ...]
+    scenario_render_snapshot: str = ""
+    scenario_render_sha256: str = ""
 
     def trace(self, field_id: str, operation_id: str = "", crane_id: str = "") -> PPRKValueTrace:
         for item in self.traces:
@@ -64,6 +68,32 @@ class PPRKContext:
             ):
                 return item
         raise KeyError((field_id, operation_id, crane_id))
+
+
+def scenario_render_snapshot(scenario: ScenarioResult) -> str:
+    """Canonical identity of every engineering value available to drawings."""
+
+    return canonical_json(_render_primitive(scenario))
+
+
+def scenario_render_sha256(scenario: ScenarioResult) -> str:
+    return sha256_hex(_render_primitive(scenario))
+
+
+def _render_primitive(value: object) -> object:
+    if isinstance(value, Enum):
+        return value.value
+    if is_dataclass(value):
+        return {field.name: _render_primitive(getattr(value, field.name)) for field in fields(value)}
+    if isinstance(value, Mapping):
+        return {str(key): _render_primitive(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_render_primitive(item) for item in value]
+    if isinstance(value, set):
+        return sorted((_render_primitive(item) for item in value), key=canonical_json)
+    if hasattr(value, "__dict__"):
+        return {str(key): _render_primitive(item) for key, item in vars(value).items()}
+    return value
 
 
 _CHECK_RULES = {
@@ -377,6 +407,7 @@ def build_pprk_context(
     work_radii: list[float] = []
     verified_heights: list[float] = []
     verification_outputs: list[dict[str, object]] = []
+    verified_danger_offsets: list[float] = []
     for check in checks:
         source = _source_text(check.sources, f"CalculationProtocol[{getattr(protocol, 'run_id', '')}]")
         common = {"operation_id": check.operation_id or "", "crane_id": check.crane_id or "", "verified": bool(check.passed)}
@@ -400,6 +431,13 @@ def build_pprk_context(
                 )
                 output_row[role] = value
         verification_outputs.append(output_row)
+        if (
+            str(check.code).startswith("DANGER_ZONE")
+            and bool(check.passed)
+            and isinstance(check.measured_value, (int, float))
+            and not isinstance(check.measured_value, bool)
+        ):
+            verified_danger_offsets.append(float(check.measured_value))
         if check.code not in required_checks:
             continue
         assignment_key = (check.operation_id or "", check.crane_id or "")
@@ -544,6 +582,7 @@ def build_pprk_context(
         "crane_work_hours": tuple(scenario.crane_work_hours),
         "joint_work_schedule": tuple(scenario.joint_plan.schedule_stages) if scenario.joint_plan else (),
         "verification_outputs": tuple(verification_outputs),
+        "verified_danger_zone_offset_m": max(verified_danger_offsets) if verified_danger_offsets else None,
         "project_basis": project.pprk_release.project_basis,
         "plan_sheet_refs": project.pprk_release.plan_sheet_refs,
         "responsible_fire_safety": project.pprk_release.responsible_fire_safety,
@@ -602,6 +641,7 @@ def build_pprk_context(
     if any(not zone.verified for zone in project.site.restricted_zones):
         require("PPRK_ZONES_UNVERIFIED", "Не все опасные зоны подтверждены.", "restricted_zones")
 
+    render_snapshot = scenario_render_snapshot(scenario)
     return PPRKContext(
         project.name,
         str(values["object_address"]),
@@ -616,4 +656,6 @@ def build_pprk_context(
         values,
         tuple(traces),
         tuple(issues),
+        render_snapshot,
+        scenario_render_sha256(scenario),
     )

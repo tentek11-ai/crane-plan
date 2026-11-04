@@ -28,7 +28,7 @@ from crane_plan.models import (  # noqa: E402
     SiteInput,
     WorkPoint,
 )
-from crane_plan.pprk_context import PPRKValueTrace, build_pprk_context  # noqa: E402
+from crane_plan.pprk_context import PPRKValueTrace, build_pprk_context, scenario_render_sha256  # noqa: E402
 
 
 SOURCE = SourceLocator(SourceKind.PASSPORT, "LIEBHERR-130-ECB", "load chart p.12")
@@ -192,6 +192,23 @@ class PPRKContextTests(unittest.TestCase):
         self.assertEqual(context.values["crane_model"], "Liebherr 130 EC-B 6")
         self.assertEqual(context.values["building_height_m"], 33.0)
         self.assertEqual(context.values["storage_zone_count"], 1)
+
+    def test_context_carries_authoritative_scenario_hash_and_verified_danger_offset(self):
+        project, scenario, verification = _fixture()
+        danger = VerificationCheck(
+            "DANGER_ZONE_INSIDE_SITE", True, 9.4, 0.0, "m", "OP-W1-L1", "CR-1", (SOURCE,)
+        )
+        report = replace(verification.engine_result.verification, checks=verification.engine_result.verification.checks + (danger,))
+        verification = replace(
+            verification,
+            engine_result=SimpleNamespace(verification=report),
+            protocol=SimpleNamespace(**{**verification.protocol.__dict__, "verification": report}),
+        )
+
+        context = build_pprk_context(project, scenario, verification)
+
+        self.assertEqual(context.scenario_render_sha256, scenario_render_sha256(scenario))
+        self.assertEqual(context.values["verified_danger_zone_offset_m"], 9.4)
 
     def test_transfers_explicit_release_inputs_without_invented_defaults(self):
         project, scenario, verification = _fixture()
@@ -508,6 +525,8 @@ class PPRKContextTests(unittest.TestCase):
         self.assertEqual(context.values["max_capacity_t"], 6.0)
         self.assertEqual(context.trace("verification.base_clearance.measured", "", "SCENARIO-1-CRANE-1").value, 20.0)
         self.assertEqual(context.trace("verification.danger_zone_inside_site.measured", "OP-W1-L1", "SCENARIO-1-CRANE-1").value, 9.4)
+        self.assertEqual(context.scenario_render_sha256, scenario_render_sha256(scenario))
+        self.assertEqual(context.values["verified_danger_zone_offset_m"], 9.4)
         numeric_checks = [trace for trace in context.traces if trace.field_id.startswith("verification.") and isinstance(trace.value, (int, float))]
         self.assertTrue(numeric_checks)
         self.assertTrue(all(trace.source and trace.rule and trace.algorithm_version for trace in numeric_checks))

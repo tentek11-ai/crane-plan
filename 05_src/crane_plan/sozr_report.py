@@ -23,15 +23,33 @@ def _font() -> str:
     return "Helvetica"
 
 
-def build_sozr_table_rows(plan: SOZRPlan) -> list[list[str]]:
+def build_sozr_table_rows(plan: SOZRPlan, point_start: int = 0, point_end: int | None = None) -> list[list[str]]:
     rows = [["Точка", "X, м", "Y, м", "Угол, °", "Вылет, м", "Тип", "H зоны, м", "Условие"]]
-    for point in plan.points:
+    for point in plan.points[point_start:point_end]:
         kind = "постоянная" if point.restriction_class is SOZRRestrictionClass.PERMANENT else "условная"
         rows.append([
             point.label, f"{point.x:.2f}", f"{point.y:.2f}", f"{point.bearing_deg:.2f}",
             f"{point.radius_m:.2f}", kind, f"{point.zone_height_m:.2f}", point.condition,
         ])
     return rows
+
+
+_SOZR_WIDTHS = [12*mm,13*mm,13*mm,14*mm,15*mm,20*mm,18*mm,48*mm]
+
+
+def build_sozr_table(plan: SOZRPlan, point_start: int = 0, point_end: int | None = None) -> Table:
+    font = _font()
+    rows = build_sozr_table_rows(plan, point_start, point_end)
+    style=ParagraphStyle("SOZRCell",fontName=font,fontSize=5.2,leading=6.2)
+    table=Table([[Paragraph(str(value),style) for value in row] for row in rows],colWidths=_SOZR_WIDTHS,repeatRows=1)
+    table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),.35,colors.black),("BACKGROUND",(0,0),(-1,0),colors.HexColor("#E8E8E8")),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTNAME",(0,0),(-1,-1),font)]))
+    return table
+
+
+def measure_sozr_table_height(plan: SOZRPlan, point_start: int = 0, point_end: int | None = None) -> float:
+    table = build_sozr_table(plan, point_start, point_end)
+    _, table_h = table.wrap(sum(_SOZR_WIDTHS), 1000*mm)
+    return table_h
 
 
 def _failure_text(failure) -> str:
@@ -97,6 +115,8 @@ def draw_sozr_sheet(
     sheet_number: int | str,
     *,
     title_prefix: str = "СОЗР",
+    point_start: int = 0,
+    point_end: int | None = None,
 ) -> None:
     font = _font(); width, height = canvas._pagesize
     canvas.saveState()
@@ -130,11 +150,11 @@ def draw_sozr_sheet(
     for point in sozr_plan.points:
         x,y=transform((point.x,point.y)); canvas.setFillColor(colors.white); canvas.setStrokeColor(colors.black); canvas.circle(x,y,2*mm,stroke=1,fill=1); canvas.setFillColor(colors.black); canvas.setFont(font,6); canvas.drawString(x+2.5*mm,y+1*mm,point.label)
 
-    rows=build_sozr_table_rows(sozr_plan)
-    style=ParagraphStyle("SOZRCell",fontName=font,fontSize=5.2,leading=6.2)
-    table=Table([[Paragraph(str(value),style) for value in row] for row in rows],colWidths=[12*mm,13*mm,13*mm,14*mm,15*mm,20*mm,18*mm,48*mm],repeatRows=1)
-    table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),.35,colors.black),("BACKGROUND",(0,0),(-1,0),colors.HexColor("#E8E8E8")),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTNAME",(0,0),(-1,-1),font)]))
-    _,table_h=table.wrap(153*mm,height); table.drawOn(canvas,drawing[0]+drawing[2]+7*mm,height-22*mm-table_h)
+    table=build_sozr_table(sozr_plan,point_start,point_end)
+    _,table_h=table.wrap(153*mm,height)
+    if table_h > height-92*mm+0.01:
+        raise ValueError("Таблица СОЗР не помещается в выбранный формат листа")
+    table.drawOn(canvas,drawing[0]+drawing[2]+7*mm,height-22*mm-table_h)
     canvas.setFillColor(colors.HexColor("#C00000")); canvas.setFont(font,7)
     caveat="Графическая СОЗР не является готовой настройкой прибора. Эксперт переносит точки в координатную защиту, налаживает и проверяет её по паспорту крана."
     canvas.drawString(20*mm,58*mm,caveat[:150]); canvas.drawString(20*mm,53*mm,caveat[150:])

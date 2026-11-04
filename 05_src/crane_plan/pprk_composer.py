@@ -91,6 +91,9 @@ class PPRKCalculationBinding:
     protocol_input_sha256: str
     protocol_result_sha256: str
     placements: tuple[PPRKPlacementBinding, ...]
+    scenario_render_sha256: str = ""
+    scenario_render_snapshot: str = ""
+    verified_danger_zone_offset_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -161,6 +164,13 @@ def _calculation_binding(context: PPRKContext) -> PPRKCalculationBinding | None:
         context.protocol_input_sha256,
         context.protocol_result_sha256,
         tuple(placements),
+        context.scenario_render_sha256,
+        context.scenario_render_snapshot,
+        (
+            float(context.values["verified_danger_zone_offset_m"])
+            if context.values.get("verified_danger_zone_offset_m") is not None
+            else None
+        ),
     )
 
 
@@ -604,6 +614,26 @@ def compose_pprk(
                 include_reason=dict(inclusion_reasons)[section.section_id],
             )
         )
+
+    # CALCULATED_DRAWINGS is a template-level aggregate link, not a physical
+    # sheet. Resolve it to the concrete drawing targets collected from the
+    # remaining sections so it can never become an unrendered phantom page.
+    if "CALCULATED_DRAWINGS" in sheet_link_order:
+        sheet_link_order = [reference for reference in sheet_link_order if reference != "CALCULATED_DRAWINGS"]
+        concrete_keys = tuple(f"drawing.{reference}" for reference in sheet_link_order)
+        resolved_parts: list[PPRKDocumentPart] = []
+        for part in section_parts:
+            sheets = []
+            for sheet in part.sheets:
+                keys: list[str] = []
+                for key in sheet.reference_keys:
+                    replacements = concrete_keys if key == "drawing.CALCULATED_DRAWINGS" else (key,)
+                    for replacement in replacements:
+                        if replacement not in keys:
+                            keys.append(replacement)
+                sheets.append(replace(sheet, reference_keys=tuple(keys)))
+            resolved_parts.append(replace(part, sheets=tuple(sheets)))
+        section_parts = resolved_parts
 
     graphical_parts = [
         PPRKDocumentPart(
