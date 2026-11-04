@@ -482,7 +482,8 @@ def _joint_vertical_geometry(scenario):
     minimum = joint.minimum_vertical_clearance_m
     if type(minimum) not in (int, float) or not isfinite(minimum) or minimum < 1.0:
         raise ValueError("Минимальный вертикальный зазор должен быть конечным и не менее 1 м")
-    if separation < joint.jib_structural_height_m + minimum:
+    required = joint.jib_structural_height_m + minimum
+    if separation < required and not isclose(separation, required, abs_tol=1e-12, rel_tol=0):
         raise ValueError("Недостаточный вертикальный зазор между стрелами")
     higher = 1 if levels[0] > levels[1] else 2
     if type(joint.higher_crane_index) is not int or joint.higher_crane_index != higher:
@@ -1055,9 +1056,8 @@ def generate_report(
 ) -> Path:
     """Publish only a scanned PDF; preserve legacy API and prior destinations."""
     from tempfile import TemporaryDirectory
-    from .pprk_release_validation import validate_release_inputs, validate_release_pdf, validate_underlays
+    from .pprk_release_validation import validate_release_inputs, validate_release_pdf, snapshot_underlays
     validate_release_inputs(project, scenarios, bundle)
-    validate_underlays(project)
     checked_scenarios = scenarios
     if bundle is not None:
         from .pprk_sheets import bind_calculated_scenario
@@ -1066,20 +1066,24 @@ def generate_report(
     for scenario in checked_scenarios:
         if scenario.joint_plan is not None:
             _joint_vertical_geometry(scenario)
-    if bundle is not None:
-        return _generate_report(path, project, scenarios, selected_pages,
-                                document_status=document_status, bundle=bundle)
     from .pprk_merge import _aliases
     output = Path(path)
     for source in (project.source_plan_pdf, project.source_section_pdf):
         if source and _aliases(Path(source), output):
             raise ValueError("Выходной PDF совпадает с исходной подложкой")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent, prefix=".pprk-legacy-") as directory:
-        staged = Path(directory) / "report.pdf"
-        _generate_report(staged, project, scenarios, selected_pages, document_status=document_status)
-        validate_release_pdf(staged)
-        staged.replace(output)
+    # Use the local temp root to avoid deep GUI-report paths on Windows. Neither
+    # planning nor raster/vector rendering may reopen the mutable source paths.
+    with TemporaryDirectory(prefix=".pprk-underlays-") as snapshots:
+        rendering_project = snapshot_underlays(project, snapshots)
+        if bundle is not None:
+            return _generate_report(output, rendering_project, scenarios, selected_pages,
+                                    document_status=document_status, bundle=bundle)
+        with TemporaryDirectory(dir=output.parent, prefix=".pprk-legacy-") as directory:
+            staged = Path(directory) / "report.pdf"
+            _generate_report(staged, rendering_project, scenarios, selected_pages, document_status=document_status)
+            validate_release_pdf(staged)
+            staged.replace(output)
     return output
 
 

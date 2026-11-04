@@ -79,6 +79,8 @@ class Round2Tests(unittest.TestCase):
         folder = create_project_folder(directory / "gui-projects", project)
         (folder / "reports/ППРк_предварительный.pdf").write_bytes(b"previous")
         (folder / "reports/ППРк.pdf").write_bytes(b"previous-production")
+        (folder / "reports/calculation_protocol_v21.json").write_bytes(b"previous-protocol")
+        (folder / "revisions/previous.json").write_bytes(b"previous-revision")
         (folder / "project.json").write_bytes(b"previous-project")
         before = {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
         with self.assertRaisesRegex(AssertionError, reason or "GUI save blocked"):

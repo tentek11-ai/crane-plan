@@ -21,7 +21,7 @@ from .pprk_sheets import plan_calculated_sheets
 from .pprk_models import ApprovalSlot, CompletenessIssue, PPRKReleaseConfig, ReleaseStatus
 from .pprk_templates import DEFAULT_REGISTRY_PATH, TemplateCatalogError, load_template_catalog
 from .report import generate_report
-from .pprk_release_validation import ForbiddenReferenceError, validate_release_inputs, validate_release_pdf, validate_underlays
+from .pprk_release_validation import ForbiddenReferenceError, UnsafePDFMetadataError, validate_release_inputs, validate_release_pdf, validate_underlays
 
 
 RELEASE_FIELDS = {
@@ -132,6 +132,14 @@ class ReleaseView:
             raise ValueError(f"Запрошенный статус недоступен. Исправьте замечания комплектности.\n{reasons}")
 
 
+def _reject_unsafe_external_issues(issues):
+    for issue in issues:
+        if issue.code == "PPRK_UNSAFE_PDF_METADATA":
+            raise UnsafePDFMetadataError(issue.message)
+        if issue.code == "PPRK_FORBIDDEN_REFERENCE":
+            raise ForbiddenReferenceError(issue.message)
+
+
 def require_saveable_release(release, verification):
     """Resolve status once for GUI saves; diagnostic previews stay available.
 
@@ -139,6 +147,9 @@ def require_saveable_release(release, verification):
     Rejected/failed calculations and missing protocols never enter that path.
     Requested/effective status gates remain owned by the prepared release.
     """
+    validate_underlays(release.project)
+    for document in release.project.pprk_release.external_documents:
+        _reject_unsafe_external_issues(inspect_external_document(document))
     release.require_requested_status()
     if release.scenario.joint_plan is not None:
         from .report import _joint_vertical_geometry
@@ -246,8 +257,7 @@ def prepare_release(project, scenario, verification):
         if path:
             seen_paths.add(path)
         issues = inspect_external_document(doc)
-        if any(i.code == "PPRK_FORBIDDEN_REFERENCE" for i in issues):
-            raise ForbiddenReferenceError("Запрещённые реквизиты reference во внешнем PDF")
+        _reject_unsafe_external_issues(issues)
         if issues:
             # Render an explicit pending register row. Keep original metadata in the saved project.
             external_issues.extend(issues)

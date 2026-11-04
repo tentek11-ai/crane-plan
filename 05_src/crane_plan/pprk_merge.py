@@ -14,7 +14,7 @@ from typing import Iterable
 from pypdf import PdfReader, PdfWriter
 
 from .pprk_models import CompletenessIssue, ExternalDocument, ReleaseStatus
-from .pprk_release_validation import ForbiddenReferenceError
+from .pprk_release_validation import ForbiddenReferenceError, UnsafePDFMetadataError
 
 
 @dataclass(frozen=True)
@@ -55,7 +55,7 @@ def _read_pdf(path: Path, document_id=""):
         if path.suffix.lower() != ".pdf" or not data.startswith(b"%PDF-"):
             _fail("PPRK_EXTERNAL_NOT_PDF", f"Не PDF: {path}", document_id)
         reader = PdfReader(io.BytesIO(data), strict=True)
-        from .pprk_release_validation import validate_pdf_page, validate_pdf_metadata
+        from .pprk_release_validation import validate_release_inputs, validate_pdf_metadata
         if reader.is_encrypted and not reader.decrypt(""):
             _fail("PPRK_EXTERNAL_ENCRYPTED", f"Нет доступа к зашифрованному PDF: {path}", document_id)
         validate_pdf_metadata(reader)
@@ -63,8 +63,10 @@ def _read_pdf(path: Path, document_id=""):
             _fail("PPRK_EXTERNAL_EMPTY", f"PDF не содержит страниц: {path}", document_id)
         for page in reader.pages:
             _fingerprint(page)
-            validate_pdf_page(page)
+            validate_release_inputs(page.extract_text())
         return data, reader
+    except UnsafePDFMetadataError as error:
+        _fail("PPRK_UNSAFE_PDF_METADATA", str(error), document_id)
     except ForbiddenReferenceError as error:
         _fail("PPRK_FORBIDDEN_REFERENCE", str(error), document_id)
     except PPRKMergeError:
@@ -90,6 +92,19 @@ def _documents(documents: Iterable[ExternalDocument], protected=()):
             _fail("PPRK_EXTERNAL_ALIAS", f"Повторное включение или совпадение с выходным PDF: {source}", document.document_id)
         if source:
             seen_paths.append(source)
+        # Inspect an existing selected source even if its presence/verification
+        # flag would otherwise hide it behind an ordinary pending issue.
+        captured = None
+        if source and source.is_file():
+            try:
+                captured = _read_pdf(source, document.document_id)
+            except PPRKMergeError as error:
+                unsafe = any(issue.code in {"PPRK_UNSAFE_PDF_METADATA", "PPRK_FORBIDDEN_REFERENCE"}
+                             for issue in error.issues)
+                # Unsafe evidence always wins. Ordinary file errors retain the
+                # existing presence/verification diagnostic priority below.
+                if unsafe or (document.present and document.verification_status == "VERIFIED"):
+                    raise
         if not document.present or source is None or not source.exists():
             # A false presence flag must never silently discard an existing attachment.
             if not document.present and source and source.exists():
@@ -98,7 +113,7 @@ def _documents(documents: Iterable[ExternalDocument], protected=()):
             continue
         if document.verification_status != "VERIFIED":
             _fail("PPRK_EXTERNAL_UNVERIFIED", f"Внешний PDF не проверен: {document.title}", document.document_id)
-        data, reader = _read_pdf(source, document.document_id)
+        data, reader = captured if captured is not None else _read_pdf(source, document.document_id)
         if hashlib.sha256(data).hexdigest() != document.verified_sha256:
             _fail("PPRK_EXTERNAL_REVISION_CHANGED",
                   f"Ревизия PDF не подтверждена. Требуется повторная проверка: {document.title}", document.document_id)

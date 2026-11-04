@@ -34,7 +34,7 @@ def meaningful_evidence_text(value: object) -> bool:
     if not cleaned or cleaned in {"нет", "нд", "na", "none", "null", "no"}:
         return False
     return not any(cleaned.startswith(prefix) for prefix in (
-        "незаполн", "неуказ", "неподтвержд", "нетданных", "ожида", "уточн", "требуется",
+        "незаполн", "неуказ", "неподтвержд", "непровер", "непримен", "отсутств", "нетданных", "ожида", "уточн", "требуется",
         "tbd", "pending", "unknown", "notfilled", "notspecified", "unverified"))
 
 

@@ -133,3 +133,23 @@ Evidence: **50 pages / 50 PNGs / six inspected contact sheets**, targeted title/
 Round-2 portable: `tmp/pprk-r2-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,671,159 bytes**, SHA-256 `9b58c49a48c5e217ddc8116a0d6a87e3b023f1a1f076d0e7046c78de5367b605`. Rebuilt after strict minimum fix. Own-runtime smoke exit 0: **8364 files / six assets / 50-page GUI save**; CRC/inventory/offline library/exclusion checks passed. Byte match: all 44 Python modules plus README, packaged guide and registry. Temporary library input moved under `tmp/hardening-r2-final-library-input` after absolute containment checks; original source/library unchanged. Earlier round-2 ZIP superseded.
 
 No subagents, merge, push or external publication. Parent owns independent integration re-review.
+
+## Final integration hardening — round 3
+
+Base `ca08ed0`; five Important findings reproduced before fixes. Report: round-3 section of `final-hardening-report.md`.
+
+- Boundary accepts only absolute `1e-12` m floating representation noise; valid 30.8/(30.8+3), 31.3/34.3 and 61.1/64.1 GUI/legacy cases, physical 1.0 m note, genuine 0.9995 m negative retained.
+- Source byte capture/validation and controlled plan/section snapshots remove render TOCTOU. Actual independent-thread replacement after staging is tested for all four bundle/legacy combinations, with clean source pixel identity. GUI source-fingerprint rollback preserves both PDFs and project/protocol/revision sidecars.
+- Central semantic completeness rejects six specified sentinel families and normalized variants in all three rigging fields; physical pending cards and production blockers retained.
+- Recursive metadata graph traversal includes nested Form XObjects, resources and cycles; decimal/hex entity text/attributes scanned. Safe cyclic metadata remains accepted.
+- Unsafe XML has a fatal source classification at preparation and saveability in all five statuses, including a file replaced after preparation. Absent/unverified flags cannot hide an existing unsafe selected source.
+
+Initial RED: 9 tests / 336.959 s, 62 assertion failures + three expected valid-boundary ValueErrors. Supplemental flag-order RED: six failing cases; GREEN 1/1 / 3.726 s. No production function patched for thread races. No persisted schema change or fabricated evidence.
+
+First GREEN: 9/9 / 273.013 s; supplemental flags 1/1 / 3.726 s. Earlier focused 58/58 / 514.907 s passed. First full 467 / 778.616 s had one compatibility failure, `test_unverified_or_corrupt_source_is_pending_in_preliminary_copy`: fixed ordinary diagnostic priority without suppressing unsafe/forbidden issues; existing test unchanged. Compatibility + six unsafe flag cases GREEN 2/2 / 4.153 s. Final expanded focused: **74/74 / 527.939 s / OK**, exit 0 (`tmp/hardening-r3-focused-final.log`). Final full: **467/467 / 774.097 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r3-full-final.log`). All final suites/builds restarted after that last production fix. Ten new methods, 54 sentinel combinations, 20 prepared-release unsafe-XML status combinations, six flag cases, four actual-thread pixel-identity races plus two GUI rollback races. Separate real GUI positive proves original caller/source bytes and managed JSON paths remain correct for shared plan/section source.
+
+Evidence: 50 pages / 50 fresh PNGs / six inspected contact sheets; literal physical map and canonical image identities retained, byte-identical PDF **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`.
+
+Final portable: `tmp/pprk-r3-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,672,845 bytes**, SHA-256 `f07345408ff1b23617f6d83a09e00e85c891b81a296a6c69d68f6198cc8ddb3a`. Own runtime **8364 files / six assets / 50 GUI-save pages**, exit 0. CRC/inventory/offline library/exclusions and all 47 payload-file byte matches passed. Temporary library input moved under `tmp/hardening-r3-final-library-input` after containment checks. Earlier `tmp/pprk-r3` build superseded. No original library/source changes, schema changes, network or OCR dependency.
+
+No subagents, merge, push or external publication. Parent owns independent integration re-review.

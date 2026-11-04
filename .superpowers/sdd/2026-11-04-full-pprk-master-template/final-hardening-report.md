@@ -142,3 +142,54 @@ tmp/pprk-r2-final/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full
 - Temporary 19-file library evidence input was copied from the prior local input for the builder, then moved to `tmp/hardening-r2-final-library-input` after absolute containment checks. Original library and source reference PDF were not modified. No network or OCR dependency was added.
 
 Author self-review covers the public save boundary, canonical bundle binding, legacy rasterization/report path, atomic source inspection and final publication, approval migration, real CSV fields, exact date, and contents preparation/assembly. Independent integration re-review remains with the parent.
+
+## Integration re-review: round 3
+
+Base: `ca08ed0bc1f8405d2ebd1691d155e3ebe5c32876`. Five Important findings, addressed in one new commit without delegation, merge, push or publication. This section supersedes round 2's exact floating-point comparison and source/XMP scope claims.
+
+1. **Floating-point boundary:** the minimum-clearance check permits only absolute representation noise of `1e-12` m, with relative tolerance zero. The valid optimizer-style 30.8 / (30.8 + 3), 31.3/34.3 and 61.1/64.1 pairs pass real GUI and public legacy generation; physical sections print a 1.0 m clear gap. A genuine 0.9995 m gap still rejects at both boundaries, preserving old files. All finite/nonnegative, ordering, canonical-selection and schedule guards remain.
+2. **Underlay TOCTOU:** public generation captures each selected existing source path once into bytes, validates those bytes, then makes a controlled temporary snapshot used by both layout and raster/vector rendering. The mutable original path is never reopened for rendering. Plan/section copies retain their original basenames, and the caller retains its original paths and snapshots never enter persisted project data; the existing GUI managed-source copying remains unchanged. The temporary root avoids deep Windows GUI-report paths and is cleaned on success/failure. An actual independent thread watches the legacy/assembly staging directory and replaces the original with a forbidden black-page PDF. All four plan/section × bundle/legacy outputs retain exactly the clean validated image pixels; the prior destination remains unchanged at the swap. GUI races additionally reject via the existing source fingerprint and retain both prior PDFs, project, protocol and revision sidecars. No production function is patched to create the race.
+3. **Semantic rigging completeness:** the central normalized evidence predicate rejects `НЕ ЗАПОЛНЕНО`, `ОТСУТСТВУЕТ`, `НЕТ`, `НЕ ПРИМЕНИМО`, `НЕ ПРОВЕРЕНО`, `УТОЧНИТЬ`, including whitespace, punctuation, brackets and case variants, in type/sling/document fields. The 54-case context matrix and three physical public cards cannot falsely confirm a sentinel; production remains blocked. No historical evidence is fabricated.
+4. **Recursive metadata:** the reachable PDF dictionary/array/indirect-object graph is traversed with direct and indirect identity guards. All `/Metadata` entries and XML metadata streams are inspected, including nested Form XObject resources and cycles. Decoded XML text and attributes still undergo forbidden-token normalization; decimal/hex entities are covered. Forbidden nested metadata rejects external attachments and both underlay types before output, including public legacy output. A safe cyclic Form with benign numeric entities still publishes a physical external page.
+5. **Fatal unsafe XML:** DTD/entity declarations, decoding failures, malformed XML and unusable metadata streams raise `UnsafePDFMetadataError`, a fatal forbidden-source subtype. Merge inspection preserves `PPRK_UNSAFE_PDF_METADATA` instead of converting it to an ordinary unreadable/pending issue. Existing selected files are inspected before presence/verification flags can hide unsafe metadata. Both preparation and `require_saveable_release` reject unsafe sources; the latter rechecks prepared source records before ordinary status blockers, covering replacement after preparation. No preliminary publication is permitted merely because an attachment was downgraded.
+
+Round-3 status matrix (other requirements still apply):
+
+| Source condition | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+|---|---|---|---|---|---|
+| Exact valid boundary with representation noise only | geometry accepted | geometry accepted | geometry accepted | geometry accepted | geometry accepted |
+| Actual 0.9995 m gap under 1 m minimum | fatal | fatal | fatal | fatal | fatal |
+| Forbidden recursive metadata / unsafe XML | fatal | fatal | fatal | fatal | fatal |
+| Unsafe source marked absent/unverified | fatal | fatal | fatal | fatal | fatal |
+| Sentinel rigging | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Original underlay replaced after capture, GUI save | stale/rejected | stale/rejected | stale/rejected | stale/rejected | stale/rejected |
+
+Direct bundle/legacy report generation can publish the already validated immutable snapshot after an original path replacement; it cannot publish replacement bytes. GUI save additionally retains its existing whole-release fingerprint gate. The all-status prepared-release XML matrix has 20 combinations (page/Form × DTD/malformed × five statuses); six presence/verification combinations exercise the source-classification boundary separately.
+
+RED evidence: `tmp/hardening-r3-red.log` — 9 tests / 336.959 s, 62 assertion failures plus the three expected real valid-boundary ValueErrors (not fixture errors). This reproduced all five findings. Supplemental source-flag check: `tmp/hardening-r3-flags-red.log` — 1 test / 7.183 s, six failing cases; `tmp/hardening-r3-flags-green.log` — 1/1 / 3.726 s. The source-inspection order was temporarily restored to flag-first for that RED run, then the fix restored; no mocked production functions were used.
+
+Verification and artifacts:
+
+- The first full discovery ran **467 tests / 778.616 s** with one compatibility failure: `test_app_pprk_release.ReleaseEditorTests.test_unverified_or_corrupt_source_is_pending_in_preliminary_copy`. Early source inspection changed the ordinary diagnostic from `PPRK_EXTERNAL_UNVERIFIED` to `PPRK_EXTERNAL_NOT_PDF` for an unverified corrupt file. The implementation now always propagates unsafe/forbidden source issues while retaining existing presence/verification priority for ordinary file errors. The existing test was not changed. It and the six unsafe flag cases then passed together: **2/2 / 4.153 s** (`tmp/hardening-r3-compat-green.log`). All final suites/artifacts were restarted after this last production change; the final focused command additionally includes the 16 editor tests.
+- First GREEN: **9/9 / 273.013 s / OK** (`tmp/hardening-r3-green-first.log`); supplemental flags **1/1 / 3.726 s / OK**. Ten new test methods total. Final races also assert the prior direct-report destination still contains its original bytes at the swap; the shared GUI atomic helper seeds both PDFs plus old project, protocol and revision files.
+- Earlier focused: **58/58 / 514.907 s / OK** before the ordinary-diagnostic compatibility fix. Final expanded focused: **74/74 / 527.939 s / OK**, exit 0 (`tmp/hardening-r3-focused-final.log`).
+- Final full discovery: **467/467 / 774.097 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r3-full-final.log`).
+- `python -m compileall -q 05_src tools 06_tests`, `git diff --check` and `git diff --cached --check`: exit 0 after the final compatibility fix.
+- Additional real GUI positive with both underlay roles sharing one source: caller project unchanged, both managed-source copies match the selected bytes, both physical embedded images match, and no `.pprk-underlays-` paths enter JSON (`tmp/hardening-r3-positive-underlays.log`).
+- Evidence: `tmp/task11-evidence/full-pprk.pdf`, **50 pages / 15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`. Regenerated and rendered **50/50**; all six new contact sheets inspected, no clipping/overlap. PDF is byte-identical to the inspected round-2 artifact; literal page map and canonical pixel identities retained. Minimum ink ratio `0.008339601257019215`.
+- Final portable: `tmp/pprk-r3-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,672,845 bytes**, SHA-256 `f07345408ff1b23617f6d83a09e00e85c891b81a296a6c69d68f6198cc8ddb3a`. Own-runtime smoke **passed / exit 0**, **8364 files / six canonical assets / 50 public-GUI pages**, including CRC, archive/disk inventory, offline-library and source/cache/secret exclusions (`tmp/hardening-r3-portable-final-smoke.log`). All **44 Python modules + README + guide + registry (47 files)** match the final source bytes. The temporary 19-file library input was moved to `tmp/hardening-r3-final-library-input` after absolute containment checks. The earlier `tmp/pprk-r3` ZIP is superseded by the compatibility fix; original library/source PDF unchanged.
+
+Exact commands, using the bundled Python and worktree-local TEMP/TMP/PYTHONPATH stated above:
+
+```text
+python -m unittest test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+git diff --check
+git diff --cached --check
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r3-final
+tmp/pprk-r3-final/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r3-final/CranePlan_Portable_3.0.1
+```
+
+No new persisted fields or migration are needed. Snapshot paths are transient; source JSON, approval roles, exact dates, real regulation flags, canonical assets and ordinary rigging evidence remain intact. Raster-only forbidden markings still require visual review; no OCR or network dependency was added. Independent integration re-review remains with the parent.
