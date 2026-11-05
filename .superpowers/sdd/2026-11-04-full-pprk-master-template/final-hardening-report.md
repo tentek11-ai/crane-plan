@@ -425,10 +425,12 @@ TDD and author review:
 - Core/round-7 compatibility GREEN **6/6 / 29.166 s / OK**, exit 0 (`tmp/hardening-r8-core-green.log`).
 - Complete new-module interim GREEN **6/6 / 169.628 s / OK**, exit 0 (`tmp/hardening-r8-module-green.log`), on the date/token + natural-title implementation before the final compatibility restoration.
 - Extended compatibility **26 / 134.108 s / one failure** (`tmp/hardening-r8-compat-green.log`): round-6 `test_label_colons_bind_identity_but_identified_clauses_stop_at_colon_or_dash`, positive `Протокол испытаний: №42`. The existing narrow known-heading label path was restored; expanded natural title words still stop at punctuation. Final new-date/round-7/legacy-label/quality compatibility GREEN **10/10 / 46.229 s / OK**, exit 0 (`tmp/hardening-r8-final-core-green.log`). Fresh focused/full/artifacts started after this last source edit.
-- Final focused: **114/114 / 1454.425 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r8-focused-final.log`). Final full: R8_PENDING_FULL. Compile/diff: R8_PENDING_CHECKS.
+- Final focused: **114/114 / 1454.425 s / OK**, exit 0, no failures/errors/skips, completed before the user-requested pause on the same frozen source (`tmp/hardening-r8-focused-final.log`). Fresh post-resume full: **507/507 / 2875.072 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r8-full-resumed-final.log`). Post-resume compileall and staged/unstaged diff checks: **exit 0** (`tmp/hardening-r8-compile-resumed-final.log`).
 - Fresh evidence/render/card QA: **50 pages / 50 fresh PNGs / six inspected contact sheets**, no new clipping/overlap (`tmp/hardening-r8-evidence-final.log`). Main `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, byte-identical geometry; minimum ink `0.008339601257019215`. Six retained public-GUI PDFs/full page-42 PNGs and one inspected table contact in `tmp/round8-card-evidence`: three invalid-date drafts pending, exact two natural titles and valid leap date confirmed in production; exact text retained, no clipping (`tmp/hardening-r8-cards-evidence.log`).
 - Portable rebuild/own-runtime/payload verification: **exit 0 / 8364 files / six assets / 50 public-GUI pages**, strict CRC/archive-disk inventory/offline/source/cache/secret checks passed (`tmp/hardening-r8-portable-final-smoke.log`). `tmp/pprk-r8-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,681,617 bytes**, SHA-256 `13474b98e77561dcb2cf696772b80dd344262c210c297cad0ad03ad5e45d7a37`. All **44 production Python modules + README + guide + registry (47 files)** match current bytes; temporary 19-file library input moved to `tmp/hardening-r8-final-library-input` after absolute containment checks; original library/source unchanged. Own runtime invoked with `-B` from its first call (`tmp/hardening-r8-artifact-verification.log`).
 - Additional legacy-load self-review: **six literal date/title cases**, saved and loaded through real project IO, pass expected derived confirmation while retaining raw text, checked flags, saved JSON bytes and original caller (`tmp/hardening-r8-artifact-verification.log`); no source change required.
+
+The user-requested pause was saved as checkpoint `99e961effb9f1a04d1146df295866d7915e607cf`. After `ГО`, the entire 507-test suite was rerun from that clean, frozen checkpoint with worktree `TEMP`/`TMP`. The interrupted pre-pause `tmp/hardening-r8-full-final.log` is excluded from completion evidence regardless of its terminal text. The completion commit is added above the checkpoint without rewriting it; only this report, the ledger and checkpoint record change. Production/test/README/guide payload is unchanged, so the existing ZIP is retained as instructed. Post-commit runtime/hash/payload confirmation uses the commands below and is recorded in the completion handoff.
 
 Exact final commands (primary Python and UTF-8/isolated temporary environment as above):
 
@@ -443,6 +445,13 @@ python tools/build_portable_release.py --runtime C:/Users/Владимир/.cach
 tmp/pprk-r8-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r8-final/CranePlan_Portable_3.0.1
 git diff --check
 git diff --cached --check
+```
+
+Post-commit artifact confirmation (same primary Python / `PYTHONPATH=05_src;06_tests` / worktree temporary environment):
+
+```powershell
+python tmp/round8_artifact_verification.py
+tmp/pprk-r8-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r8-final/CranePlan_Portable_3.0.1
 ```
 
 No subagents, merge, push or publication. Parent owns independent integration re-review.

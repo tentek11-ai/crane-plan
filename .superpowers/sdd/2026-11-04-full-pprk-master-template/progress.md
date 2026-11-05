@@ -239,7 +239,9 @@ TDD: original core RED **4 / 12.872 s / 28 failures**, physical/public RED **6 /
 
 Literal self-review corpus: **42 invalid dates / nine valid calendar/punctuation controls / 20 natural explicit titles / 13 clause-or-missing controls**. Public matrix: both reviewer date tails plus a negative prefix produce pending drafts; all four advanced statuses preserve old PDFs/project/protocol/revision atomically. Exact two natural titles and leap-valid date reach confirmed physical production. Verified normative fixture controls only an isolated data path, no shipped row/gate.
 
-R8_PENDING_FINAL_RESULTS
+Focused before pause: **114/114 / 1454.425 s / OK**, exit 0 on the same frozen source (`tmp/hardening-r8-focused-final.log`). Fresh post-resume full: **507/507 / 2875.072 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r8-full-resumed-final.log`). Post-resume compileall and staged/unstaged diff checks **exit 0** (`tmp/hardening-r8-compile-resumed-final.log`).
+
+User pause checkpoint: `99e961effb9f1a04d1146df295866d7915e607cf`. Resumed after explicit `ГО`; the interrupted pre-pause full log is excluded regardless of its terminal text. Completion is a new commit above the checkpoint, without rewriting it. Only report/ledger/checkpoint records change after resume; frozen production/test/README/guide payload remains unchanged, so the verified ZIP is retained. Fresh post-commit runtime/hash/payload confirmation is part of the final handoff.
 
 Fresh evidence: **50 pages / 50 PNGs / six inspected contacts**, no new clipping/overlap, canonical assets/page map retained. Main PDF **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, min ink `0.008339601257019215`; six retained/inspected public-GUI cards at `tmp/round8-card-evidence`: three pending invalid-date drafts, two natural-title and one leap-date confirmed production controls, no clipping.
 

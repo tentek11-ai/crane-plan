@@ -39,7 +39,7 @@ User again explicitly requested a pause before shutting down the laptop.
 - fresh 50-page PDF, 50 PNG and six contact sheets inspected;
 - portable own-runtime smoke passed: 8364 files / 6 assets / 50 pages;
 - current ZIP: `tmp/pprk-r8-final/CranePlan_Portable_3.0.1_Windows.zip`, SHA-256 `13474b98e77561dcb2cf696772b80dd344262c210c297cad0ad03ad5e45d7a37`;
-- the fresh **507-test full suite was still running** when interrupted by the user; its terminal result is not claimed and must be rerun after resume;
+- the pre-pause **507-test full suite was interrupted** and is excluded from completion evidence regardless of any later terminal text;
 - independent round-8 re-review, final whole-branch review, merge, push and publication remain pending.
 
-Resume after `ГО`: rerun the full 507-test suite from frozen checkpoint source, update terminal counts, complete the round-8 commit if green, then independent scoped re-review. Do not use the interrupted full run as evidence.
+Resumed after explicit `ГО` from clean checkpoint `99e961effb9f1a04d1146df295866d7915e607cf`. The completely fresh full suite passed **507/507 / 2875.072 s / OK**, exit 0, with worktree `TEMP`/`TMP` (`tmp/hardening-r8-full-resumed-final.log`). Post-resume compileall and staged/unstaged diff checks passed. Focused **114/114** and the previously verified PDF/cards/ZIP remain valid because production/test/README/guide payload did not change after the checkpoint. A new completion commit is added above the WIP checkpoint; it is not rewritten. The existing ZIP is retained, with fresh post-commit runtime/hash/payload confirmation reported in the handoff. Independent scoped/whole-branch re-review remains with the parent; no merge, push or publication is performed here.
