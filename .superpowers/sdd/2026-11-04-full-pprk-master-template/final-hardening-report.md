@@ -506,3 +506,49 @@ git diff --cached --check
 ```
 
 No spawn, merge, push or publication; parent owns independent integration re-review.
+
+## Integration re-review: round 10
+
+Base `b9b42dfce20fd7a9af1daa1aee88a1823b748ed8`. One Important finding: the existing owner/prefix guard protected explicit numbers but not linked dates, allowing a nested document inside relational prose to supply date identity.
+
+Plan before production edits: reproduce exact nested dates, colon/dash/heading boundaries, immutable legacy strings/flags, public physical drafts and all advanced atomic gates; retain direct dates, currently valid natural date headings and exact `По акту приёма-передачи оснастки №42`. Apply the same existing owner/prefix guard before either reference branch, without changing title/date vocabulary, calendar rules, persistence, trust flags or other gates. Then targeted focused and entirely fresh full suites, compile/diff, complete evidence/card render inspection, portable rebuild/own-runtime/payload checks and one commit. No other scope, spawn, merge, push or publication.
+
+Resolution: `_document_reference_prefix` is evaluated once for each document-name candidate before either explicit-number or date acceptance. A rejected owner prefix skips that candidate; it cannot jump to a nested act/passport across relational prose, colon or dash. The same existing number guard and all date-heading vocabulary, complete-token/calendar validation, persistence and fail-closed release rules are retained. Production diff is three added/two removed lines in one predicate; no wider identity grammar or other behavior is changed.
+
+TDD baseline before the production edit: four semantic/legacy methods completed in **12.490 s**, with **15 assertion failures** and no fixture errors (`tmp/hardening-r10-core-red.log`). The full new-module RED additionally reproduced a physically confirmed bad draft and incorrect advanced public-GUI saves for the first exact reviewer string. That expected-RED process was deliberately interrupted after these failures; its incomplete run is not counted as a completed suite (`tmp/hardening-r10-red.log`). No source was edited before those failures were observed.
+
+New corpus: **12 relational/nested-date negatives, 12 direct-date/natural-heading positives, six punctuation/heading-boundary negatives and the exact approved number control** `По акту приёма-передачи оснастки №42`. Exact reviewer negatives, nested titles and qualifiers, colon/dash owner jumps and original R8/R9 controls are covered. Two real legacy round trips retain raw strings and the checked flag, derive no false confirmation and leave saved JSON bytes unchanged. Additional manual self-review runs seven real round trips, also retaining caller data.
+
+| Public GUI case | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+| --- | --- | --- | --- | --- | --- |
+| `Паспорт содержит ссылку на акт от 03.11.2026` | physical pending card | blocked atomically | blocked atomically | blocked atomically | blocked atomically |
+| `Акт приложен к паспорту от 2024-02-29` | physical pending card | blocked atomically | blocked atomically | blocked atomically | blocked atomically |
+| `Паспорт содержит ссылку: акт от 03.11.2026` | physical pending card | blocked atomically | blocked atomically | blocked atomically | blocked atomically |
+| Direct act date, leap-valid passport date, existing natural passport title and approved nominal number | semantic eligibility retained | existing policy | existing policy | existing policy | four physical confirmed controls |
+
+Each blocked save checks the existing preliminary, production and four status PDFs, project JSON, protocol and revision sidecars byte for byte and checks `PPRK_RIGGING_EVIDENCE_REQUIRED` at prepare/require. Physical controls use the public GUI and real generated pages; only the isolated normative registry data path is controlled, no production gate or shipped registry row is patched.
+
+Evidence regenerated from the frozen source: **50 physical pages / 50 PNGs / six contact sheets**, all visually inspected without new clipping or overlap. Main PDF **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, minimum ink `0.008339601257019215`. Seven additional public-GUI cards are retained under `tmp/round10-card-evidence` for three pending nested-date drafts and four valid production controls.
+
+Portable rebuild `tmp/pprk-r10-final/CranePlan_Portable_3.0.1_Windows.zip`: **174,642,468 bytes**, SHA-256 `328294d40940c5f97a2065a35450aa79a9a5a83fb223d20966b83c84c1999a7c`. Builder and own-runtime `-B` smoke exit 0; **8364 files / six canonical assets / 50 GUI pages**, strict CRC/inventory/offline/source/cache/secret checks pass. All **47 payload source/README/guide/registry files** match current bytes. After containment checks, the temporary 19-file library copy is retained at `tmp/hardening-r10-final-library-input`; originals are unchanged. Artifact and seven real legacy IO checks exit 0 in `tmp/hardening-r10-artifact-verification.log`.
+
+Final new-module GREEN **6/6 / 272.015 s**, focused R7–R10 **23/23 / 884.477 s** (`tmp/hardening-r10-focused-final.log`) and entirely fresh full **519/519 / 2332.027 s** (`tmp/hardening-r10-full-final.log`), all **OK / exit 0 / no failures, errors or skips**. Compileall and unstaged/staged diff checks exit 0 (`tmp/hardening-r10-compile-final.log`). All final runs and artifacts correspond to the frozen minimal production edit; none was interrupted or superseded. Seven card table crops were visually inspected together: no false confirmation, missing-field contradiction, new clipping or overlap. The shared guard, required negative/positive public paths and unchanged legacy persistence were self-reviewed; no further scope expansion.
+
+Exact commands (primary Python, UTF-8 and worktree `TEMP`/`TMP` as above):
+
+```powershell
+python -m unittest test_pprk_final_round10 -v
+python -m unittest test_pprk_final_round10.Round10Tests.test_relational_nested_document_dates_do_not_supply_identity test_pprk_final_round10.Round10Tests.test_direct_dates_existing_natural_headers_and_approved_number_stay_valid test_pprk_final_round10.Round10Tests.test_date_owner_binding_does_not_cross_punctuation_or_heading_boundaries test_pprk_final_round10.Round10Tests.test_loaded_nested_date_strings_and_flags_are_retained_without_confirmation -v
+python -m unittest test_pprk_final_round10 test_pprk_final_round9 test_pprk_final_round8 test_pprk_final_round7 -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tmp/round10_card_evidence.py
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r10-final
+tmp/pprk-r10-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r10-final/CranePlan_Portable_3.0.1
+python tmp/round10_artifact_verification.py
+git diff --check
+git diff --cached --check
+```
+
+No spawn, merge, push or publication; parent owns independent integration re-review.

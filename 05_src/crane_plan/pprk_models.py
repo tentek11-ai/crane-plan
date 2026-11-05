@@ -258,8 +258,9 @@ def _explicit_document_reference(clause: str, start: int) -> bool:
 def _document_identity(clause: str) -> bool:
     """A reference belongs to a nominal heading, never to relational prose."""
     for kind in _DOCUMENT_KIND_PATTERN.finditer(clause):
-        if (_document_reference_prefix(clause[:kind.start()])
-                and _explicit_document_reference(clause, kind.end())):
+        if not _document_reference_prefix(clause[:kind.start()]):
+            continue
+        if _explicit_document_reference(clause, kind.end()):
             return True
         # Dates retain their narrower document-heading grammar: an inspection
         # date somewhere in prose is not necessarily the document's own date.
