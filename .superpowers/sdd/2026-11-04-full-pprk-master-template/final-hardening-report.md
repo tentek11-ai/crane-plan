@@ -552,3 +552,52 @@ git diff --cached --check
 ```
 
 No spawn, merge, push or publication; parent owns independent integration re-review.
+
+## Integration re-review: round 11
+
+Base `55e86fc82ebe398fb4461f6afb0f4e79c0154c07`. One Important root cause: clause segmentation treated any numeric token before a colon/dash as identification and discarded the left owner context, allowing an independently valid nested reference to confirm the field.
+
+Plan before production edits: TDD numeric-count classes across colon/dash, all three field roles, raw legacy text/flags, physical public drafts and every advanced atomic gate. Replace incidental-token/label heuristics with the same role-specific positive identity predicate already selected by the field; retain owner context when that predicate is false. Preserve explicit number/ID/code/direct-date identities, approved nominal titles and existing labels. No phrase blacklist, document grammar expansion, schema/persistence or other release-policy change. Then focused R6–R11, fresh full, compile/diff, all-page/card visual evidence, portable rebuild/own-runtime/payload checks and one commit. No spawn, merge, push or publication.
+
+Resolution: `_rigging_clauses` receives the already selected typed role identity predicate. Only that predicate can establish an identified left side and permit a new colon/dash clause. Otherwise the complete left context and original separator remain attached to the next fragment. The generic label/any-concrete-token heuristic is removed, including its non-label fallback; incidental counts cannot expose a standalone nested document, equipment type or sling mark. No document-title/date grammar, semantic vocabulary, schema/persistence, trust flag or other gate is changed.
+
+TDD baseline: four new semantic/legacy methods completed in **20.558 s**, with **41 assertion failures**, no fixture errors (`tmp/hardening-r11-core-red.log`). The separate public physical baseline reproduced a falsely confirmed draft and an incorrect REVIEW save for exact `Паспорт содержит 1 ссылку: акт от 03.11.2026`; it was deliberately interrupted after those expected failures and is not counted as a completed suite (`tmp/hardening-r11-physical-red.log`). The subsequent core GREEN **6/6 / 25.025 s / OK**, exit 0, includes four new semantic/legacy methods and two existing R6 label/absence-scope methods (`tmp/hardening-r11-core-green.log`).
+
+At the coordinator's explicit acceleration instruction, the redundant focused R6–R11 process was intentionally stopped after all six R11 methods had passed (plus partial R10), before suite completion (`tmp/hardening-r11-focused-final.log`). It is not counted as a completed focused suite and is not restarted. The fresh full process was never stopped or restarted and continues alone after the already completed artifact jobs. Targeted core GREEN plus the fresh full suite are the final verification basis.
+
+Corpus: **33 numeric-owner document negatives, eight cross-role owner-context negatives and 19 role-specific positive controls**. It covers counts of links/pages/tests/defects, mass/capacity, number/code/date nested references, repeated separators, unlabelled preambles, explicit number/ID/code/direct-date identities, nominal titles and existing labels. Additional self-review checks **120 combinations** of four headings, three separators and ten numeric forms (zero, large/leading-zero/fullwidth values, decimals and negatives), all rejected without patched functions (`tmp/hardening-r11-number-self-review.log`). Its first manual invocation omitted `PYTHONPATH` and failed to import; the corrected environment passed, with no code change. Two real legacy regressions and seven additional round trips preserve raw fields, checked flags, saved JSON bytes and caller data while deriving the expected confirmation.
+
+| Public GUI case | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+| --- | --- | --- | --- | --- | --- |
+| `Паспорт содержит 1 ссылку: акт от 03.11.2026` | physical pending card | blocked atomically | blocked atomically | blocked atomically | blocked atomically |
+| `Акт содержит 1 ссылку — паспорт от 2024-02-29` | physical pending card | blocked atomically | blocked atomically | blocked atomically | blocked atomically |
+| `Акт содержит 12 страниц: паспорт от 2024-02-29` | physical pending card | blocked atomically | blocked atomically | blocked atomically | blocked atomically |
+| `Паспорт №1: дефектов нет`, `Акт №1 — рисков нет`, direct act date and approved nominal number | semantic eligibility retained | existing policy | existing policy | existing policy | four physical confirmed controls |
+
+Each blocked GUI save preserves existing preliminary/production/status PDFs, project JSON, protocol and revision sidecars byte for byte; prepare/require explicitly report `PPRK_RIGGING_EVIDENCE_REQUIRED`. Tests use actual public GUI saves and physical PDF text; the verified normative fixture controls only an isolated data path and patches no production gate or shipped registry row.
+
+Fresh evidence: **50 pages / 50 PNGs / six visually inspected contacts**, no new clipping/overlap, canonical assets and ordered page map retained. PDF **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, minimum ink `0.008339601257019215`. Seven public-GUI card pages and their table contact under `tmp/round11-card-evidence` were inspected: three pending drafts, four confirmed production controls, no false confirmation or placeholder contradiction.
+
+Portable `tmp/pprk-r11-final/CranePlan_Portable_3.0.1_Windows.zip`: **174,642,723 bytes**, SHA-256 `0f72aacc380f7cf0ba759f7c46c1f89b885ffa59abe79b7fa2b0c854253a0da6`. Builder and own-runtime `-B` smoke exit 0: **8364 files / six assets / 50 GUI pages**, strict CRC/inventory/offline/source/cache/secret checks pass. All **47 payload source/README/guide/registry files** match current bytes. The temporary 19-file library copy is retained after containment checks at `tmp/hardening-r11-final-library-input`; originals unchanged. Artifact and seven real legacy checks exit 0 in `tmp/hardening-r11-artifact-verification.log`.
+
+Final verification basis: targeted core **6/6 / 25.025 s / OK**, exit 0, and entirely fresh full **525/525 / 2494.732 s / OK**, exit 0 (`tmp/hardening-r11-full-final.log`), no failures/errors/skips. The full run was never interrupted or superseded; after the coordinator stopped only the redundant focused process, it ran alone. All six R11 methods passed within full. The partial focused is explicitly not reported as a completed suite. Final compileall and staged/unstaged diff checks exit 0 (`tmp/hardening-r11-compile-final.log`). All evidence, payload and smoke correspond to the frozen production source; no further behavior/grammar edits occurred. Self-review confirms the arbitrary-number class, supported role identities and raw legacy persistence, without phrase patches or scope expansion.
+
+Exact commands (primary Python, UTF-8 and worktree `TEMP`/`TMP` as above):
+
+```powershell
+python -m unittest test_pprk_final_round11.Round11Tests.test_arbitrary_number_before_separator_does_not_discard_document_owner test_pprk_final_round11.Round11Tests.test_unidentified_owner_context_survives_separators_for_each_role test_pprk_final_round11.Round11Tests.test_role_specific_identified_left_sides_and_supported_labels_stay_valid test_pprk_final_round11.Round11Tests.test_loaded_numeric_prose_and_checked_flags_are_retained_without_confirmation -v
+python -m unittest test_pprk_final_round11.Round11Tests.test_numeric_owner_cards_are_pending_and_all_advanced_gui_saves_are_atomic -v
+python -m unittest test_pprk_final_round11.Round11Tests.test_arbitrary_number_before_separator_does_not_discard_document_owner test_pprk_final_round11.Round11Tests.test_unidentified_owner_context_survives_separators_for_each_role test_pprk_final_round11.Round11Tests.test_role_specific_identified_left_sides_and_supported_labels_stay_valid test_pprk_final_round11.Round11Tests.test_loaded_numeric_prose_and_checked_flags_are_retained_without_confirmation test_pprk_final_round6.Round6Tests.test_label_colons_bind_identity_but_identified_clauses_stop_at_colon_or_dash test_pprk_final_round6.Round6Tests.test_implicit_role_absence_and_uppercase_clause_binding_use_one_scope -v
+python -m unittest test_pprk_final_round11 test_pprk_final_round10 test_pprk_final_round9 test_pprk_final_round8 test_pprk_final_round7 test_pprk_final_round6 -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tmp/round11_card_evidence.py
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r11-final
+tmp/pprk-r11-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r11-final/CranePlan_Portable_3.0.1
+python tmp/round11_artifact_verification.py
+git diff --check
+git diff --cached --check
+```
+
+No spawn, merge, push or publication; parent owns independent integration re-review.

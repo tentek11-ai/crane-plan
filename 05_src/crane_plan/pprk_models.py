@@ -7,7 +7,7 @@ from datetime import date as CalendarDate
 from enum import Enum
 import unicodedata
 import re
-from typing import Any, TypeVar
+from typing import Any, Callable, TypeVar
 
 
 class ReleaseStatus(str, Enum):
@@ -131,7 +131,7 @@ _TYPE_IDENTITY_PATTERN = re.compile(
     + "|" + _KNOWN_SLING_FAMILY + ")" + _WORD_END, re.IGNORECASE)
 
 
-def _rigging_clauses(value: str) -> tuple[str, ...]:
+def _rigging_clauses(value: str, *, identity_predicate: Callable[[str], bool]) -> tuple[str, ...]:
     """Keep decimal marks/dates intact, but never span sentence/clause stops."""
     # Number abbreviations are not sentence stops (No.42, инв. №123).
     value = re.sub(r"\b(no|n|инв|зав|рег|сер)\.", r"\1", value, flags=re.IGNORECASE)
@@ -149,16 +149,13 @@ def _rigging_clauses(value: str) -> tuple[str, ...]:
     sentences.append(value[start:])
     clauses = []
     for sentence in sentences:
-        # Preserve a dash when binding an unnumbered label: allowing a title's
-        # optional colon must not also allow borrowing a number across a dash.
+        # Only the selected role's actual identity can end its owner context.
+        # Preserve the separator otherwise: incidental counts cannot expose a
+        # nested reference, and an unnumbered title cannot borrow across a dash.
         fragments = re.split(r"(:|[^\S\r\n]+-[^\S\r\n]+)", sentence)
         current = fragments[0]
         for separator, fragment in zip(fragments[1::2], fragments[2::2]):
-            label = (_EVIDENCE_TARGET_PATTERN.search(current.casefold().replace("ё", "е"))
-                     or re.fullmatch(r"\s*(?:марка|бирка|no|инв)\s*", current, re.IGNORECASE))
-            identified = any(_concrete_identifier(token[0], labeled=True, document=True)
-                             for token in _ID_TOKEN_PATTERN.finditer(current))
-            if label and not identified:
+            if not identity_predicate(current):
                 current += separator + fragment  # Паспорт: №123, Марка — TR-ABC
             else:
                 clauses.append(current)
@@ -327,7 +324,7 @@ def meaningful_evidence_text(value: object, *, field_id: str = "") -> bool:
     # a clause boundary (Дефектов — нет). Only whole quality words are removed;
     # malformed words must never erase a missing-document predicate.
     clause_source = _QUALITY_COMMENT_PATTERN.sub(" ", clause_source)
-    clauses = _rigging_clauses(clause_source)
+    clauses = _rigging_clauses(clause_source, identity_predicate=identity_predicate)
     evidence = _rigging_semantic_text(clause_source)
     if _EVIDENCE_SENTINEL_PATTERN.search(evidence):
         return False
