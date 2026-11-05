@@ -390,3 +390,59 @@ git diff --cached --check
 ```
 
 No subagents, merge, push or publication. Parent owns independent integration re-review.
+
+## Integration re-review: round 8
+
+Base: `690628c4e87711ccb7beafc9e2683a091bc29f9f`. Two Important findings: date identity accepted a valid prefix of a malformed token; explicit references rejected natural document title qualifiers/conjunctions/adjectives.
+
+Implementation plan (before production edits):
+
+1. Reproduce complete date-token failures and natural-title false negatives through literal context corpora and real public-GUI physical/atomic assertions; preserve valid leap dates, sentence punctuation, missing/sentinel semantics and the round-7 metric corpus.
+2. Preserve a linked date's complete candidate token through clause segmentation, then validate its entire format and calendar value. A malformed prefix/suffix must never become a valid date when a punctuation separator is removed. A single sentence punctuation mark remains a delimiter.
+3. For an explicit reference marker only, accept alphabetic/hyphenated natural title words before it within the same clause. Stop at numeric components and clause punctuation; bind the marker to its immediate concrete code. Keep the narrower date/legacy paths and all missing-evidence gates.
+4. Run core/compatibility and complete focused/full suites, compile/diff checks, regenerate/render every evidence page and exact card controls, rebuild portable and smoke it on its own runtime with `-B`, compare payload bytes, finalize documentation/ledger and one commit with a clean worktree. No merge/push/publication.
+
+1. **Complete date identity:** a linked date candidate is preserved through clause segmentation, including malformed punctuation tails. Its entire captured value must match the date format and a real calendar date. Numeric/letter/slash/underscore/dot/hyphen prefixes or suffixes cannot be discarded to recover a valid prefix. One terminal sentence period/comma is a delimiter; doubled/malformed components remain part of the invalid candidate. A signed date is not normalized into a label. Date-only identity retains the narrower document-heading grammar, so an unrelated inspection date cannot substitute for the document's own date.
+2. **Natural explicit-reference titles:** the explicit marker path consumes alphabetic/hyphenated title words, including adjectives/conjunctions, before an immediate concrete identifier. It stops at numbers and clause punctuation; initial document-label binding and the existing parenthetical reference form are retained. Missing/unverified/absent evidence is evaluated by the unchanged central semantic guards. The two exact requested natural titles and varied marker/grammar forms are supported; bare numbers after a longer title remain incomplete. No persisted schema/migration or invented user evidence is introduced.
+
+Six new methods cover **42 malformed dates / nine valid calendar/punctuation controls / 20 natural explicit titles / 13 clause/missing controls**, plus public-GUI physical/atomic matrices. Three invalid date strings (both reviewer tails and a negative prefix) must produce unconfirmed drafts and preserve all prior PDF/project/protocol/revision bytes for all four advanced statuses. The two exact natural titles and a valid leap date must reach confirmed physical production. Only the isolated normative registry data path is controlled; no shipped row or production gate is patched.
+
+| Evidence condition | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+|---|---|---|---|---|---|
+| Malformed complete date / invalid calendar | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Title and reference separated by clause punctuation/newline | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Missing/unverified document, including an explicit number | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Natural same-clause title + explicit number/code | eligible | eligible | eligible | eligible | eligible |
+| Complete document date, valid leap/calendar value | eligible | eligible | eligible | eligible | eligible |
+
+Other independent engineering/source/approval/regulatory requirements still apply. Existing raw project values and flags are not promoted or rewritten.
+
+TDD and author review:
+
+- Original core RED **4 / 12.872 s / 28 assertion failures**, no fixture errors (`tmp/hardening-r8-core-red.log`). Original public/physical RED **6 / 334.181 s / 45 assertion failures**, no fixture errors (`tmp/hardening-r8-red.log`); actual invalid-date advanced saves succeeded before the fix, and exact natural title controls were blocked.
+- Expanded date-tail/title paraphrase RED **2 / 12.616 s / 46 failures** (`tmp/hardening-r8-paraphrase-red.log`); final pre-edit core RED **4 / 17.778 s / 48 failures** (`tmp/hardening-r8-final-core-red.log`). Century leap controls and clause-boundary controls distinguish valid document dates from malformed tokens.
+- Initial core attempt **6 / 28.973 s / two failures**, both `test_entire_malformed_date_token_cannot_supply_document_identity` with trailing double dots (`03.11.2026..`, `2026-11-03..`): removing one delimiter and parsing again still recovered a valid prefix. Invalid-format candidates now retain the complete original match, including that delimiter. The core log filename was reused for the rerun; the interim result remains recorded in the tool transcript and here.
+- Core/round-7 compatibility GREEN **6/6 / 29.166 s / OK**, exit 0 (`tmp/hardening-r8-core-green.log`).
+- Complete new-module interim GREEN **6/6 / 169.628 s / OK**, exit 0 (`tmp/hardening-r8-module-green.log`), on the date/token + natural-title implementation before the final compatibility restoration.
+- Extended compatibility **26 / 134.108 s / one failure** (`tmp/hardening-r8-compat-green.log`): round-6 `test_label_colons_bind_identity_but_identified_clauses_stop_at_colon_or_dash`, positive `Протокол испытаний: №42`. The existing narrow known-heading label path was restored; expanded natural title words still stop at punctuation. Final new-date/round-7/legacy-label/quality compatibility GREEN **10/10 / 46.229 s / OK**, exit 0 (`tmp/hardening-r8-final-core-green.log`). Fresh focused/full/artifacts started after this last source edit.
+- Final focused: **114/114 / 1454.425 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r8-focused-final.log`). Final full: R8_PENDING_FULL. Compile/diff: R8_PENDING_CHECKS.
+- Fresh evidence/render/card QA: **50 pages / 50 fresh PNGs / six inspected contact sheets**, no new clipping/overlap (`tmp/hardening-r8-evidence-final.log`). Main `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, byte-identical geometry; minimum ink `0.008339601257019215`. Six retained public-GUI PDFs/full page-42 PNGs and one inspected table contact in `tmp/round8-card-evidence`: three invalid-date drafts pending, exact two natural titles and valid leap date confirmed in production; exact text retained, no clipping (`tmp/hardening-r8-cards-evidence.log`).
+- Portable rebuild/own-runtime/payload verification: **exit 0 / 8364 files / six assets / 50 public-GUI pages**, strict CRC/archive-disk inventory/offline/source/cache/secret checks passed (`tmp/hardening-r8-portable-final-smoke.log`). `tmp/pprk-r8-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,681,617 bytes**, SHA-256 `13474b98e77561dcb2cf696772b80dd344262c210c297cad0ad03ad5e45d7a37`. All **44 production Python modules + README + guide + registry (47 files)** match current bytes; temporary 19-file library input moved to `tmp/hardening-r8-final-library-input` after absolute containment checks; original library/source unchanged. Own runtime invoked with `-B` from its first call (`tmp/hardening-r8-artifact-verification.log`).
+- Additional legacy-load self-review: **six literal date/title cases**, saved and loaded through real project IO, pass expected derived confirmation while retaining raw text, checked flags, saved JSON bytes and original caller (`tmp/hardening-r8-artifact-verification.log`); no source change required.
+
+Exact final commands (primary Python and UTF-8/isolated temporary environment as above):
+
+```powershell
+python -m unittest test_pprk_final_round8 test_pprk_final_round7 test_pprk_final_round6 test_pprk_final_round5 test_pprk_final_round4 test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tmp/round8_card_evidence.py
+python tmp/round8_artifact_verification.py
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r8-final
+tmp/pprk-r8-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r8-final/CranePlan_Portable_3.0.1
+git diff --check
+git diff --cached --check
+```
+
+No subagents, merge, push or publication. Parent owns independent integration re-review.

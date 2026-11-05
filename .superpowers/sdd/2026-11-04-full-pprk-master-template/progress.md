@@ -230,3 +230,19 @@ Portable: `tmp/pprk-r7-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,680,39
 Additional manual numeric paraphrase self-review passed **16 negative metrics / four explicit positive controls**, including pressure/volume/thickness/speed/height and metric-specific ID labels (`tmp/hardening-r7-numeric-self-review.log`); no source edit needed.
 
 Report includes literal corpora, header/date/legacy grammar, self-review and status matrix. No subagents, merge, push or publication; parent owns independent integration re-review.
+
+## Final integration hardening — round 8
+
+Base `690628c4e87711ccb7beafc9e2683a091bc29f9f`; two Important findings, six new methods. Linked document dates now require complete format/calendar identity, retaining malformed raw candidate tails through clause splitting; signed date values cannot become label bindings. One terminal sentence period/comma is a delimiter. Explicit references accept natural alphabetic/hyphenated title words, adjectives and conjunctions before the marker, within the same clause; numeric components and punctuation stop the expanded path. The existing narrow known-title colon label remains supported. No persisted schema/migration or invented confirmation; all missing/sentinel/source/approval/normative gates remain.
+
+TDD: original core RED **4 / 12.872 s / 28 failures**, physical/public RED **6 / 334.181 s / 45 failures**; expanded paraphrase RED **2 / 12.616 s / 46 failures**, final pre-edit core RED **4 / 17.778 s / 48 failures**. Interim core **6 / 28.973 s / two trailing-double-dot failures** led to retaining the full malformed match, then GREEN **6/6 / 29.166 s**. New-module interim GREEN **6/6 / 169.628 s**. Extended compatibility **26 / 134.108 s / one old positive label failure** (`Протокол испытаний: №42`); restored its existing narrow label path, then final core/new/legacy/quality GREEN **10/10 / 46.229 s**. All final suites/artifacts start after this last source edit.
+
+Literal self-review corpus: **42 invalid dates / nine valid calendar/punctuation controls / 20 natural explicit titles / 13 clause-or-missing controls**. Public matrix: both reviewer date tails plus a negative prefix produce pending drafts; all four advanced statuses preserve old PDFs/project/protocol/revision atomically. Exact two natural titles and leap-valid date reach confirmed physical production. Verified normative fixture controls only an isolated data path, no shipped row/gate.
+
+R8_PENDING_FINAL_RESULTS
+
+Fresh evidence: **50 pages / 50 PNGs / six inspected contacts**, no new clipping/overlap, canonical assets/page map retained. Main PDF **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, min ink `0.008339601257019215`; six retained/inspected public-GUI cards at `tmp/round8-card-evidence`: three pending invalid-date drafts, two natural-title and one leap-date confirmed production controls, no clipping.
+
+Portable `tmp/pprk-r8-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,681,617 bytes**, SHA-256 `13474b98e77561dcb2cf696772b80dd344262c210c297cad0ad03ad5e45d7a37`. Own-runtime `-B` **8364 files / six assets / 50 GUI pages**, exit 0; strict CRC/inventory/offline/source/cache/secret checks passed. All **47 source/README/guide/registry payload files** match current bytes. Temporary 19-file library input moved after containment checks to `tmp/hardening-r8-final-library-input`; originals unchanged. Additional real save/load self-review passed **six literal cases**, retaining raw text/flags/project bytes/caller while deriving correct confirmation (`tmp/hardening-r8-artifact-verification.log`).
+
+Report includes the two resolutions, complete token/title grammar, interim failures, exact commands and status matrix. No subagents, merge, push or publication; parent owns independent integration re-review.

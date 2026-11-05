@@ -80,6 +80,8 @@ _DOCUMENT_TITLE_PATTERN = re.compile(
     r"(?:оснастки|стропа|стропов|испытаний|проверки|соответствия|качества|оборудования|тары|траверсы|захвата"
     + r"|грузозахватных|приспособлений|испытательный|технический|проверенн(?:ый|ая|ое|ые)"
     + r"|уточн[её]нн(?:ый|ая|ое|ые))" + _WORD_END, re.IGNORECASE)
+_DOCUMENT_TITLE_WORD_PATTERN = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*" + _WORD_END)
+_DOCUMENT_TITLE_SPACE_PATTERN = re.compile(r"[^\S\r\n]*")
 _DOCUMENT_HEADER_GAP = re.compile(r"[\s:=-]*")
 _DOCUMENT_REFERENCE_MARKER = re.compile(
     r"(?:#|рег(?:истрационный)?\s*#|(?:рег(?:истрационный)?\s*)?номер(?=\s|[:=#-]|\d)"
@@ -87,8 +89,11 @@ _DOCUMENT_REFERENCE_MARKER = re.compile(
 _DOCUMENT_CODE_PATTERN = re.compile(r"[A-Za-zА-Яа-яЁё0-9]+(?:[-/._][A-Za-zА-Яа-яЁё0-9]+)*(?![\w,/.-])")
 _DOCUMENT_CODE_GAP = re.compile(r"[\s:#=-]*")
 _DOCUMENT_DATE_PATTERN = re.compile(
-    r"(?:от|дата)(?=\s|[:=-]|\d)[\s:=-]*(?P<date>\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{1,2}-\d{1,2})(?!\d)",
+    _WORD_START + r"(?:от|дата)(?=\s|[:=]|\d)[\s:=]*"
+    + r"(?P<date>[^\s;:!?()\[\]{}]+?)[.,]?(?=$|\s|[;:!?()\[\]{}])",
     re.IGNORECASE)
+_DOCUMENT_DATE_VALUE_PATTERN = re.compile(r"(?:\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{1,2}-\d{1,2})")
+_RIGGING_CLAUSE_STOP_PATTERN = re.compile(r"[;!?\r\n]+|(?<!\d)[.,]|[.,](?!\d)")
 _LEGACY_DOCUMENT_IDENTITY = re.compile(
     r"\s*(?:(?:испытательный|технический)\s+)?(?:паспорт|акт|сертификат|протокол|свидетельство)\s+[1-9]\d*\s*",
     re.IGNORECASE)
@@ -118,9 +123,23 @@ def _rigging_clauses(value: str) -> tuple[str, ...]:
     """Keep decimal marks/dates intact, but never span sentence/clause stops."""
     # Number abbreviations are not sentence stops (No.42, инв. №123).
     value = re.sub(r"\b(no|n|инв|зав|рег|сер)\.", r"\1", value, flags=re.IGNORECASE)
-    value = re.sub(r"\s+-\s+", ":", value)
+    # A signed/malformed linked date is not a label followed by a date.
+    value = re.sub(_WORD_START + r"(?P<date>(?:от|дата)\s+)-\s+|\s+-\s+",
+                   lambda match: match[0] if match["date"] else ":", value, flags=re.IGNORECASE)
+    # Keep the complete candidate, including malformed punctuation tails. A
+    # generic sentence split must not turn date..99 into the valid date prefix.
+    date_spans = tuple((match.start("date"), match.end("date")
+                        if _DOCUMENT_DATE_VALUE_PATTERN.fullmatch(match["date"]) else match.end())
+                       for match in _DOCUMENT_DATE_PATTERN.finditer(value))
+    sentences, start = [], 0
+    for stop in _RIGGING_CLAUSE_STOP_PATTERN.finditer(value):
+        if any(left <= stop.start() < right for left, right in date_spans):
+            continue
+        sentences.append(value[start:stop.start()])
+        start = stop.end()
+    sentences.append(value[start:])
     clauses = []
-    for sentence in re.split(r"[;!?\r\n]+|(?<!\d)[.,]|[.,](?!\d)", value):
+    for sentence in sentences:
         fragments = sentence.split(":")
         current = fragments[0]
         for fragment in fragments[1:]:
@@ -157,6 +176,29 @@ def _sling_identity(clause: str) -> bool:
 def _document_identity(clause: str) -> bool:
     """A reference is attached to its heading, never borrowed from later prose."""
     for kind in _DOCUMENT_KIND_PATTERN.finditer(clause):
+        # Explicit references allow natural title words, without crossing a
+        # numeric component or clause punctuation to borrow a later marker.
+        number_cursor = _DOCUMENT_HEADER_GAP.match(clause, kind.end()).end()
+        while True:
+            marker_cursor = number_cursor
+            parenthetical = clause[marker_cursor:marker_cursor + 1] in ("(", "[")
+            if parenthetical:
+                marker_cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, marker_cursor + 1).end()
+            marker = _DOCUMENT_REFERENCE_MARKER.match(clause, marker_cursor)
+            if marker is not None:
+                start = _DOCUMENT_CODE_GAP.match(clause, marker.end()).end()
+                code = _DOCUMENT_CODE_PATTERN.match(clause, start)
+                if code and _concrete_identifier(code[0], labeled=True, document=True):
+                    return True
+                break
+            if parenthetical:
+                break
+            title_word = _DOCUMENT_TITLE_WORD_PATTERN.match(clause, number_cursor)
+            if title_word is None:
+                break
+            number_cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, title_word.end()).end()
+        # Dates retain their narrower document-heading grammar: an inspection
+        # date somewhere in prose is not necessarily the document's own date.
         cursor = kind.end()
         while True:
             cursor = _DOCUMENT_HEADER_GAP.match(clause, cursor).end()
@@ -167,6 +209,8 @@ def _document_identity(clause: str) -> bool:
         if clause[cursor:cursor + 1] in ("(", "["):
             cursor += 1
             cursor = _DOCUMENT_HEADER_GAP.match(clause, cursor).end()
+        # Retain the existing known-heading label forms, e.g. "Протокол
+        # испытаний: №42". New free title words cannot cross that separator.
         marker = _DOCUMENT_REFERENCE_MARKER.match(clause, cursor)
         if marker is not None:
             start = _DOCUMENT_CODE_GAP.match(clause, marker.end()).end()
@@ -174,7 +218,7 @@ def _document_identity(clause: str) -> bool:
             if code and _concrete_identifier(code[0], labeled=True, document=True):
                 return True
         dated = _DOCUMENT_DATE_PATTERN.match(clause, cursor)
-        if dated is not None:
+        if dated is not None and _DOCUMENT_DATE_VALUE_PATTERN.fullmatch(dated["date"]):
             text = dated["date"]
             parts = [int(part) for part in re.split(r"[.-]", text)]
             year, month, day = parts if "-" in text else (parts[2], parts[1], parts[0])
