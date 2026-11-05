@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import date as CalendarDate
 from enum import Enum
 import unicodedata
 import re
@@ -75,6 +76,22 @@ _QUALITY_COMMENT_PATTERN = re.compile(_WORD_START + r"(?:"
 _DOCUMENT_CASE = r"(?:а|у|ом|е|ы|ов|ам|ами|ах)?"
 _DOCUMENT_KIND = r"(?:(?:паспорт|акт|сертификат|протокол)" + _DOCUMENT_CASE + r"|свидетельств(?:о|а|у|ом|е|ам|ами|ах))"
 _DOCUMENT_KIND_PATTERN = re.compile(_WORD_START + _DOCUMENT_KIND + _WORD_END, re.IGNORECASE)
+_DOCUMENT_TITLE_PATTERN = re.compile(
+    r"(?:оснастки|стропа|стропов|испытаний|проверки|соответствия|качества|оборудования|тары|траверсы|захвата"
+    + r"|грузозахватных|приспособлений|испытательный|технический|проверенн(?:ый|ая|ое|ые)"
+    + r"|уточн[её]нн(?:ый|ая|ое|ые))" + _WORD_END, re.IGNORECASE)
+_DOCUMENT_HEADER_GAP = re.compile(r"[\s:=-]*")
+_DOCUMENT_REFERENCE_MARKER = re.compile(
+    r"(?:#|рег(?:истрационный)?\s*#|(?:рег(?:истрационный)?\s*)?номер(?=\s|[:=#-]|\d)"
+    + r"|(?:no|n|id)(?=\s|[:=#-]|\d)|шифр" + _WORD_END + ")", re.IGNORECASE)
+_DOCUMENT_CODE_PATTERN = re.compile(r"[A-Za-zА-Яа-яЁё0-9]+(?:[-/._][A-Za-zА-Яа-яЁё0-9]+)*(?![\w,/.-])")
+_DOCUMENT_CODE_GAP = re.compile(r"[\s:#=-]*")
+_DOCUMENT_DATE_PATTERN = re.compile(
+    r"(?:от|дата)(?=\s|[:=-]|\d)[\s:=-]*(?P<date>\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{1,2}-\d{1,2})(?!\d)",
+    re.IGNORECASE)
+_LEGACY_DOCUMENT_IDENTITY = re.compile(
+    r"\s*(?:(?:испытательный|технический)\s+)?(?:паспорт|акт|сертификат|протокол|свидетельство)\s+[1-9]\d*\s*",
+    re.IGNORECASE)
 _EVIDENCE_TARGET_PATTERN = re.compile(_WORD_START + r"(?:"
     + r"(?:схем|оснастк|строп|документ|ведомост|идентификатор|номер|тип|сведени|данн|подтверждени)[а-я]*"
     + "|" + _DOCUMENT_KIND + ")" + _WORD_END)
@@ -100,7 +117,7 @@ _TYPE_IDENTITY_PATTERN = re.compile(
 def _rigging_clauses(value: str) -> tuple[str, ...]:
     """Keep decimal marks/dates intact, but never span sentence/clause stops."""
     # Number abbreviations are not sentence stops (No.42, инв. №123).
-    value = re.sub(r"\b(no|инв|зав|рег|сер)\.", r"\1", value, flags=re.IGNORECASE)
+    value = re.sub(r"\b(no|n|инв|зав|рег|сер)\.", r"\1", value, flags=re.IGNORECASE)
     value = re.sub(r"\s+-\s+", ":", value)
     clauses = []
     for sentence in re.split(r"[;!?\r\n]+|(?<!\d)[.,]|[.,](?!\d)", value):
@@ -138,9 +155,35 @@ def _sling_identity(clause: str) -> bool:
 
 
 def _document_identity(clause: str) -> bool:
-    return any(_concrete_identifier(token[0], labeled=True, document=True)
-               for kind in _DOCUMENT_KIND_PATTERN.finditer(clause)
-               for token in _ID_TOKEN_PATTERN.finditer(clause, kind.end()))
+    """A reference is attached to its heading, never borrowed from later prose."""
+    for kind in _DOCUMENT_KIND_PATTERN.finditer(clause):
+        cursor = kind.end()
+        while True:
+            cursor = _DOCUMENT_HEADER_GAP.match(clause, cursor).end()
+            title = _DOCUMENT_TITLE_PATTERN.match(clause, cursor)
+            if title is None:
+                break
+            cursor = title.end()
+        if clause[cursor:cursor + 1] in ("(", "["):
+            cursor += 1
+            cursor = _DOCUMENT_HEADER_GAP.match(clause, cursor).end()
+        marker = _DOCUMENT_REFERENCE_MARKER.match(clause, cursor)
+        if marker is not None:
+            start = _DOCUMENT_CODE_GAP.match(clause, marker.end()).end()
+            code = _DOCUMENT_CODE_PATTERN.match(clause, start)
+            if code and _concrete_identifier(code[0], labeled=True, document=True):
+                return True
+        dated = _DOCUMENT_DATE_PATTERN.match(clause, cursor)
+        if dated is not None:
+            text = dated["date"]
+            parts = [int(part) for part in re.split(r"[.-]", text)]
+            year, month, day = parts if "-" in text else (parts[2], parts[1], parts[0])
+            try:
+                CalendarDate(year, month, day)
+            except ValueError:
+                continue
+            return True
+    return False
 
 
 def _type_identity(clause: str) -> bool:
@@ -195,7 +238,11 @@ def meaningful_evidence_text(value: object, *, field_id: str = "") -> bool:
         implicit_subject = identity_predicate(_ROLE_ABSENCE_PATTERN.sub(" ", clause))
         if essential == "нет" or _EVIDENCE_TARGET_PATTERN.search(semantic_clause) or implicit_subject:
             return False
-    return any(identity_predicate(clause) for clause in clauses)
+    return (any(identity_predicate(clause) for clause in clauses)
+            # Narrow compatibility for the real old heading format. It must
+            # lead the field, be complete, and contain no units or metric prose.
+            or bool(field_id == "rigging_evidence" and clauses
+                    and _LEGACY_DOCUMENT_IDENTITY.fullmatch(clauses[0])))
 
 
 @dataclass

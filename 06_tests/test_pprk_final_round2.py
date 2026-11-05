@@ -35,7 +35,7 @@ def ready(directory):
         load.rigging_branch_count = 4
         load.sling_identification = f"4СК-{index + 1}"
         load.rigging_capacity_kg = 2500
-        load.rigging_evidence = "Испытательный паспорт оснастки 123"
+        load.rigging_evidence = "Испытательный паспорт оснастки №123"
         load.rigging_verified = True
     project.pprk_release.issue_date = "2026-11-04"
     project.pprk_release.approvals = complete_approvals()

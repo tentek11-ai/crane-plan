@@ -344,3 +344,49 @@ Further author self-review reproduced implicit own-role absence (`Траверс
 The scope-final focused run exposed **three positive compatibility subtest failures** in round-5 `test_quality_scope_does_not_hide_an_independent_missing_reference` (`Дефектов — нет` in all three roles); that run and the active full run were interrupted and are not final verification. Standalone RED **2 tests / 8.686 s / six failures** reproduces the old/new positive cases (`tmp/hardening-r6-quality-dash-red.log`). Quality-word guard RED **1 / 3.287 s / four failures** proves malformed quality words must not erase a missing-equipment/document predicate (`tmp/hardening-r6-quality-word-red.log`). Whole quality terms with proper boundaries are now annotated once, case-preservingly, before clause segmentation; their stored/rendered text remains unchanged. This keeps `Дефектов — нет` bound to its subject and retains unsafe missing predicates. Expanded compatibility GREEN **19/19 / 95.293 s**, including every prior positive/negative core case and overflow (`tmp/hardening-r6-quality-compat-green.log`). The public production matrix includes a third control with dash-quality remarks in all three roles. Scope-final ZIP/evidence/runs are superseded; final quality-final suites/render/build/smoke start after this last source change.
 
 Quality-final retained card evidence: `tmp/round6-card-quality-evidence`, six public-GUI PDFs with full page-42 PNGs and `card-tables-contact.png` (`tmp/hardening-r6-card-quality-evidence.log`). All six tables inspected: three production cards (decimal/serial, uppercase protocol+colon remark, and dash-quality remarks in all three roles) retain exact identifying text and confirmation; absent passport, implicit absent equipment and quality-only sling drafts remain unconfirmed. No clipping/overlap; full PNGs retained. Generated after the last quality-annotation/whole-word source edit.
+
+## Integration re-review: round 7
+
+Base: `e4de994522c8dbbbbb687afbbd61ae5e14073bc6`. One Important finding: a numeric quality/engineering metric after a document noun incorrectly counted as that document's identity.
+
+The central document predicate now consumes a bounded document heading followed immediately by an explicit reference marker (`№`, number/`N`/`No`/`ID`, `шифр`, registered number) and its concrete code, or by `от`/`дата` and a valid calendar date. It never searches later prose for any convenient numeric token. Unknown heading words and metric names stop the parse. Decimal capacities cannot match a truncated integer code. Number abbreviations and full-width digits normalize without changing stored/displayed text. The narrow, complete first-clause legacy format `Испытательный паспорт 123` remains supported; units, qualifiers plus bare counts, plural counts and later numeric prose cannot use that exception. No schema/migration or invented user identifier is introduced. The old synthetic compound-heading fixtures now explicitly link their existing number with `№`; their original number and release assertions remain.
+
+Five new test methods cover 36 non-identities and 25 explicit/date/legacy controls, loaded legacy project immutability, real public-GUI physical preliminary/production cards and every advanced status. Exact reviewer strings `Паспорт: дефектов 0` and `Акт проверки (замечаний 0)`, plus a decimal capacity, produce unconfirmed preliminary cards and atomically reject REVIEW/COORDINATION/APPROVED/PRODUCTION while retaining every prior PDF/project/protocol/revision byte. All four requested positive document controls reach confirmed physical production with exact decimal sling mark/serial text. Only the isolated normative registry data path is controlled; no shipped registry row or release gate is changed.
+
+| Document evidence | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+|---|---|---|---|---|---|
+| Defect/remark count, mass/capacity/pages instead of reference | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Unlinked inspection date, invalid calendar date, unknown metric before a later number | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Explicit heading-bound document number/code or document date | eligible | eligible | eligible | eligible | eligible |
+| Complete direct legacy document-name + integer first clause | eligible | eligible | eligible | eligible | eligible |
+
+All other engineering/source/approval/regulatory gates continue to apply; checked boxes never fabricate documentary identity.
+
+TDD and author review:
+
+- Initial RED: **5 tests / 395.373 s / 54 assertion failures**, no fixture errors (`tmp/hardening-r7-red.log`), including actual public saves and falsely confirmed physical draft cards before the fix.
+- Core GREEN **7/7 / 25.131 s** (`tmp/hardening-r7-core-green.log`); role/grammar/overflow compatibility GREEN **22/22 / 114.615 s** (`tmp/hardening-r7-compat-green.log`). Full new-module GREEN **5/5 / 185.504 s** (`tmp/hardening-r7-green.log`) before the final registration abbreviation correction.
+- Registration self-review RED **1 / 5.107 s / one failure** (`Паспорт рег. №РП-42`, `tmp/hardening-r7-registration-red.log`). Explicit registered-number marker now binds numeric and alphabetic codes. Final core/older scope/overflow GREEN **10/10 / 36.855 s** (`tmp/hardening-r7-final-core-green.log`). All final suites/artifacts started after this source edit.
+- Additional numeric-metric self-review: **16 negative paraphrases rejected / four linked controls accepted**, exit 0 (`tmp/hardening-r7-numeric-self-review.log`), including pressure, volume, weight, thickness, speed, height and metric-specific number/ID labels. No further source edit was needed.
+- Final focused: **108/108 / 2104.564 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r7-focused-final.log`).
+- Final full: **501/501 / 2525.920 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r7-full-final.log`).
+- Compileall and staged/unstaged diff checks: **exit 0** (`tmp/hardening-r7-compile-final.log`), after the final source edit; no production source changed during final verification.
+- Main evidence: **50 fresh pages / 50 fresh PNGs / six inspected contact sheets**, no new clipping/overlap; physical page map/canonical images retained (`tmp/hardening-r7-evidence-final.log`). `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, byte-identical to the previously inspected geometry; minimum ink `0.008339601257019215`.
+- Retained public-GUI card evidence: **seven PDFs/full page-42 PNGs and one inspected table contact sheet** in `tmp/round7-card-evidence` (`tmp/hardening-r7-cards-evidence.log`): defect/remark/capacity drafts are pending, all four requested linked-reference production controls are confirmed with exact text; no clipping/overlap. The first auxiliary screenshot script incorrectly expected an unverified source value to be printed on a pending card; its assertion was corrected to the existing suppression behavior before rerunning. No production code/test gate changed for this auxiliary-script correction.
+- Portable build and own-runtime smoke: **exit 0 / 8364 files / six assets / 50 public-GUI pages**, strict archive/disk inventory, CRC, offline library and source/cache/secret exclusions passed (`tmp/hardening-r7-portable-final-smoke.log`). `tmp/pprk-r7-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,680,395 bytes**, SHA-256 `fed05571cf4e6436a9d319b770f24a29c872c43347f1d9ef9fa3a37d62548a36`. All **44 production Python modules + README + guide + shipped registry (47 files)** match current source bytes (`tmp/hardening-r7-artifact-verification.log`). Temporary 19-file library input moved to `tmp/hardening-r7-final-library-input` after absolute containment checks; original library/source unchanged. Own runtime invoked with `-B` from its first invocation; no inventory exemption.
+
+Exact final commands (from this worktree, primary Python `C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe`; `PYTHONPATH=05_src;06_tests`, UTF-8 output and isolated `tmp/test-temp`):
+
+```powershell
+python -m unittest test_pprk_final_round7 test_pprk_final_round6 test_pprk_final_round5 test_pprk_final_round4 test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tmp/round7_card_evidence.py
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r7-final
+tmp/pprk-r7-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r7-final/CranePlan_Portable_3.0.1
+git diff --check
+git diff --cached --check
+```
+
+No subagents, merge, push or publication. Parent owns independent integration re-review.
