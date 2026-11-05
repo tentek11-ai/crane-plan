@@ -82,6 +82,18 @@ _DOCUMENT_TITLE_PATTERN = re.compile(
     + r"|уточн[её]нн(?:ый|ая|ое|ые))" + _WORD_END, re.IGNORECASE)
 _DOCUMENT_TITLE_WORD_PATTERN = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*" + _WORD_END)
 _DOCUMENT_TITLE_SPACE_PATTERN = re.compile(r"[^\S\r\n]*")
+_DOCUMENT_TITLE_NOUNS = {
+    "genitive": frozenset(("оснастки", "стропа", "стропов", "испытания", "испытаний", "проверки",
+        "соответствия", "качества", "оборудования", "тары", "траверсы", "захвата", "приспособлений",
+        "приемки", "осмотра", "назначения", "приема", "передачи", "эксплуатации")),
+    "prepositional": frozenset(("проверке", "испытаниях", "осмотре", "приемке", "эксплуатации", "соответствии")),
+}
+_DOCUMENT_TITLE_ADJECTIVE_PATTERN = re.compile(
+    r"(?:(?:приемо|канатно|цепно|текстильно|контрольно)-)*(?:"
+    + r"испытательн|техническ|проверенн|уточненн|канатн|цепн|текстильн|контрольн|внеочередн"
+    + r"|очередн|повторн|визуальн|общ|безопасн|выполненн|периодическ|грузов|грузозахватн"
+    + r"|эксплуатационн|сдаточн|(?:одно|двух|трех|четырех|много)ветвев)"
+    + r"(?:ый|ий|ая|яя|ое|ее|ые|ие|ого|его|ой|ей|ому|ему|ым|им|ом|ем|ыми|ими|ых|их|ую|юю)")
 _DOCUMENT_HEADER_GAP = re.compile(r"[\s:=-]*")
 _DOCUMENT_REFERENCE_MARKER = re.compile(
     r"(?:#|рег(?:истрационный)?\s*#|(?:рег(?:истрационный)?\s*)?номер(?=\s|[:=#-]|\d)"
@@ -123,9 +135,6 @@ def _rigging_clauses(value: str) -> tuple[str, ...]:
     """Keep decimal marks/dates intact, but never span sentence/clause stops."""
     # Number abbreviations are not sentence stops (No.42, инв. №123).
     value = re.sub(r"\b(no|n|инв|зав|рег|сер)\.", r"\1", value, flags=re.IGNORECASE)
-    # A signed/malformed linked date is not a label followed by a date.
-    value = re.sub(_WORD_START + r"(?P<date>(?:от|дата)\s+)-\s+|\s+-\s+",
-                   lambda match: match[0] if match["date"] else ":", value, flags=re.IGNORECASE)
     # Keep the complete candidate, including malformed punctuation tails. A
     # generic sentence split must not turn date..99 into the valid date prefix.
     date_spans = tuple((match.start("date"), match.end("date")
@@ -140,15 +149,17 @@ def _rigging_clauses(value: str) -> tuple[str, ...]:
     sentences.append(value[start:])
     clauses = []
     for sentence in sentences:
-        fragments = sentence.split(":")
+        # Preserve a dash when binding an unnumbered label: allowing a title's
+        # optional colon must not also allow borrowing a number across a dash.
+        fragments = re.split(r"(:|[^\S\r\n]+-[^\S\r\n]+)", sentence)
         current = fragments[0]
-        for fragment in fragments[1:]:
+        for separator, fragment in zip(fragments[1::2], fragments[2::2]):
             label = (_EVIDENCE_TARGET_PATTERN.search(current.casefold().replace("ё", "е"))
                      or re.fullmatch(r"\s*(?:марка|бирка|no|инв)\s*", current, re.IGNORECASE))
             identified = any(_concrete_identifier(token[0], labeled=True, document=True)
                              for token in _ID_TOKEN_PATTERN.finditer(current))
             if label and not identified:
-                current += ":" + fragment  # Паспорт: №123, Марка: TR-ABC
+                current += separator + fragment  # Паспорт: №123, Марка — TR-ABC
             else:
                 clauses.append(current)
                 current = fragment
@@ -173,30 +184,83 @@ def _sling_identity(clause: str) -> bool:
                 and (match["number"] is None or _concrete_identifier(match["number"], labeled=True)))
 
 
+def _document_title_token(word: str, noun_case: str) -> str:
+    """Positive domain vocabulary and morphology, not a prose deny-list."""
+    normalized = word.casefold().replace("ё", "е")
+    if all(part in _DOCUMENT_TITLE_NOUNS[noun_case] for part in normalized.split("-")):
+        return "noun"
+    if _DOCUMENT_TITLE_ADJECTIVE_PATTERN.fullmatch(normalized):
+        return "adjective"
+    return ""
+
+
+def _document_reference_prefix(prefix: str) -> bool:
+    """Allow attributes and the existing 'По паспорту'/'Согласно протоколу'."""
+    words = prefix.casefold().replace("ё", "е").split()
+    if words and words[0] in ("по", "согласно"):
+        words = words[1:]
+    expecting_attribute = True
+    for word in words:
+        if word == "и" and not expecting_attribute:
+            expecting_attribute = True
+        elif _document_title_token(word, "genitive") == "adjective":
+            expecting_attribute = False
+        else:
+            return False
+    return not words or not expecting_attribute
+
+
+def _explicit_document_reference(clause: str, start: int) -> bool:
+    cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, start).end()
+    colon_used = clause[cursor:cursor + 1] == ":"
+    if colon_used:
+        cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, cursor + 1).end()
+    noun_case, noun_required = "genitive", False
+    seen_word, seen_nominal, expecting_word = False, False, False
+    while True:
+        marker_cursor = cursor
+        separator = clause[marker_cursor:marker_cursor + 1] == ":"
+        if separator:
+            if colon_used:
+                return False
+            marker_cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, marker_cursor + 1).end()
+        parenthetical = clause[marker_cursor:marker_cursor + 1] in ("(", "[")
+        if parenthetical:
+            marker_cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, marker_cursor + 1).end()
+        marker = _DOCUMENT_REFERENCE_MARKER.match(clause, marker_cursor)
+        if marker is not None:
+            code_start = _DOCUMENT_CODE_GAP.match(clause, marker.end()).end()
+            code = _DOCUMENT_CODE_PATTERN.match(clause, code_start)
+            return bool(not expecting_word and not noun_required and code
+                        and _concrete_identifier(code[0], labeled=True, document=True))
+        if separator or parenthetical:
+            return False
+        token = _DOCUMENT_TITLE_WORD_PATTERN.match(clause, cursor)
+        if token is None:
+            return False
+        word = token[0].casefold().replace("ё", "е")
+        if not seen_word and word in ("для", "о"):
+            noun_case = "prepositional" if word == "о" else "genitive"
+            noun_required, expecting_word = True, True
+        elif word == "и" and seen_nominal and not expecting_word:
+            expecting_word = True
+        else:
+            category = _document_title_token(word, noun_case)
+            if not category:
+                return False
+            if category == "noun":
+                noun_required = False
+            seen_nominal, expecting_word = True, False
+        seen_word = True
+        cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, token.end()).end()
+
+
 def _document_identity(clause: str) -> bool:
-    """A reference is attached to its heading, never borrowed from later prose."""
+    """A reference belongs to a nominal heading, never to relational prose."""
     for kind in _DOCUMENT_KIND_PATTERN.finditer(clause):
-        # Explicit references allow natural title words, without crossing a
-        # numeric component or clause punctuation to borrow a later marker.
-        number_cursor = _DOCUMENT_HEADER_GAP.match(clause, kind.end()).end()
-        while True:
-            marker_cursor = number_cursor
-            parenthetical = clause[marker_cursor:marker_cursor + 1] in ("(", "[")
-            if parenthetical:
-                marker_cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, marker_cursor + 1).end()
-            marker = _DOCUMENT_REFERENCE_MARKER.match(clause, marker_cursor)
-            if marker is not None:
-                start = _DOCUMENT_CODE_GAP.match(clause, marker.end()).end()
-                code = _DOCUMENT_CODE_PATTERN.match(clause, start)
-                if code and _concrete_identifier(code[0], labeled=True, document=True):
-                    return True
-                break
-            if parenthetical:
-                break
-            title_word = _DOCUMENT_TITLE_WORD_PATTERN.match(clause, number_cursor)
-            if title_word is None:
-                break
-            number_cursor = _DOCUMENT_TITLE_SPACE_PATTERN.match(clause, title_word.end()).end()
+        if (_document_reference_prefix(clause[:kind.start()])
+                and _explicit_document_reference(clause, kind.end())):
+            return True
         # Dates retain their narrower document-heading grammar: an inspection
         # date somewhere in prose is not necessarily the document's own date.
         cursor = kind.end()
@@ -209,14 +273,6 @@ def _document_identity(clause: str) -> bool:
         if clause[cursor:cursor + 1] in ("(", "["):
             cursor += 1
             cursor = _DOCUMENT_HEADER_GAP.match(clause, cursor).end()
-        # Retain the existing known-heading label forms, e.g. "Протокол
-        # испытаний: №42". New free title words cannot cross that separator.
-        marker = _DOCUMENT_REFERENCE_MARKER.match(clause, cursor)
-        if marker is not None:
-            start = _DOCUMENT_CODE_GAP.match(clause, marker.end()).end()
-            code = _DOCUMENT_CODE_PATTERN.match(clause, start)
-            if code and _concrete_identifier(code[0], labeled=True, document=True):
-                return True
         dated = _DOCUMENT_DATE_PATTERN.match(clause, cursor)
         if dated is not None and _DOCUMENT_DATE_VALUE_PATTERN.fullmatch(dated["date"]):
             text = dated["date"]

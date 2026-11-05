@@ -455,3 +455,54 @@ tmp/pprk-r8-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_f
 ```
 
 No subagents, merge, push or publication. Parent owns independent integration re-review.
+
+## Integration re-review: round 9
+
+Base `5635f19cfd0f43ec344f8be9d09ccec96d0b7833`. One Important finding: the explicit-reference title path accepted arbitrary prose and borrowed a page/test/application reference as the document's own identity.
+
+Plan before production edits:
+
+1. Reproduce exact reviewer strings, relational paraphrases, nominal title controls, malformed phrase grammar, saved legacy values, physical preliminary/production cards and all advanced atomic gates with real consumers.
+2. Replace arbitrary alphabetic words with an explainable positive nominal-token classifier: domain noun case forms, technical adjective families with standard case endings and hyphenated terms, conjunction `и`, and only the existing initial nominal `для`/`о` constructions with an actual noun head. Unknown words, finite verbs, relational/locative prepositions and incomplete phrases fail closed. Keep immediate explicit marker/code binding; use `Акт №42` as the documented fallback.
+3. Permit the explicitly requested optional colon before a marker. Preserve colon-versus-dash identity during existing label binding so this permission cannot cross a dash boundary. Move the prior round-8 colon negative to its newly authorized positive contract; preserve the dash negative and all other role/date/missing semantics.
+4. Freeze the source after core/public compatibility GREEN, then fresh focused/full suites, compile/diff checks, complete evidence/card render inspection, portable rebuild/own-runtime/payload checks, report/ledger and one completion commit. No further scope expansion, spawn, merge, push or publication.
+
+The explicit-reference path now uses a positive token classifier: a small case-specific domain noun vocabulary, technical adjective families with ordinary Russian case endings and hyphenated combining forms, conjunction `и`, and the existing initial `для`/`о` nominal constructions with a required noun head. It does not enumerate bad sentences. Unknown words, finite/relational predicates, locative/reference prepositions, incomplete conjunction/preposition phrases and page/test/application nouns fail closed. The marker must immediately follow the completed nominal title (optionally one colon or the existing parenthetical marker form). An attribute/approved introductory prefix check prevents jumping to a different document name inside a relational sentence; `По паспорту №123` and `Согласно протоколу №42` remain supported. Short `Акт №42` is the documented fallback for an unknown expanded title.
+
+Colon and dash are retained as different separators when an unnumbered label is bound. This is required by the explicitly permitted optional colon: treating every dash as a colon would incorrectly borrow a marker across a clause boundary. Existing labeled sling/type/quality behavior is retained; complete date-token rules are unchanged. The old round-8 `Акт проверки и испытаний: №42` negative moves to the positive corpus under the explicit round-9 requirement; its dash counterpart remains negative. No persisted schema/migration, fabricated identifier or trust-flag promotion is introduced.
+
+Six new methods exercise **29 relational/borrowed-reference negatives / 18 incomplete-or-punctuation negatives / 16 nominal controls plus all 21 current round-8 title controls**, real legacy load immutability, three pending physical draft cases with all four advanced atomic gates, and four confirmed physical production controls. The normative fixture controls only the existing isolated data path; no release gate or shipped regulatory row is patched.
+
+| Evidence condition | PRELIMINARY | REVIEW | COORDINATION | APPROVED | PRODUCTION |
+|---|---|---|---|---|---|
+| Relational prose / page, test or application reference | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Incomplete nominal phrase / crossed punctuation / missing document | unconfirmed draft | blocked | blocked | blocked | blocked |
+| Nominal title + own explicit marker/code, optional colon | eligible | eligible | eligible | eligible | eligible |
+| Short named document + own explicit marker/code | eligible | eligible | eligible | eligible | eligible |
+
+All other independent engineering/source/approval/normative requirements still apply. Original text and checked flags are retained and reevaluated fail closed.
+
+TDD: initial complete RED **6 / 447.729 s / 60 assertion failures**, no fixture errors (`tmp/hardening-r9-red.log`). Final initial core RED **4 / 19.279 s / 45 failures** (`tmp/hardening-r9-core-red.log`); owner-jump self-review RED **1 / 6.683 s / 29 failures**, including the three nested document-reference cases (`tmp/hardening-r9-owner-red.log`). Core/new/old date/marker/label compatibility GREEN **10/10 / 57.570 s / OK**, exit 0 (`tmp/hardening-r9-core-green.log`).
+
+Complete new module GREEN **6/6 / 207.542 s / OK**, exit 0 (`tmp/hardening-r9-module-green.log`). Extended role/date/label/quality/overflow compatibility GREEN **30/30 / 167.426 s / OK**, exit 0 (`tmp/hardening-r9-compat-green.log`). No production edit followed these results; all final runs/artifacts started from this frozen source.
+Final focused **120/120 / 2382.286 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r9-focused-final.log`). Final full **513/513 / 2665.248 s / OK**, exit 0, no failures/errors/skips (`tmp/hardening-r9-full-final.log`). Final compileall and staged/unstaged diff checks **exit 0** (`tmp/hardening-r9-compile-final.log`). No production edit after the frozen-source compatibility results; no final verification run was superseded.
+Evidence: **50 fresh pages / 50 PNGs / six inspected contact sheets**, no new clipping/overlap, canonical images and page map retained (`tmp/hardening-r9-evidence-final.log`). Main `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, minimum ink `0.008339601257019215`. Seven retained public-GUI PDFs/full page-42 PNGs and one inspected table contact in `tmp/round9-card-evidence`: exact two reviewer strings plus application reference pending; four nominal/colon production controls confirmed with exact text and no clipping (`tmp/hardening-r9-cards-evidence.log`).
+
+Portable rebuild: `tmp/pprk-r9-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,642,193 bytes**, SHA-256 `9c75d88d6d83c482e0df04bd84b29d4e4429616e0a00b92af7cf69e2a3a37688`. Own-runtime `-B` smoke **8364 files / six assets / 50 public-GUI pages**, exit 0, with strict CRC/inventory/offline/source/cache/secret checks (`tmp/hardening-r9-portable-final-smoke.log`). All **47 production Python/README/guide/registry files** match current source bytes. Temporary 19-file library input moved to `tmp/hardening-r9-final-library-input` after absolute containment checks; original library/source unchanged. Seven real save/load self-review cases retain raw text/checked flags/project JSON bytes/caller while deriving expected confirmation (`tmp/hardening-r9-artifact-verification.log`).
+
+Exact final commands (primary Python/UTF-8/worktree `TEMP`/`TMP` as above):
+
+```powershell
+python -m unittest test_pprk_final_round9 test_pprk_final_round8 test_pprk_final_round7 test_pprk_final_round6 test_pprk_final_round5 test_pprk_final_round4 test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
+python -m unittest discover -s 06_tests -v
+python -m compileall -q 05_src tools 06_tests
+python 06_tests/test_full_pprk_end_to_end.py --evidence
+python tmp/round9_card_evidence.py
+python tmp/round9_artifact_verification.py
+python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r9-final
+tmp/pprk-r9-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r9-final/CranePlan_Portable_3.0.1
+git diff --check
+git diff --cached --check
+```
+
+No spawn, merge, push or publication; parent owns independent integration re-review.
