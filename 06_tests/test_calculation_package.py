@@ -308,3 +308,66 @@ def test_load_and_status_fail_closed_on_malformed_canonical_types(tmp_path, sect
     forged = replace(package, **{section: tuple(bad_value)})
     assert package_status(forged, _project(), CalculationSettings(), "catalog-v1", "stage1-1.0") == "CORRUPT"
 
+
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (lambda snapshot, ranked: snapshot["vertical"].__setitem__("pit_bottom_m", "not-a-number"), "pit_bottom"),
+        (lambda snapshot, ranked: snapshot["tie_inputs"].__setitem__("tie_ins_possible", 1), "tie_ins_possible"),
+        (lambda snapshot, ranked: setattr(ranked.candidate.placements[0], "tie_in_stage_sections", [-1]), "tie"),
+        (lambda snapshot, ranked: setattr(ranked.candidate.placements[0], "tie_in_stage_sections", [4, 1]), "tie"),
+    ],
+)
+def test_build_rejects_invalid_engineering_value_types_and_tie_stages(tmp_path, mutate, match):
+    snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
+    ranked = _ranked()
+    mutate(snapshot, ranked)
+    sheet = tmp_path / "plan.pdf"
+    sheet.write_bytes(b"plan")
+    with pytest.raises(ValueError, match=match):
+        build_calculation_package(
+            snapshot, (ranked,), "variant-a",
+            ({"code": "CAPACITY", "status": "PASS"},), {"plan": sheet}, "stage1-1.0",
+        )
+
+
+@pytest.mark.parametrize("path_kind", ["absolute", "traversal", "digest-name"])
+def test_loader_rejects_sheet_paths_outside_strict_artifact_name(tmp_path, path_kind):
+    package, _, _ = _package(tmp_path)
+    target = tmp_path / "calculation" / "accepted-package.json"
+    save_calculation_package(target, package)
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    original = raw["sheets"][0]["path"]
+    artifact = target.parent / Path(original)
+    if path_kind == "absolute":
+        bad_path = str(artifact.resolve())
+    elif path_kind == "traversal":
+        bad_path = f"artifacts/../{original}"
+    else:
+        wrong = target.parent / "artifacts" / f"{'0' * 64}.pdf"
+        shutil.copy2(artifact, wrong)
+        bad_path = wrong.relative_to(target.parent).as_posix()
+    raw["sheets"][0]["path"] = bad_path
+    target.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="calculation package"):
+        load_calculation_package(target)
+
+
+def test_loader_rejects_symlinked_sheet_artifact(tmp_path):
+    package, _, _ = _package(tmp_path)
+    target = tmp_path / "calculation" / "accepted-package.json"
+    save_calculation_package(target, package)
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    artifact = target.parent / Path(raw["sheets"][0]["path"])
+    outside = tmp_path / "outside.pdf"
+    outside.write_bytes(artifact.read_bytes())
+    artifact.unlink()
+    try:
+        artifact.symlink_to(outside)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink creation unavailable: {exc}")
+
+    with pytest.raises(ValueError, match="calculation package"):
+        load_calculation_package(target)
+
