@@ -190,6 +190,8 @@ def test_stage1_recomputes_tie_geometry_and_blocks_mismatch():
     p.tie_in_stage_sections = [2]
     optimizer = CraneConfiguration(p.crane_id, p.model, 1, 60, 6000, 44.4, ((60, 1350),), 'passport')
     catalog = CatalogBundle((optimizer,), CATALOG, 'digest', (NORM,))
+    from crane_plan.models import LiftRoute, RouteWaypoint
+    scenario.routes = [LiftRoute('OP-W1-L1', (RouteWaypoint(-15, 0, 54.4, 'radial'), RouteWaypoint(25, 0, 54.4, 'radial')), 54.4, (), '')]
     result = verify_candidate(project, scenario, expand_stage1_operations(project), catalog)
     assert result.release_allowed, result.messages
     project.tie_length_m = 1

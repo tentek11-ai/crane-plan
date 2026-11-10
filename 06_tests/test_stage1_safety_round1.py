@@ -114,7 +114,10 @@ def pair_case():
 
 def test_pair_reports_measured_passport_clearance():
     from crane_plan.engine.verification import verify_solution
-    p,c,s=pair_case(); check=next(x for x in verify_solution(p,c,s).checks if x.code=='SECOND_CRANE_CONFLICT')
+    p,c,s=pair_case()
+    stage=replace(s.stages[0],placements=tuple(replace(item,jib_bottom_m=42.3) for item in s.stages[0].placements))
+    s=replace(s,stages=(stage,))
+    check=next(x for x in verify_solution(p,c,s).checks if x.code=='SECOND_CRANE_CONFLICT')
     assert check.passed
     assert 'horizontal=' in str(check.measured_value) and 'vertical=' in str(check.measured_value)
     assert 'tower' in str(check.limit) and 'jib' in str(check.limit)

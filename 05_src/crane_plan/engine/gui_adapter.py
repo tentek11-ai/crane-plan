@@ -335,7 +335,8 @@ def adapt_scenario_v21(
         placement_id = work_to_placement.get(work_number - 1)
         if placement_id is None:
             continue
-        exact_ids = {operation.id, request_legacy_ids.get(operation.id)}
+        digest_id = "OP-" + operation.id.rsplit("-", 1)[-1] if operation.id in request_work_indices else None
+        exact_ids = {operation.id, request_legacy_ids.get(operation.id), digest_id}
         exact = [route for route in scenario.routes if route.operation_id in exact_ids]
         generic = [route for route in scenario.routes
                    if route.operation_id.startswith(f"WP{work_number}:")
@@ -355,9 +356,17 @@ def adapt_scenario_v21(
         selected_waypoints = selected.waypoints
         transport_height = selected.transport_hook_height_m
         if requests is not None and source_id.startswith("storage-"):
-            first_leg = next((route for route in scenario.routes
-                              if route.operation_id == f"WP{work_number}:unloading->{source_id}"), None)
-            if first_leg is not None and first_leg.waypoints and selected.waypoints:
+            generic_id = f"WP{work_number}:unloading->{source_id}"
+            exact_feeder_ids = {f"{identifier}:unloading->{source_id}" for identifier in exact_ids if identifier}
+            exact_feeders = [route for route in scenario.routes if route.operation_id in exact_feeder_ids]
+            generic_feeders = [route for route in scenario.routes if route.operation_id == generic_id]
+            feeders = exact_feeders if exact_feeders else generic_feeders
+            if len(feeders) != 1:
+                code = "AMBIGUOUS_FEEDER_ROUTE" if feeders else "FEEDER_ROUTE_REQUIRED"
+                issues.append(AdapterIssue(code, f"Feeder route for operation {operation.id} is not unique."))
+                continue
+            first_leg = feeders[0]
+            if first_leg.waypoints and selected.waypoints:
                 end, start = first_leg.waypoints[-1], selected.waypoints[0]
                 if abs(end.x - start.x) <= EPS and abs(end.y - start.y) <= EPS:
                     selected_waypoints = first_leg.waypoints + selected.waypoints

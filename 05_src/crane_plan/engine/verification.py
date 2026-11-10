@@ -295,6 +295,33 @@ def verify_solution(
                                 if offset <= span + EPS:
                                     distances.append(max(0.0, hypot(target[0]-center[0], target[1]-center[1])-moving_config.jib_length_m))
                             clearances.append((min(distances), fixed_config.tower_width_m / 2))
+                load_jib_candidates = []
+                for moving, fixed, fixed_config in ((first, second, second_config), (second, first, first_config)):
+                    if fixed.jib_bottom_m is None:
+                        continue
+                    center = (moving.x_m, moving.y_m)
+                    for route in solution.operation_routes:
+                        if route.placement_id != moving.id or route.operation_id not in operations:
+                            continue
+                        operation = operations[route.operation_id]
+                        for start, end in zip(route.waypoints, route.waypoints[1:]):
+                            load_bottom = min(start.hook_height_m, end.hook_height_m) - operation.load.rigging_height_m - operation.load.height_m
+                            if not _vertical_conflict(load_bottom, operation.load.height_m, fixed.jib_bottom_m, fixed_config.jib_structural_height_m):
+                                continue
+                            start_point, end_point = (start.x_m, start.y_m), (end.x_m, end.y_m)
+                            start_angle = degrees(atan2(start.y_m-center[1], start.x_m-center[0])) % 360
+                            end_angle = degrees(atan2(end.y_m-center[1], end.x_m-center[0])) % 360
+                            clockwise = ((start_angle-end_angle) % 360) < ((end_angle-start_angle) % 360)
+                            for fixed_start, fixed_end in jib_segments(fixed):
+                                separation = (distance_arc_to_segment(center, hypot(start.x_m-center[0], start.y_m-center[1]),
+                                             start_angle, end_angle, clockwise, fixed_start, fixed_end)
+                                              if end.movement == "slew" else distance_segment_to_segment(start_point, end_point, fixed_start, fixed_end))
+                                envelope = max(operation.load.length_m, operation.load.width_m) / 2
+                                load_jib_candidates.append((separation, envelope, operation, moving, fixed_config))
+                if load_jib_candidates:
+                    separation, envelope, operation, moving, fixed_config = min(load_jib_candidates, key=lambda item: item[0] - item[1])
+                    record("PAIR_LOAD_JIB_CLEARANCE", separation > envelope + EPS, separation, envelope, "m",
+                           operation.id, f"{first.id}/{second.id}", operation.sources + operation.load.sources + (fixed_config.source,))
                 horizontal, tower_limit = min(clearances, key=lambda pair: pair[0]-pair[1]) if clearances else (float("inf"), 0.0)
                 vertical = (max(second.jib_bottom_m-(first.jib_bottom_m+first_config.jib_structural_height_m),
                                 first.jib_bottom_m-(second.jib_bottom_m+second_config.jib_structural_height_m))
@@ -383,7 +410,7 @@ def verify_solution(
             jib_valid = ((placement.jib_bottom_m is None and len(placements) == 1 and not project.site.restricted_zones)
                          or (placement.jib_bottom_m is not None and isfinite(placement.jib_bottom_m)
                              and placement.jib_bottom_m >= 0
-                             and placement.jib_bottom_m + config.jib_structural_height_m <= verified_height + EPS))
+                             and abs(placement.jib_bottom_m - (verified_height - config.jib_structural_height_m)) <= EPS))
             record("JIB_ELEVATION_SUPPORTED", jib_valid, placement.jib_bottom_m,
                    verified_height - config.jib_structural_height_m, "m", None, placement.id, config_sources)
             record(

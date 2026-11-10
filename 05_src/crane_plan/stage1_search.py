@@ -70,6 +70,16 @@ def verify_candidate(project: ProjectInput, scenario: ScenarioResult,
                                  run_id='STAGE1', created_at='1970-01-01T00:00:00Z',
                                  operations=operations, normative_sources=catalog.normative_sources)
     issues = []
+    route_evidence = {}
+    if result.protocol is not None and result.protocol.solution is not None:
+        routed = {(route.operation_id, route.placement_id) for route in result.protocol.solution.operation_routes if len(route.waypoints) >= 2}
+        for stage in result.protocol.solution.stages:
+            for assignment in stage.assignments:
+                if (assignment.operation_id, assignment.placement_id) not in routed:
+                    message = f"STAGE1_ROUTE_REQUIRED: operation {assignment.operation_id}, crane {assignment.placement_id}"
+                    operation = next(item for item in result.protocol.project.operations if item.id == assignment.operation_id)
+                    route_evidence[message] = (assignment.operation_id, assignment.placement_id, operation.sources + operation.load.sources)
+                    issues.append((0, message))
     if not catalog.normative_sources or any(not _source_complete(source, SourceKind.NORMATIVE) for source in catalog.normative_sources):
         issues.append((0, 'RULE_SOURCE_UNVERIFIED: complete normative evidence required'))
     validations = []
@@ -129,8 +139,12 @@ def verify_candidate(project: ProjectInput, scenario: ScenarioResult,
         if engine is not None and engine.verification is not None and protocol is not None:
             source = SourceLocator(SourceKind.PROJECT, project.name or 'PROJECT', 'tie geometry and schedule')
             checks = tuple(VerificationCheck(
-                message.split(':', 1)[0], False, message, 'verified tie plan', '', None,
-                f'SCENARIO-1-CRANE-{index}' if index else None, (source,) + tuple(config.source for config in protocol.catalog), review_required=True,
+                message.split(':', 1)[0], False, message,
+                'complete normative evidence' if message.startswith('RULE_SOURCE_UNVERIFIED') else ('explicit operation route' if message.startswith('STAGE1_ROUTE_REQUIRED') else 'verified tie plan'),
+                '', route_evidence[message][0] if message in route_evidence else None,
+                route_evidence[message][1] if message in route_evidence else (f'SCENARIO-1-CRANE-{index}' if index else None),
+                catalog.normative_sources if message.startswith('RULE_SOURCE_UNVERIFIED') else (route_evidence[message][2] if message in route_evidence else (source,)) + tuple(config.source for config in protocol.catalog),
+                review_required=True,
             ) for index, message in issues)
             valid_checks = tuple(VerificationCheck(
                 'TIE_PLAN_VERIFIED', True,
