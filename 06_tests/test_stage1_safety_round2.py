@@ -82,7 +82,7 @@ def test_unsafe_exact_feeder_cannot_be_hidden_by_safe_generic(reverse):
     p,s,c=prepare()
     generic=route('WP1:unloading->storage-1',(-15,0),(-5,0),25)
     exact=route('OP-W1-L1:unloading->storage-1',(-15,0),(-5,0),50)
-    s.routes=([generic,exact] if reverse else [exact,generic])+[route('WP1:storage-1->work-1',(-5,0),(25,0),25)]
+    s.routes=([generic,exact] if reverse else [exact,generic])+[route('WP1:storage-1->work-1',(-5,0),(25,0),50)]
     result=verify_candidate(p,s,expand_stage1_operations(p),c)
     assert not result.release_allowed
     assert not next(x for x in result.protocol.verification.checks if x.code=='ROUTE_EXACT_CLEAR').passed
@@ -95,3 +95,47 @@ def test_missing_stage1_route_protocol_identifies_operation_and_crane():
     assert check.operation_id == result.protocol.project.operations[0].id
     assert check.crane_id == 'SCENARIO-1-CRANE-1'
     assert req.source_locator in check.sources
+
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('failure', ['short', 'xy_gap', 'height_gap'])
+def test_exact_feeder_must_form_continuous_two_leg_route(reverse, failure):
+    p,s,c=prepare()
+    generic=route('WP1:unloading->storage-1',(-15,0),(-15,0),25)
+    if failure == 'short':
+        feeder=LiftRoute('OP-W1-L1:unloading->storage-1',(RouteWaypoint(-15,0,25,'radial'),),25,(),'')
+    elif failure == 'xy_gap':
+        feeder=route('OP-W1-L1:unloading->storage-1',(-15,0),(-14,0),50)
+    else:
+        feeder=LiftRoute('OP-W1-L1:unloading->storage-1',(RouteWaypoint(-15,0,25,'radial'),RouteWaypoint(-15,0,25.5,'radial')),25.5,(),'')
+    terminal=route('WP1:storage-1->work-1',(-15,0),(25,0),25)
+    s.routes=([generic,feeder] if reverse else [feeder,generic])+[terminal]
+    result=verify_candidate(p,s,expand_stage1_operations(p),c)
+    assert not result.release_allowed
+    assert any('FEEDER_ROUTE_INVALID' in message for message in result.messages)
+    assert not result.protocol.solution.operation_routes
+
+
+@pytest.mark.parametrize('reverse',[False, True])
+@pytest.mark.parametrize('height, passed', [(25,True),(50,False)])
+def test_connected_exact_feeder_is_joined_and_verified(reverse, height, passed):
+    p,s,c=prepare()
+    generic=route('WP1:unloading->storage-1',(-15,0),(-15,0),25)
+    feeder=route('OP-W1-L1:unloading->storage-1',(-15,0),(-15,0),height)
+    terminal=route('WP1:storage-1->work-1',(-15,0),(25,0),height)
+    s.routes=([generic,feeder] if reverse else [feeder,generic])+[terminal]
+    result=verify_candidate(p,s,expand_stage1_operations(p),c)
+    assert len(result.protocol.solution.operation_routes[0].waypoints)==4
+    assert result.release_allowed == passed
+    check=next(check for check in result.protocol.verification.checks if check.code=='ROUTE_EXACT_CLEAR')
+    assert check.passed == passed
+
+@pytest.mark.parametrize('gap, allowed', [(0.5, True), (0.501, False)])
+def test_feeder_join_uses_project_route_tolerance(gap, allowed):
+    p,s,c=prepare()
+    feeder=route('OP-W1-L1:unloading->storage-1',(-15,0),(-15+gap,0),25)
+    terminal=route('WP1:storage-1->work-1',(-15,0),(25,0),25)
+    s.routes=[feeder,terminal]
+    result=verify_candidate(p,s,expand_stage1_operations(p),c)
+    assert result.release_allowed == allowed
+    if not allowed:
+        assert any('FEEDER_ROUTE_INVALID' in message for message in result.messages)

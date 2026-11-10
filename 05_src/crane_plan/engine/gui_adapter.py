@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import ceil
+from math import ceil, hypot
 import re
 
 from crane_plan.geometry import point_in_polygon, polygon_centroid
@@ -366,12 +366,17 @@ def adapt_scenario_v21(
                 issues.append(AdapterIssue(code, f"Feeder route for operation {operation.id} is not unique."))
                 continue
             first_leg = feeders[0]
-            if first_leg.waypoints and selected.waypoints:
-                end, start = first_leg.waypoints[-1], selected.waypoints[0]
-                if abs(end.x - start.x) <= EPS and abs(end.y - start.y) <= EPS:
-                    selected_waypoints = first_leg.waypoints + selected.waypoints
-                    transport_height = max(transport_height, first_leg.transport_hook_height_m)
-                    source_id = "unloading"
+            if len(first_leg.waypoints) < 2 or len(selected.waypoints) < 2:
+                issues.append(AdapterIssue("FEEDER_ROUTE_INVALID", f"Route legs for operation {operation.id} need at least two waypoints."))
+                continue
+            end, start = first_leg.waypoints[-1], selected.waypoints[0]
+            tolerance = max(project.route_radius_step_m, 0.05) + EPS
+            if hypot(end.x - start.x, end.y - start.y) > tolerance or abs(end.hook_height_m - start.hook_height_m) > EPS:
+                issues.append(AdapterIssue("FEEDER_ROUTE_INVALID", f"Route legs for operation {operation.id} are not continuous."))
+                continue
+            selected_waypoints = first_leg.waypoints + selected.waypoints
+            transport_height = max(transport_height, first_leg.transport_hook_height_m)
+            source_id = "unloading"
         operation_routes.append(
             OperationRouteV3(
                 operation.id,
