@@ -472,7 +472,7 @@ def _with_tie_in_plan(placement: Placement, config: CraneConfiguration, project:
 
 
 def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguration], step_m: float,
-                          candidate_points=None, passport_dimensions=None, checkpoint=None) -> list[tuple[Placement, list[str], set[int], set[int]]]:
+                          candidate_points=None, passport_dimensions=None, checkpoint=None, on_evaluated=None) -> list[tuple[Placement, list[str], set[int], set[int]]]:
     result: list[tuple[Placement, list[str], set[int], set[int]]] = []
     contour = _sample_building_contour(project.site.building)
     points = candidate_grid(project.site.boundary, step_m) if candidate_points is None else candidate_points
@@ -481,6 +481,8 @@ def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguratio
         if checkpoint is not None and checkpoint():
             break
         for config in configs:
+            if on_evaluated is not None:
+                on_evaluated()
             tower_width, jib_height = dimensions.get(
                 config.id, (TOWER_PROTECTION_RADIUS_M * 2.0, JIB_STRUCTURAL_HEIGHT_M)
             )
@@ -523,6 +525,33 @@ def _compress_candidates(candidates):
             if len(chosen)>=12: break
         result.extend(chosen)
     return result
+
+
+def _pair_frontier(candidates, limit: int = 64):
+    """Small deterministic spatially diverse frontier for quadratic pairing."""
+    groups = {}
+    for item in _compress_candidates(candidates):
+        placement = item[0]
+        groups.setdefault((placement.crane_id, tuple(placement.assigned_work_points)), []).append(item)
+    chosen = []
+    orders = (
+        lambda item: item[0].x,
+        lambda item: -item[0].x,
+        lambda item: item[0].y,
+        lambda item: -item[0].y,
+        lambda item: item[0].max_radius_m,
+    )
+    for key in sorted(groups):
+        items = groups[key]
+        for order in orders:
+            item = min(items, key=order)
+            if item not in chosen:
+                chosen.append(item)
+    chosen.sort(key=lambda item: (
+        -(len(item[0].assigned_work_points) + len(item[2]) + len(item[3])),
+        item[0].crane_id, item[0].x, item[0].y,
+    ))
+    return chosen[:limit]
 
 
 def _minimal_covering_sector(origin: Point, targets: list[Point], padding_deg: float = 10.0) -> tuple[float, float]:
@@ -749,7 +778,13 @@ def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration
 
 
 def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_variants: int = 3, step_m: float = 2.0,
-             *, candidate_points=None, passport_dimensions=None, checkpoint=None) -> list[ScenarioResult]:
+             *, candidate_points=None, passport_dimensions=None, checkpoint=None, progress=None) -> list[ScenarioResult]:
+    evaluated = 0
+    def notify(phase: str) -> None:
+        nonlocal evaluated
+        evaluated += 1
+        if progress is not None:
+            progress(phase, evaluated)
     geometry_issues=validate_polygon(project.site.boundary,"Граница площадки")+validate_polygon(project.site.building,"Контур здания")
     for zone in project.site.restricted_zones: geometry_issues+=validate_zone(zone)
     if geometry_issues:
@@ -780,7 +815,8 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
     ec_b_configs=[config for config in configs if "EC-B" in config.model]
     if ec_b_configs:
         configs=ec_b_configs
-    candidates = _candidate_placements(project, configs, step_m, candidate_points, passport_dimensions, checkpoint)
+    candidates = _candidate_placements(project, configs, step_m, candidate_points, passport_dimensions, checkpoint,
+                                       lambda: notify("placement"))
     candidate_models={placement.crane_id for placement,_,_,_ in candidates}
     all_points = set(range(len(project.work_points)))
     contour = _sample_building_contour(project.site.building)
@@ -834,11 +870,16 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                     routes=planned.routes,
                 ))
 
-    if len(scenarios) < max_variants or project.priority == "speed":
-        best_candidates = sorted(_compress_candidates(candidates), key=lambda item: (-(len(item[0].assigned_work_points) + len(item[2]) + len(item[3])), item[0].crane_id))
+    # A full one-crane result set must never suppress the required two-crane
+    # alternative search. The pair loop has its own deterministic bound.
+    if True:
+        # Pairing all grid placements is quadratic. Keep a deterministic,
+        # coverage-first frontier large enough for engineering diversity.
+        best_candidates = _pair_frontier(candidates)
         pair_checks = 0
         pair_limit = 5_000_000
         for (a, wa, ca, la), (b, wb, cb, lb) in combinations(best_candidates, 2):
+            notify("pair")
             if checkpoint is not None and checkpoint():
                 break
             pair_checks += 1
@@ -922,15 +963,17 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                           + ((scenario.joint_plan.overlap_area_m2 / 1000.0 + 20.0 / max(scenario.joint_plan.axis_distance_m,5.0)) if scenario.joint_plan else 0.0))
     scenarios.sort(key=lambda s: s.score if s.score is not None else float("inf"))
 
-    unique: list[ScenarioResult] = []
+    unique_pool: list[ScenarioResult] = []
     seen = set()
     for scenario in scenarios:
         key = tuple((p.crane_id, round(p.x, 1), round(p.y, 1)) for p in scenario.placements)
         if key not in seen:
             seen.add(key)
-            unique.append(scenario)
-        if len(unique) >= max_variants:
-            break
+            unique_pool.append(scenario)
+    unique = unique_pool[:max_variants]
+    best_pair = next((scenario for scenario in unique_pool if len(scenario.placements) == 2), None)
+    if best_pair is not None and unique and not any(len(scenario.placements) == 2 for scenario in unique):
+        unique[-1] = best_pair
     reserve = next((config for config in configs if config.model.startswith("130 EC-B 8")), None)
     if reserve:
         for scenario in unique:

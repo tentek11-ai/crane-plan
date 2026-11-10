@@ -320,7 +320,16 @@ def adapt_scenario_v21(
     for operation in operations:
         match = re.match(r"OP-W(\d+)-L\d+", operation.id)
         work_index = request_work_indices.get(operation.id, int(match.group(1)) - 1 if match else -1)
-        placement_id = work_to_placement.get(work_index)
+        legacy_operation_id = request_legacy_ids.get(operation.id, operation.id)
+        fixed_slot = scenario.operation_assignment_slots.get(legacy_operation_id)
+        placement_id = (
+            placement_rows[fixed_slot - 1].id
+            if fixed_slot is not None and 1 <= fixed_slot <= len(placement_rows)
+            else work_to_placement.get(work_index)
+        )
+        if fixed_slot is not None and not 1 <= fixed_slot <= len(placement_rows):
+            issues.append(AdapterIssue("OPERATION_ASSIGNMENT_INVALID", f"Operation {legacy_operation_id} has invalid crane slot {fixed_slot}."))
+            continue
         if placement_id is None:
             issues.append(AdapterIssue("WORK_POINT_NOT_ASSIGNED", f"Точка подачи {work_index + 1} не назначена ни одному крану."))
             continue
@@ -332,7 +341,13 @@ def adapt_scenario_v21(
         if not match and operation.id not in request_work_indices:
             continue
         work_number = request_work_indices[operation.id] + 1 if operation.id in request_work_indices else int(match.group(1))
-        placement_id = work_to_placement.get(work_number - 1)
+        legacy_operation_id = request_legacy_ids.get(operation.id, operation.id)
+        fixed_slot = scenario.operation_assignment_slots.get(legacy_operation_id)
+        placement_id = (
+            placement_rows[fixed_slot - 1].id
+            if fixed_slot is not None and 1 <= fixed_slot <= len(placement_rows)
+            else work_to_placement.get(work_number - 1)
+        )
         if placement_id is None:
             continue
         digest_id = "OP-" + operation.id.rsplit("-", 1)[-1] if operation.id in request_work_indices else None

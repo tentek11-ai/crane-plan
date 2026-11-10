@@ -413,6 +413,8 @@ class ScenarioResult:
     selection_audit: list[str] = field(default_factory=list)
     routes: list[LiftRoute] = field(default_factory=list)
     route_failures: list[RouteFailure] = field(default_factory=list)
+    # Explicit Stage 1 operation ownership: legacy operation ID -> one-based crane slot.
+    operation_assignment_slots: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return _plain_value(asdict(self))

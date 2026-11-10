@@ -57,6 +57,23 @@ def make_scenario(*, jib: float = 60, crane_id: str = "LIEBHERR-130-ECB-6-60") -
 
 
 class GuiAdapterTests(unittest.TestCase):
+    def test_operation_level_assignment_can_split_two_loads_at_one_point(self):
+        project = make_project()
+        project.loads.append(Load("Пакет", 800, 100, 1, 1, 1, lifts=4))
+        project.work_points[0].critical_load_indices = [0, 1]
+        scenario = make_scenario()
+        scenario.placements.append(Placement(
+            "LIEBHERR-130-ECB-6-60", "130 EC-B 6", 0, 15, [], 25, 25, 60,
+            max_free_standing_height_m=44.4, accepted_crane_height_m=44.4,
+        ))
+        scenario.operation_assignment_slots = {"OP-W1-L1": 1, "OP-W1-L2": 2}
+
+        adapted = adapt_scenario_v21(project, scenario, CATALOG, scenario_index=0)
+
+        assignments = {item.operation_id: item.placement_id for item in adapted.solution.stages[0].assignments}
+        self.assertEqual(assignments["OP-W1-L1"], "SCENARIO-1-CRANE-1")
+        self.assertEqual(assignments["OP-W1-L2"], "SCENARIO-1-CRANE-2")
+
     def test_adapts_verified_single_crane_scenario(self):
         adapted = adapt_scenario_v21(make_project(), make_scenario(), CATALOG, scenario_index=0)
 

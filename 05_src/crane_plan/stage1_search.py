@@ -19,29 +19,34 @@ from .models import ProjectInput, ScenarioResult
 from .optimizer import optimize
 
 
-def _run_optimizer_batch(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint):
+def _run_optimizer_batch(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
     return optimize(project, list(configs), max_variants=max_variants, step_m=step_m,
                     candidate_points=candidate_points, passport_dimensions=passport_dimensions,
-                    checkpoint=checkpoint)
+                    checkpoint=checkpoint, progress=progress)
 
 
 def _candidate_key(candidate: ScenarioResult) -> tuple:
-    return tuple((p.crane_id, round(p.x, 6), round(p.y, 6), round(p.jib_length_m, 6),
-                  round(p.accepted_crane_height_m, 6), tuple(p.tie_in_levels_m)) for p in candidate.placements)
+    return (tuple((p.crane_id, round(p.x, 6), round(p.y, 6), round(p.jib_length_m, 6),
+                  round(p.accepted_crane_height_m, 6), tuple(p.tie_in_levels_m)) for p in candidate.placements),
+            tuple(sorted(candidate.operation_assignment_slots.items())))
 
 
-def _assignment_matches(project: ProjectInput, candidate: ScenarioResult,
-                        assignments: tuple[tuple[int, int, int], ...]) -> bool:
+def _with_fixed_assignments(project: ProjectInput, candidate: ScenarioResult,
+                            assignments: tuple[tuple[int, int, int], ...]) -> ScenarioResult | None:
+    operation_slots = dict(candidate.operation_assignment_slots)
     for point_index, load_index, crane_slot in assignments:
         if not (0 <= point_index < len(project.work_points) and 0 <= load_index < len(project.loads)):
-            return False
+            return None
         if load_index not in project.work_points[point_index].assigned_load_indices():
-            return False
+            return None
         if not (1 <= crane_slot <= len(candidate.placements)):
-            return False
-        if point_index not in candidate.placements[crane_slot - 1].assigned_work_points:
-            return False
-    return True
+            return None
+        operation_id = f"OP-W{point_index + 1}-L{load_index + 1}"
+        existing = operation_slots.get(operation_id)
+        if existing is not None and existing != crane_slot:
+            return None
+        operation_slots[operation_id] = crane_slot
+    return replace(candidate, operation_assignment_slots=operation_slots)
 
 
 def _passport_jibs_match(candidate: ScenarioResult, catalog: CatalogBundle, step_m: float) -> bool:
@@ -120,7 +125,8 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
             if not _passport_jibs_match(candidate, catalog, settings.jib_step_m):
                 emit(phase, current)
                 continue
-            if not _assignment_matches(search_project, candidate, settings.fixed_assignments):
+            candidate = _with_fixed_assignments(search_project, candidate, settings.fixed_assignments)
+            if candidate is None:
                 emit(phase, current)
                 continue
             verification = verify_candidate(search_project, candidate, operations, catalog)
@@ -129,10 +135,16 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
             emit(phase, current)
         return None
 
+    global_base = checked
+    def global_progress(phase: str, local_checked: int) -> None:
+        nonlocal checked
+        checked = max(checked, global_base + local_checked)
+        emit(f"global-{phase}", elapsed())
     global_batch = _run_optimizer_batch(
         search_project, catalog.optimizer, max_variants=64, step_m=settings.grid_step_m,
         candidate_points=None, passport_dimensions=passport_dimensions,
         checkpoint=lambda: stop_status(elapsed()) is not None,
+        progress=global_progress,
     )
     stopped = consume(global_batch, "global")
     if stopped is not None:
@@ -140,10 +152,16 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
 
     points = _local_points(tuple(accepted.values()), settings.grid_step_m, settings.local_step_m)
     if points:
+        local_base = checked
+        def local_progress(phase: str, local_checked: int) -> None:
+            nonlocal checked
+            checked = max(checked, local_base + local_checked)
+            emit(f"local-{phase}", elapsed())
         local_batch = _run_optimizer_batch(
             search_project, catalog.optimizer, max_variants=64, step_m=settings.local_step_m,
             candidate_points=points, passport_dimensions=passport_dimensions,
             checkpoint=lambda: stop_status(elapsed()) is not None,
+            progress=local_progress,
         )
         stopped = consume(local_batch, "local")
         if stopped is not None:

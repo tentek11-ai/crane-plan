@@ -57,7 +57,7 @@ def scenario(x: float, *, cranes: int = 1, jib: float = 15, assigned: bool = Tru
 
 def install_batches(monkeypatch, batches):
     calls = []
-    def run(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint):
+    def run(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
         calls.append((step_m, candidate_points, passport_dimensions))
         return list(batches[len(calls) - 1])
     monkeypatch.setattr(search_module, "_run_optimizer_batch", run)
@@ -68,7 +68,7 @@ def install_batches(monkeypatch, batches):
 def test_search_uses_settings_priority_without_mutating_project(monkeypatch):
     original = project()
     seen = []
-    def run(candidate_project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint):
+    def run(candidate_project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
         seen.append(candidate_project.priority)
         return []
     monkeypatch.setattr(search_module, "_run_optimizer_batch", run)
@@ -81,7 +81,7 @@ def test_search_uses_settings_priority_without_mutating_project(monkeypatch):
 
 def test_cancel_callback_is_forwarded_into_the_optimizer_batch(monkeypatch):
     observed = []
-    def run(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint):
+    def run(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
         observed.append(checkpoint())
         return []
     monkeypatch.setattr(search_module, "_run_optimizer_batch", run)
@@ -140,12 +140,46 @@ def test_progress_is_monotonic_and_fixed_assignment_is_honoured(monkeypatch):
         progress=progress.append,
     )
 
-    assert len(result.candidates) == 1
-    assert result.candidates[0].placements[0].assigned_work_points == [0]
+    assert len(result.candidates) == 2
+    assert all(item.operation_assignment_slots["OP-W1-L1"] == 1 for item in result.candidates)
     assert [(item.checked, item.feasible) for item in progress] == sorted(
         (item.checked, item.feasible) for item in progress
     )
     assert {item.phase for item in progress} >= {"global", "local", "complete"}
+
+
+def test_fixed_assignments_bind_two_load_operations_at_one_point_to_different_cranes(monkeypatch):
+    p = project()
+    p.loads.append(replace(p.loads[0], name="Load 2"))
+    p.work_points[0].critical_load_indices = [0, 1]
+    candidate = scenario(0, cranes=2)
+    install_batches(monkeypatch, ((candidate,), ()))
+    seen = []
+    def verify(project, mapped, operations, catalog):
+        seen.append(dict(mapped.operation_assignment_slots))
+        return SimpleNamespace(release_allowed=mapped.operation_assignment_slots == {"OP-W1-L1": 1, "OP-W1-L2": 2})
+    monkeypatch.setattr(search_module, "verify_candidate", verify)
+
+    result = search_candidates(
+        p, bundle(), CalculationSettings(fixed_assignments=((0, 0, 1), (0, 1, 2))),
+    )
+
+    assert seen == [{"OP-W1-L1": 1, "OP-W1-L2": 2}]
+    assert len(result.candidates) == 1
+    assert result.candidates[0].operation_assignment_slots["OP-W1-L2"] == 2
+
+
+def test_real_optimizer_reports_active_progress_and_honours_cancel_before_return():
+    events: list[SearchProgress] = []
+    result = search_candidates(
+        project(), bundle(), CalculationSettings(grid_step_m=2.0),
+        progress=events.append,
+        cancelled=lambda: bool(events),
+    )
+    assert result.status is SearchStatus.CANCELLED
+    assert events
+    assert events[0].phase == "global-placement"
+    assert events[0].checked > 0
 
 
 @pytest.mark.parametrize("mode, expected", [("cancel", SearchStatus.CANCELLED), ("timeout", SearchStatus.TIME_LIMITED)])
@@ -197,3 +231,27 @@ def test_joint_candidate_uses_passport_tower_and_jib_dimensions():
     assert result.joint_plan.tower_protection_radius_m == pytest.approx(0.9)
     assert result.joint_plan.combined_tower_envelope_m == pytest.approx(1.8)
     assert result.joint_plan.vertical_separation_m == pytest.approx(3.1)
+
+
+def test_balanced_optimizer_always_evaluates_pairs_and_reserves_a_pair_when_singles_fill_cap():
+    p = ProjectInput(
+        "Many", "Moscow", 2026, "", "", 0, 20,
+        SiteInput(
+            [(-35, -35), (35, -35), (35, 35), (-35, 35)],
+            [(-8, -4), (8, -4), (8, 4), (-8, 4)],
+            min_crane_to_building_m=1, max_crane_to_building_m=20,
+        ),
+        [Load("Load", 500, 50, 1, 1, 1)],
+        [WorkPoint(0, 0, 20, 0)],
+        protective_screen_possible=True,
+        priority="balanced",
+    )
+    cranes = [CraneConfiguration(f"many-{index}", f"Test tower crane {index}", index, 45, 6000, 60,
+                                 ((0, 6000), (45, 2000)), "passport") for index in range(3)]
+    events = []
+
+    result = optimize(p, cranes, max_variants=64, step_m=2, progress=lambda phase, checked: events.append((phase, checked)))
+
+    assert any(phase == "pair" for phase, _ in events)
+    assert len(result) == 64
+    assert any(len(item.placements) == 2 for item in result)
