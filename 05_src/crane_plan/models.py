@@ -103,6 +103,12 @@ class WorkPoint:
     load_index: int
     name: str = "Точка подачи груза"
     special_roof_load: bool = False
+    critical_load_indices: list[int] = field(default_factory=list)
+
+    def assigned_load_indices(self) -> tuple[int, ...]:
+        if self.critical_load_indices:
+            return tuple(dict.fromkeys(self.critical_load_indices))
+        return (self.load_index,)
 
     @property
     def point(self) -> Point:

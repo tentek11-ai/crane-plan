@@ -128,7 +128,11 @@ def load_project(path: str | Path) -> ProjectInput:
     fields = {key: value for key, value in data.items() if key in ProjectInput.__dataclass_fields__}
     fields["site"] = site
     fields["loads"] = [Load(**item) for item in data["loads"]]
-    fields["work_points"] = [WorkPoint(**item) for item in data["work_points"]]
+    fields["work_points"] = []
+    for item in data["work_points"]:
+        point_fields = dict(item)
+        point_fields.setdefault("critical_load_indices", [])
+        fields["work_points"].append(WorkPoint(**point_fields))
     fields["schema_version"] = 4
     fields["pprk_release"] = PPRKReleaseConfig.from_dict(data.get("pprk_release", {}))
     fields["warning_acceptances"] = [

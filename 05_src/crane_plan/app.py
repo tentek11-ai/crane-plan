@@ -195,7 +195,7 @@ class CranePlanApp(tk.Tk):
 
     def _default_loads(self) -> list[Load]:
         data = json.loads(self.loads_path.read_text(encoding="utf-8"))
-        return [Load(name=x["name"], load_kg=x["load_kg"], rigging_kg=x["rigging_kg"], length_m=x["length_m"], width_m=x["width_m"], height_m=x["height_m"], lifts=10) for x in data["loads"]]
+        return [Load(name=x["name"], load_kg=x["load_kg"], rigging_kg=x["rigging_kg"], length_m=x["length_m"], width_m=x["width_m"], height_m=x["height_m"], lifts=10, active=False) for x in data["loads"]]
 
     def _configure_revit_theme(self):
         """Единая тёмная тема в логике интерфейса Autodesk Revit 2025."""

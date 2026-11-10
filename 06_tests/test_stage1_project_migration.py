@@ -1,0 +1,144 @@
+"""Compatibility of delivery-point assignments and saved load activity."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from crane_plan.app import CranePlanApp
+from crane_plan.models import Load, WorkPoint
+from crane_plan.project_io import load_project, save_project
+
+
+ROOT = Path(__file__).parents[1]
+
+
+@pytest.fixture
+def legacy_payload():
+    return {
+        "name": "Legacy project",
+        "city": "Moscow",
+        "year": 2026,
+        "author": "",
+        "email": "",
+        "pit_bottom_m": -3,
+        "parapet_m": 45,
+        "site": {
+            "boundary": [[-50, -50], [50, -50], [50, 50], [-50, 50]],
+            "building": [[-10, -10], [10, -10], [10, 10], [-10, 10]],
+        },
+        "loads": [
+            {
+                "name": f"Load {index}",
+                "load_kg": 1000,
+                "rigging_kg": 100,
+                "length_m": 2,
+                "width_m": 1,
+                "height_m": 1,
+                "active": active,
+            }
+            for index, active in enumerate([True, False, True, False, True])
+        ],
+        "work_points": [
+            {"x": 1, "y": 2, "level_m": 48, "load_index": 2,
+             "name": "Legacy point", "special_roof_load": True},
+        ],
+    }
+
+
+def test_legacy_positional_work_point_retains_all_fields():
+    point = WorkPoint(1, 2, 48, 2, "Legacy point", True)
+
+    assert point.assigned_load_indices() == (2,)
+    assert point.critical_load_indices == []
+    assert point.point == (1, 2)
+    assert point.level_m == 48
+    assert point.name == "Legacy point"
+    assert point.special_roof_load is True
+
+
+@pytest.mark.parametrize("indices", [[1, 3, 4], [1, 3, 1, 4, 3]])
+def test_explicit_loads_override_legacy_index_and_deduplicate_in_order(indices):
+    point = WorkPoint(1, 2, 48, 2, critical_load_indices=indices)
+
+    assert point.assigned_load_indices() == (1, 3, 4)
+    assert point.load_index == 2
+    assert point.critical_load_indices == indices
+
+
+def test_empty_explicit_assignments_fall_back_to_legacy_index():
+    point = WorkPoint(1, 2, 48, 2, critical_load_indices=[])
+
+    assert point.assigned_load_indices() == (2,)
+
+
+def test_invalid_explicit_indices_are_retained_for_validation():
+    point = WorkPoint(1, 2, 48, 2, critical_load_indices=[-1, 99, 1, 99, -1])
+
+    assert point.assigned_load_indices() == (-1, 99, 1)
+
+
+def test_default_assignment_lists_are_independent():
+    first = WorkPoint(1, 2, 48, 2)
+    second = WorkPoint(3, 4, 48, 0)
+    first.critical_load_indices.append(1)
+
+    assert first.assigned_load_indices() == (1,)
+    assert second.assigned_load_indices() == (0,)
+
+
+@pytest.mark.parametrize("schema_version", [None, 1, 2, 3, 4])
+def test_loading_legacy_project_preserves_assignments_and_every_activity_value(
+    tmp_path, legacy_payload, schema_version
+):
+    if schema_version is not None:
+        legacy_payload["schema_version"] = schema_version
+    path = tmp_path / "project.json"
+    path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    restored = load_project(path)
+
+    assert restored.work_points[0].assigned_load_indices() == (2,)
+    assert restored.work_points[0].critical_load_indices == []
+    assert restored.work_points[0].special_roof_load is True
+    assert [load.active for load in restored.loads] == [True, False, True, False, True]
+    saved_path = save_project(tmp_path / "resaved", restored)
+    resaved = json.loads(saved_path.read_text(encoding="utf-8"))
+    assert [load["active"] for load in resaved["loads"]] == [True, False, True, False, True]
+
+
+def test_critical_loads_round_trip_without_erasing_legacy_fields(tmp_path, legacy_payload):
+    legacy_payload["work_points"][0]["critical_load_indices"] = [1, 3, 1, 4, -1, 99]
+    source = tmp_path / "project.json"
+    source.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    project = load_project(source)
+    saved_path = save_project(tmp_path / "resaved", project)
+    saved_point = json.loads(saved_path.read_text(encoding="utf-8"))["work_points"][0]
+    restored_point = load_project(saved_path).work_points[0]
+
+    assert saved_point == {
+        "x": 1, "y": 2, "level_m": 48, "load_index": 2,
+        "name": "Legacy point", "special_roof_load": True,
+        "critical_load_indices": [1, 3, 1, 4, -1, 99],
+    }
+    assert restored_point.assigned_load_indices() == (1, 3, 4, -1, 99)
+
+
+def test_new_project_catalogue_loads_are_inactive():
+    context = SimpleNamespace(
+        loads_path=ROOT / "02_processed_data/loads/standard_monolithic_loads.json"
+    )
+
+    loads = CranePlanApp._default_loads(context)
+
+    assert loads
+    assert all(load.active is False for load in loads)
+    assert loads[0].load_kg == 5000
+    assert loads[0].rigging_kg == 200
+    assert loads[0].lifts == 10
+
+
+def test_custom_loads_keep_the_legacy_active_default():
+    assert Load("Custom load", 1000, 100, 2, 1, 1).active is True
