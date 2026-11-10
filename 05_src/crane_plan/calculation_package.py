@@ -622,6 +622,32 @@ def _zone_snapshot(zone: RestrictedZone) -> dict[str, object]:
     }
 
 
+def _settings_snapshot(settings: CalculationSettings) -> dict[str, object]:
+    numeric = {
+        key: _require_number(getattr(settings, key), f"settings.{key}", positive=True)
+        for key in ("grid_step_m", "local_step_m", "jib_step_m", "time_limit_s")
+    }
+    seed = _require_int(settings.seed, "settings.seed")
+    if settings.priority not in {"balanced", "speed", "cost"}:
+        raise ValueError("settings.priority is invalid")
+    assignments = []
+    for index, assignment in enumerate(_require_sequence(settings.fixed_assignments, "settings.fixed_assignments")):
+        row = _require_sequence(assignment, f"settings.fixed_assignments[{index}]")
+        if len(row) != 3:
+            raise ValueError(f"settings.fixed_assignments[{index}] must contain three integers")
+        assignments.append([
+            _require_int(row[0], f"settings.fixed_assignments[{index}][0]", minimum=0),
+            _require_int(row[1], f"settings.fixed_assignments[{index}][1]", minimum=0),
+            _require_int(row[2], f"settings.fixed_assignments[{index}][2]", minimum=1, maximum=2),
+        ])
+    return {
+        **numeric,
+        "seed": seed,
+        "priority": settings.priority,
+        "fixed_assignments": assignments,
+    }
+
+
 def canonical_input_snapshot(
     project: ProjectInput,
     settings: CalculationSettings,
@@ -634,7 +660,7 @@ def canonical_input_snapshot(
     snapshot = {
         "snapshot_schema": 1,
         "catalog_digest": str(catalog_digest),
-        "settings": asdict(settings),
+        "settings": _settings_snapshot(settings),
         "vertical": {
             "pit_bottom_m": project.pit_bottom_m,
             "parapet_m": project.parapet_m,

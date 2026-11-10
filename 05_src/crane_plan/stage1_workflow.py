@@ -276,6 +276,17 @@ def _safe_report_target(report_path: Path, project_dir: Path) -> Path:
     return target
 
 
+def _safe_preview_target(report_path: Path, project_dir: Path) -> Path:
+    owner = Path(project_dir).resolve(strict=False)
+    reports = (Path(project_dir) / "reports").resolve(strict=False)
+    if reports == owner or not reports.is_relative_to(owner):
+        raise ValueError("Preview reports directory must stay inside the owning project")
+    resolved = Path(report_path).resolve(strict=False)
+    if resolved == reports or not resolved.is_relative_to(reports):
+        raise ValueError("Preview PDF must stay inside the owning project reports directory")
+    return resolved
+
+
 def _publish_report(staged_report: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
@@ -367,7 +378,7 @@ def preview_stage1_variant(
     selected, checks = _variant_for_report(
         run, variant_id, current_project, current_settings,
     )
-    report_path = _safe_report_target(Path(report_path), Path(project_dir))
+    report_path = _safe_preview_target(Path(report_path), Path(project_dir))
     report_path.parent.mkdir(parents=True, exist_ok=True)
     transaction = report_path.parent / f".stage1-preview-{uuid4().hex}"
     try:

@@ -397,11 +397,11 @@ def test_preview_generates_sheets_without_accepting_or_unlocking(monkeypatch, tm
     monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
 
     preview = preview_stage1_variant(
-        run, run.variants[0].candidate_id, tmp_path / "preview.pdf",
+        run, run.variants[0].candidate_id, tmp_path / "reports" / "preview.pdf",
         project_dir=tmp_path, current_project=project, current_settings=settings,
     )
 
-    assert preview == tmp_path / "preview.pdf" and preview.is_file()
+    assert preview == (tmp_path / "reports" / "preview.pdf").resolve() and preview.is_file()
     assert not (tmp_path / "calculation").exists()
     gate = stage2_gate(tmp_path, project, settings, run.catalog_digest, run.algorithm_version)
     assert not gate.unlocked and gate.status == "MISSING"
@@ -429,7 +429,7 @@ def test_preview_cannot_overwrite_current_accepted_artifact(monkeypatch, tmp_pat
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("protected path rendered")),
     )
 
-    with pytest.raises(ValueError, match="calculation"):
+    with pytest.raises(ValueError, match="reports"):
         preview_stage1_variant(
             run, run.variants[0].candidate_id, artifact,
             project_dir=tmp_path, current_project=project, current_settings=settings,
@@ -438,6 +438,86 @@ def test_preview_cannot_overwrite_current_accepted_artifact(monkeypatch, tmp_pat
     assert artifact.read_bytes() == before
     assert stage2_gate(
         tmp_path, project, settings, run.catalog_digest, run.algorithm_version,
+    ).status == "CURRENT"
+
+
+def test_preview_rejects_sibling_project_traversal_without_touching_victim(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import (
+        accept_stage1_variant, preview_stage1_variant, run_stage1, stage2_gate,
+    )
+
+    _patch_success(monkeypatch)
+    project = _project()
+    settings = CalculationSettings()
+    run = run_stage1(project, _catalog(), settings)
+    owner = tmp_path / "owner"
+    victim = tmp_path / "victim"
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, victim / "reports" / "accepted.pdf", victim,
+        current_project=project, current_settings=settings,
+    )
+    artifact = Path(package.sheets[0].path)
+    before = artifact.read_bytes()
+    escaped = owner / "reports" / ".." / ".." / "victim" / "calculation" / "artifacts" / artifact.name
+    monkeypatch.setattr(
+        workflow, "generate_stage1_report",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("victim rendered")),
+    )
+
+    with pytest.raises(ValueError, match="reports"):
+        preview_stage1_variant(
+            run, run.variants[0].candidate_id, escaped,
+            project_dir=owner, current_project=project, current_settings=settings,
+        )
+
+    assert artifact.read_bytes() == before
+    assert stage2_gate(
+        victim, project, settings, run.catalog_digest, run.algorithm_version,
+    ).status == "CURRENT"
+
+
+def test_preview_rejects_symlinked_report_file_escaping_owner(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import (
+        accept_stage1_variant, preview_stage1_variant, run_stage1, stage2_gate,
+    )
+
+    _patch_success(monkeypatch)
+    project = _project()
+    settings = CalculationSettings()
+    run = run_stage1(project, _catalog(), settings)
+    owner = tmp_path / "owner"
+    victim = tmp_path / "victim"
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, victim / "reports" / "accepted.pdf", victim,
+        current_project=project, current_settings=settings,
+    )
+    artifact = Path(package.sheets[0].path)
+    before = artifact.read_bytes()
+    reports = owner / "reports"
+    reports.mkdir(parents=True)
+    alias = reports / "victim-sheet.pdf"
+    try:
+        alias.symlink_to(artifact)
+    except OSError as exc:
+        pytest.skip(f"file symlinks unavailable: {exc}")
+    monkeypatch.setattr(
+        workflow, "generate_stage1_report",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("symlink rendered")),
+    )
+
+    with pytest.raises(ValueError, match="reports"):
+        preview_stage1_variant(
+            run, run.variants[0].candidate_id, alias,
+            project_dir=owner, current_project=project, current_settings=settings,
+        )
+
+    assert artifact.read_bytes() == before
+    assert stage2_gate(
+        victim, project, settings, run.catalog_digest, run.algorithm_version,
     ).status == "CURRENT"
 
 
@@ -451,10 +531,10 @@ def test_nondefault_settings_round_trip_from_accepted_package(monkeypatch, tmp_p
     _patch_success(monkeypatch)
     project = replace(_project(), hours_per_day=18.0, utilization=0.63)
     settings = CalculationSettings(
-        grid_step_m=0.75,
-        local_step_m=0.1,
-        jib_step_m=2.5,
-        time_limit_s=60.0,
+        grid_step_m=2,
+        local_step_m=1,
+        jib_step_m=10,
+        time_limit_s=60,
         seed=42,
         priority="speed",
         fixed_assignments=((0, 0, 1),),

@@ -126,6 +126,46 @@ def test_snapshot_ignores_stage2_identity_dates_and_absolute_paths():
     )
 
 
+def test_settings_numeric_canonicalization_equates_integral_int_and_float_only(tmp_path):
+    integral = CalculationSettings(
+        grid_step_m=2,
+        local_step_m=1,
+        jib_step_m=10,
+        time_limit_s=60,
+        seed=4,
+        priority="speed",
+        fixed_assignments=((0, 0, 1),),
+    )
+    floating = replace(
+        integral,
+        grid_step_m=2.0,
+        local_step_m=1.0,
+        jib_step_m=10.0,
+        time_limit_s=60.0,
+    )
+
+    integral_snapshot = canonical_input_snapshot(_project(), integral, "catalog-v1")
+    floating_snapshot = canonical_input_snapshot(_project(), floating, "catalog-v1")
+    assert integral_snapshot == floating_snapshot
+    plan = tmp_path / "plan.pdf"
+    section = tmp_path / "section.pdf"
+    plan.write_bytes(b"plan")
+    section.write_bytes(b"section")
+    integral_package = build_calculation_package(
+        integral_snapshot, (_ranked(),), "variant-a", (),
+        {"plan": plan, "section": section}, "stage1-1.0",
+    )
+    floating_package = build_calculation_package(
+        floating_snapshot, (_ranked(),), "variant-a", (),
+        {"plan": plan, "section": section}, "stage1-1.0",
+    )
+    assert integral_package.input_sha256 == floating_package.input_sha256
+    with pytest.raises(ValueError, match="time_limit_s"):
+        canonical_input_snapshot(
+            _project(), replace(integral, time_limit_s="60"), "catalog-v1",
+        )
+
+
 @pytest.mark.parametrize("mutation", ["point", "load", "zone", "settings", "catalog", "tie"])
 def test_every_engineering_input_changes_the_snapshot(mutation):
     project = _project()
