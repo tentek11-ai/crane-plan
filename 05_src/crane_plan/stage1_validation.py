@@ -88,6 +88,11 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
     for side, ids in (("optimizer", optimizer_ids), ("verified", verified_ids)):
         seen: set[str] = set()
         for index, config_id in enumerate(ids):
+            if not _nonblank(config_id):
+                issues.append(Stage1Issue(
+                    "CRANE_SOURCE_UNVERIFIED", "A nonblank crane configuration ID is required.",
+                    f"catalog.{side}[{index}].id",
+                ))
             if config_id in seen:
                 issues.append(Stage1Issue(
                     "CRANE_SOURCE_UNVERIFIED", f"Duplicate crane configuration ID: {config_id}.",

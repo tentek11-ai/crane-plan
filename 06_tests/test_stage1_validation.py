@@ -176,6 +176,17 @@ def test_catalogue_ids_must_map_one_to_one(project, catalog, side):
     assert {issue.code for issue in validate(project, catalog)} == {"CRANE_SOURCE_UNVERIFIED"}
 
 
+@pytest.mark.parametrize("blank_id", ["", "   "])
+@pytest.mark.parametrize("sides", [("optimizer",), ("verified",), ("optimizer", "verified")])
+def test_catalogue_configuration_ids_must_be_nonblank(project, catalog, blank_id, sides):
+    for side in sides:
+        catalog[side] = (replace(catalog[side][0], id=blank_id),)
+    id_issues = [issue for issue in validate(project, catalog) if issue.object_ref.endswith("[0].id")]
+    assert [(issue.code, issue.object_ref) for issue in id_issues] == [
+        ("CRANE_SOURCE_UNVERIFIED", f"catalog.{side}[0].id") for side in sides
+    ]
+
+
 def test_catalogue_id_sets_must_match(project, catalog):
     catalog["verified"] = (replace(catalog["verified"][0], id="other"),)
     assert {issue.code for issue in validate(project, catalog)} == {"CRANE_SOURCE_UNVERIFIED"}
