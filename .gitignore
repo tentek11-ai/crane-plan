@@ -23,6 +23,7 @@ desktop.ini
 work/
 tmp/
 outputs/
+library/
 
 # Local secrets
 .env

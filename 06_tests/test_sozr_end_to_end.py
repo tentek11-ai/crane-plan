@@ -70,7 +70,7 @@ class SOZREndToEndTests(unittest.TestCase):
         sozr=build_sozr_plan("K1",(0,0),60,project.site.restricted_zones,[route],project)
         placement=Placement(
             "LIEBHERR-130-ECB-6-60","130 EC-B 6",0,0,[0],8,14,60,
-            jib_level_m=42.4,max_free_standing_height_m=44.4,accepted_crane_height_m=44.4,sozr_plan=sozr,
+            jib_level_m=42.3,max_free_standing_height_m=44.4,accepted_crane_height_m=44.4,sozr_plan=sozr,
         )
         scenario=ScenarioResult("PASS",[placement],[],[],routes=[route],total_active_lifts=10,accounted_lifts=10)
         verified=verify_scenario_v21(project,scenario,CATALOG_V3,scenario_index=0,run_id="E2E",created_at="2026-10-22T12:00:00+03:00")

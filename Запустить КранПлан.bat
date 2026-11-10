@@ -1,6 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal
+set "PYTHONDONTWRITEBYTECODE=1"
 set "APP_ROOT=%~dp0"
 if exist "%APP_ROOT%runtime\python.exe" goto portable
 set "BUNDLED_PY=C:\Users\Владимир\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"

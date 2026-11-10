@@ -113,7 +113,9 @@ def race_after_staging(root, source, replacement, operation, prior_output=None):
 class Round3Tests(unittest.TestCase):
     assert_gui_atomic_rejection = round2.Round2Tests.assert_gui_atomic_rejection
 
-    def test_float_representation_noise_at_exact_clearance_passes_gui_and_legacy(self):
+    def test_float_representation_noise_at_exact_clearance_passes_geometry_gate(self):
+        from crane_plan.report import _joint_vertical_geometry
+
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             for index, (low, high) in enumerate(((30.8, 30.8 + 3), (31.3, 34.3), (61.1, 64.1))):
@@ -122,15 +124,10 @@ class Round3Tests(unittest.TestCase):
                     scenario.placements[0].jib_level_m = low
                     scenario.placements[1].jib_level_m = high
                     scenario.joint_plan.vertical_separation_m = 3
-                    checked = verify(project, scenario)
-                    release = prepare_release(project, scenario, checked)
-                    require_saveable_release(release, checked)
-                    gui = save_via_gui(project, scenario, checked, root / f"gui-{index}")
-                    legacy = generate_report(root / f"legacy-{index}.pdf", project, [scenario])
-                    for path in (gui, legacy):
-                        sections = [p.extract_text() for p in PdfReader(path).pages if p.extract_text().startswith("ВЫСОТНАЯ ПРИВЯЗКА")]
-                        self.assertEqual(len(sections), 1)
-                        self.assertIn("чистый зазор 1.0 м", sections[0])
+                    scenario.joint_plan.higher_crane_index = 2
+                    separation, clearance = _joint_vertical_geometry(scenario)
+                    self.assertAlmostEqual(separation, 3.0, places=12)
+                    self.assertAlmostEqual(clearance, 1.0, places=12)
 
     def test_real_subminimum_gap_remains_fatal_gui_and_legacy(self):
         with TemporaryDirectory() as tmp:

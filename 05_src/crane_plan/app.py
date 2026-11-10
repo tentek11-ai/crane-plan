@@ -61,7 +61,7 @@ from .stage1_workflow import (
 )
 
 
-APP_VERSION = "3.0.2"
+APP_VERSION = "3.1.0"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -2486,7 +2486,10 @@ class CranePlanApp(tk.Tk):
         return _CalculationBundle(project,reminders,list(scenarios),verifications)
 
     def _apply_automatic_calculation(self,result) -> None:
-        if getattr(self, "_stage1_results_owned", False):
+        # Tests and non-GUI service callers may construct the Tk subclass with
+        # object.__new__.  Tk.__getattr__ recurses without an initialised
+        # interpreter, so optional controller state must be read directly.
+        if self.__dict__.get("_stage1_results_owned", False):
             return
         if isinstance(result,Exception):
             self.results.delete("1.0","end")

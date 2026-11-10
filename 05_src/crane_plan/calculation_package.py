@@ -319,8 +319,11 @@ def _validate_joint_plan(plan, label: str, crane_count: int) -> None:
     _require_fields(plan, ("axis_distance_m", "working_horizontal_clearance_m", "parking_horizontal_clearance_m", "vertical_separation_m", "higher_crane_index", "priority_crane_index", "overlap_exists", "overlap_area_m2", "overlap_polygon", "rules", "jib_structural_height_m", "tower_protection_radius_m", "combined_tower_envelope_m", "schedule_stages", "minimum_vertical_clearance_m"), label)
     for key in ("axis_distance_m", "working_horizontal_clearance_m", "parking_horizontal_clearance_m", "vertical_separation_m", "overlap_area_m2", "jib_structural_height_m", "tower_protection_radius_m", "combined_tower_envelope_m", "minimum_vertical_clearance_m"):
         _require_number(plan[key], f"{label}.{key}", minimum=0.0)
-    _require_int(plan["higher_crane_index"], f"{label}.higher_crane_index", minimum=0, maximum=crane_count - 1)
-    _require_int(plan["priority_crane_index"], f"{label}.priority_crane_index", minimum=0, maximum=crane_count - 1)
+    # JointCranePlan uses the user-facing one-based crane numbers throughout
+    # the optimizer and report renderer (K1/K2), so the persisted contract must
+    # validate the same domain rather than silently treating them as indexes.
+    _require_int(plan["higher_crane_index"], f"{label}.higher_crane_index", minimum=1, maximum=crane_count)
+    _require_int(plan["priority_crane_index"], f"{label}.priority_crane_index", minimum=1, maximum=crane_count)
     _require_bool(plan["overlap_exists"], f"{label}.overlap_exists")
     _require_polygon(plan["overlap_polygon"], f"{label}.overlap_polygon", allow_empty=True)
     for key in ("rules", "schedule_stages"):

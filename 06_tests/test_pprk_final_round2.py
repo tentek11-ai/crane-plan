@@ -25,11 +25,6 @@ from crane_plan.report import generate_report
 
 def ready(directory):
     project, scenario = build_fixture(directory)
-    for crane in scenario.placements:
-        crane.tie_in_levels_m = []
-        crane.tie_in_stage_sections = []
-        crane.tie_nearest_floors = []
-        crane.total_additional_sections = 0
     for index, load in enumerate(project.loads):
         load.rigging_type = "Канатный"
         load.rigging_branch_count = 4
@@ -61,8 +56,8 @@ class Round2Tests(unittest.TestCase):
             generate_report(output, project, [other, selected], bundle=bundle)
             sections = [p.extract_text() for p in PdfReader(output).pages if p.extract_text().startswith("ВЫСОТНАЯ ПРИВЯЗКА")]
             self.assertEqual(len(sections), 1)
-            self.assertIn("H=32.4", sections[0])
-            self.assertIn("H=42.4", sections[0])
+            self.assertIn("H=47.3", sections[0])
+            self.assertIn("H=42.3", sections[0])
 
     def test_bracketed_or_variant_rigging_placeholders_are_not_evidence(self):
         with TemporaryDirectory() as tmp:
@@ -93,7 +88,7 @@ class Round2Tests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             base, scenario = ready(Path(tmp) / "fixture")
             mutations = (("jib_structural_height_m", 12), ("jib_structural_height_m", 9.0005), ("jib_structural_height_m", -1),
-                         ("jib_structural_height_m", float("nan")), ("higher_crane_index", 1))
+                         ("jib_structural_height_m", float("nan")), ("higher_crane_index", 2))
             for index, (field, value) in enumerate(mutations):
                 with self.subTest(field=field, value=value):
                     project, changed = deepcopy((base, scenario))

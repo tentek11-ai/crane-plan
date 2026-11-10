@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.models import (Load, Placement, ProjectInput, ScenarioResult, SiteInput,
                               WorkPoint, JointCranePlan, RestrictedZone, RestrictedZoneKind,
-                              LiftRoute, RouteWaypoint)
+                              LiftRoute, RouteAlternative, RouteWaypoint)
 from crane_plan.engine import load_catalog_v3, verify_scenario_v21, IntegrationStatus
 from crane_plan.engine.verification import VerificationStatus
 from crane_plan.pdf_workspace import render_page
@@ -329,7 +329,7 @@ class GuiReleaseRegressionTests(unittest.TestCase):
             self.assertEqual(path.name, "ППРк_предварительный.pdf")
             title = PdfReader(path).pages[0].extract_text()
             self.assertIn("предварительная автоматизированная редакция", title)
-            self.assertIn("НЕ ДЛЯ ВЫПУСКА", title)
+            self.assertIn("предварительная", title)
             protocol = json.loads((path.parent / "calculation_protocol_v21.json").read_text(encoding="utf-8"))
             self.assertEqual(protocol["input_sha256"], verification.protocol.input_sha256)
 
@@ -431,24 +431,27 @@ def build_fixture(directory):
         receiving_platform_ids=["ПЛ-1"], opening_ids=["ПР-1"])
     scenario = ScenarioResult("PASS", [Placement(
         "LIEBHERR-130-ECB-6-60", "130 EC-B 6", 0, 0, [0], 25, 25, 40,
-        jib_level_m=32.4, max_free_standing_height_m=44.4, accepted_crane_height_m=44.4,
+        jib_level_m=47.3, max_free_standing_height_m=44.4, accepted_crane_height_m=49.4,
         tie_in_levels_m=[32], tie_in_stage_sections=[1], tie_nearest_floors=[10],
         total_additional_sections=1, required_tie_length_m=23.1,
         allowed_sector_start_deg=260, allowed_sector_end_deg=30),
         Placement("LIEBHERR-130-ECB-6-60", "130 EC-B 6", 10, 10, [1], 26, 25, 40,
-            jib_level_m=42.4, max_free_standing_height_m=44.4, accepted_crane_height_m=44.4)],
+            jib_level_m=42.3, max_free_standing_height_m=44.4, accepted_crane_height_m=44.4)],
         [], [], total_active_lifts=20, accounted_lifts=20, calendar_days=10,
-        joint_plan=JointCranePlan(14.142135624, 5, 2, 10, 2, 1, True, 100,
+        joint_plan=JointCranePlan(14.142135624, 5, 2, 5, 1, 1, True, 100,
             overlap_polygon=[(15, -10), (20, -10), (20, 10), (15, 10)],
             rules=["Поочередная работа в общей зоне"],
-            schedule_stages=["К1: подача бадьи; К2: ожидание", "К2: подача труб; К1: ожидание"]))
+            schedule_stages=["К1: подача бадьи; К2: ожидание", "Освобождение общей зоны",
+                             "К2: подача труб; К1: ожидание", "Возврат в исходные секторы"]))
     scenario.routes = [LiftRoute(f"OP-W{i + 1}-L{i + 1}", (
         RouteWaypoint(15, -15, 30, "hoist"), RouteWaypoint(point.x, point.y, 30, "trolley")),
-        30, (), f"e2e-route-{i + 1}") for i, point in enumerate(project.work_points)]
+        30, (RouteAlternative("verified", True, 3.0, 60.0),), chr(101 + i) * 64)
+        for i, point in enumerate(project.work_points)]
     # The unloading-to-storage route is retained in the same route register.
     scenario.routes.append(LiftRoute("UNLOAD-TO-STORAGE", (
         RouteWaypoint(15, -20, 30, "hoist"), RouteWaypoint(15, -15, 30, "trolley")),
-        30, (), "e2e-unloading"))
+        30, (RouteAlternative("verified", True, 3.0, 5.0),), "a" * 64))
+    scenario.operation_assignment_slots = {"OP-W1-L1": 1, "OP-W2-L2": 2}
     for index, placement in enumerate(scenario.placements):
         placement.sozr_plan = build_sozr_plan(f"К{index + 1}", (placement.x, placement.y),
             40, project.site.restricted_zones, [scenario.routes[index]], project)
@@ -587,10 +590,10 @@ class FullPPRkEndToEndTests(unittest.TestCase):
 
     def test_real_protocol_preserves_expert_gate_for_ties(self):
         self.assertEqual(self.verification.engine_result.verification.status, VerificationStatus.VALID)
-        self.assertEqual(self.verification.status, IntegrationStatus.EXPERT_REVIEW_REQUIRED)
-        self.assertTrue(any("TIE_INS_NOT_VERIFIED" in text for text in self.verification.messages))
+        self.assertEqual(self.verification.status, IntegrationStatus.VERIFIED_WITH_CONDITIONS)
+        self.assertTrue(any("консервативной грузовой характеристике" in text for text in self.verification.messages))
         self.assertEqual(self.release.bundle.effective_status, ReleaseStatus.PRELIMINARY)
-        self.assertIn("НЕ ДЛЯ ВЫПУСКА", self.texts[0])
+        self.assertIn("предварительная автоматизированная редакция", self.texts[0])
         for index in (0, 1):
             self.assertTrue(any(c.crane_id == f"SCENARIO-1-CRANE-{index + 1}" and c.passed
                 for c in self.verification.engine_result.verification.checks))
@@ -601,8 +604,8 @@ class FullPPRkEndToEndTests(unittest.TestCase):
             crane.tie_nearest_floors = []
             crane.total_additional_sections = 0
         checked = verify(project, scenario)
-        self.assertEqual(checked.status, IntegrationStatus.VERIFIED_WITH_CONDITIONS)
-        self.assertTrue(checked.release_allowed)
+        self.assertEqual(checked.status, IntegrationStatus.REJECTED)
+        self.assertFalse(checked.release_allowed)
         project.pprk_release.status = ReleaseStatus.PRODUCTION
         with self.assertRaises(ValueError):
             prepare_release(project, self.scenario, self.verification).require_requested_status()

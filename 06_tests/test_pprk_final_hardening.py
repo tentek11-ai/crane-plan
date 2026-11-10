@@ -160,11 +160,11 @@ class FinalHardeningTests(unittest.TestCase):
             canvas.save()
             reader = PdfReader(packet)
             section, schedule = [" ".join(p.extract_text().split()) for p in reader.pages]
-            self.assertIn("H=32.4", section)
-            self.assertIn("H=42.4", section)
+            self.assertIn("H=47.3", section)
+            self.assertIn("H=42.3", section)
             for text in (section, schedule):
-                self.assertIn("10.0 м =", text)
-                self.assertIn("8.0 м", text)
+                self.assertIn("5.0 м =", text)
+                self.assertIn("3.0 м", text)
                 self.assertNotIn("2.0 м + чистый зазор 1.0", text)
             # Distinct physical arrow levels must survive extraction, rather than
             # a corrected label placed on the old equal-height geometry.
@@ -175,8 +175,8 @@ class FinalHardeningTests(unittest.TestCase):
                 masts = [rect for rect in pdf.pages[0].rects
                          if abs(rect["width"] - 7 * mm) < .01 and rect["height"] > 100 * mm]
                 self.assertEqual(len(masts), 2)
-                self.assertAlmostEqual(masts[0]["y1"], transform.height_point(32.4)[1], places=3)
-                self.assertAlmostEqual(masts[1]["y1"], transform.height_point(42.4)[1], places=3)
+                self.assertAlmostEqual(masts[0]["y1"], transform.height_point(47.3)[1], places=3)
+                self.assertAlmostEqual(masts[1]["y1"], transform.height_point(42.3)[1], places=3)
                 levels = {round(line["y0"], 2) for line in pdf.pages[0].lines
                           if line.get("stroking_color") in ((0, .298039, .6), (.752941, .313725, 0))
                           and abs(line["y0"] - line["y1"]) < .01 and line["width"] > 20}
