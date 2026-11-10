@@ -5,7 +5,7 @@ User explicitly requested a pause before shutting down the laptop.
 Branch/worktree:
 
 - `codex/full-pprk-master-template`
-- `C:/Users/Владимир/Documents/Codex/2026-09-30/files-pasted-by-the-user-senior/crane_plan/.worktrees/full-pprk-master-template`
+- `<isolated-worktree>`
 - clean base before hardening: `dff1c0444ae43f5388f05dca9ecf16ddb4bc90f7`
 
 Final whole-branch review found nine Important findings listed in `final-hardening-brief.md`. The hardening implementer reproduced all nine with RED tests and has partial fixes in the checkpoint commit. Reported state immediately before interruption:

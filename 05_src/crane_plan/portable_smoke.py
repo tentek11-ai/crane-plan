@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ from pypdf import PdfReader
 
 from .calculation_models import CalculationSettings, CatalogBundle, SearchStatus
 from .calculation_package import ranked_variant_fingerprint
-from .engine.catalog import CapacityPoint, CraneConfigurationV3
+from .engine.catalog import CraneConfigurationV3, load_catalog_v3
 from .engine.domain import SourceKind, SourceLocator
 from .models import CraneConfiguration, Load, ProjectInput, SiteInput, WorkPoint
 from .stage1_workflow import (
@@ -25,8 +26,10 @@ from .stage1_workflow import (
 )
 
 
-PASSPORT = SourceLocator(SourceKind.PASSPORT, "verified-crane-passport", "load chart", sha256="a" * 64)
-NORMATIVE = SourceLocator(SourceKind.NORMATIVE, "engineering-rule", "stage 1", sha256="b" * 64)
+PAYLOAD_ROOT = Path(__file__).resolve().parents[2]
+CATALOG_PATH = PAYLOAD_ROOT / "02_processed_data/cranes/crane_configurations_v3.json"
+MANUFACTURER_PATH = PAYLOAD_ROOT / "library/cranes/brochures/Liebherr_130_EC-B_6_technical_data.pdf"
+NORMATIVE_PATH = PAYLOAD_ROOT / "library/regulations/documents/ФНП_ПС_Приказ_Ростехнадзора_461_ред_2024.pdf"
 
 
 def _load(name: str, mass: float, lifts: int, height: float = 1.0) -> Load:
@@ -34,7 +37,7 @@ def _load(name: str, mass: float, lifts: int, height: float = 1.0) -> Load:
         name, mass, 50.0, 1.0, 1.0, height, lifts=lifts,
         rigging_height_m=1.5, rigging_type="four-leg sling", rigging_branch_count=4,
         sling_identification="REFERENCE-SLING", rigging_capacity_kg=6000.0,
-        rigging_evidence="verified reference evidence", rigging_verified=True,
+        rigging_evidence="SYNTHETIC_SMOKE_FIXTURE; NOT FIELD-VERIFIED", rigging_verified=True,
     )
 
 
@@ -63,16 +66,26 @@ def _one_crane_project() -> ProjectInput:
 
 
 def _one_crane_catalog() -> CatalogBundle:
+    base = _packaged_manufacturer_configuration()
+    jib_length = 20.0
+    curve = tuple(point for point in base.capacity_curve if point.radius_m <= jib_length)
+    derived_id = f"{base.id}-JIB-20"
+    verified = replace(
+        base,
+        id=derived_id,
+        jib_length_m=jib_length,
+        capacity_curve=curve,
+        allowed_jib_lengths_m=(jib_length,),
+    )
     optimizer = CraneConfiguration(
-        "REFERENCE-CRANE-20", "Liebherr 130 EC-B 6", 1, 20, 6000, 44.4,
-        ((0, 6000), (20, 6000)), "verified passport",
+        derived_id, f"{base.manufacturer} {base.model}", base.priority,
+        jib_length, curve[0].capacity_kg, base.max_free_standing_hook_height_m,
+        tuple((point.radius_m, point.capacity_kg) for point in curve),
+        "DERIVED_FROM_PACKAGED_MANUFACTURER_CATALOG; allowed 20 m jib",
     )
-    verified = CraneConfigurationV3(
-        "REFERENCE-CRANE-20", "Liebherr", "130 EC-B 6", 1, 20, 44.4,
-        (CapacityPoint(0, 6000), CapacityPoint(20, 6000)),
-        (5, 10, 15, 20), (5,), PASSPORT, tower_width_m=1.8, jib_structural_height_m=2.1,
+    return CatalogBundle(
+        (optimizer,), (verified,), _sha256(CATALOG_PATH), (_packaged_normative_source(),),
     )
-    return CatalogBundle((optimizer,), (verified,), "c" * 64, (NORMATIVE,))
 
 
 def _joint_project() -> ProjectInput:
@@ -101,20 +114,34 @@ def _joint_project() -> ProjectInput:
 
 
 def _joint_catalog() -> CatalogBundle:
+    base = _packaged_manufacturer_configuration()
+    curve = tuple(point for point in base.capacity_curve if point.radius_m <= 50)
+    passport = replace(
+        base.source,
+        note=(base.source.note + "; SYNTHETIC_JOINT_ONLY height variants; NOT MANUFACTURER-CONFIRMED"),
+    )
     configs = []
     verified = []
     for identity, free_height in (("JOINT-LOW", 30), ("JOINT-HIGH", 40)):
+        synthetic_id = f"SYNTHETIC-{identity}"
         configs.append(CraneConfiguration(
-            identity, "Liebherr 130 EC-B 6", 1, 50, 6000, free_height,
-            ((0, 6000), (50, 6000)), "verified passport",
+            synthetic_id, f"{base.manufacturer} {base.model}", base.priority,
+            50, curve[0].capacity_kg, free_height,
+            tuple((point.radius_m, point.capacity_kg) for point in curve),
+            "SYNTHETIC_JOINT_ONLY; derived chart, synthetic height; NOT FOR ENGINEERING USE",
         ))
         verified.append(CraneConfigurationV3(
-            identity, "Liebherr", "130 EC-B 6", 1, 50, free_height,
-            (CapacityPoint(0, 6000), CapacityPoint(50, 6000)),
-            tuple(range(5, 51, 5)), (5,), PASSPORT,
-            tower_width_m=1.8, jib_structural_height_m=2.1,
+            synthetic_id, base.manufacturer, base.model, base.priority, 50, free_height,
+            curve, tuple(value for value in base.allowed_jib_lengths_m if value <= 50),
+            base.allowed_tower_section_heights_m, passport,
+            tower_width_m=base.tower_width_m,
+            jib_structural_height_m=base.jib_structural_height_m,
         ))
-    return CatalogBundle(tuple(configs), tuple(verified), "d" * 64, (NORMATIVE,))
+    descriptor = _sha256(CATALOG_PATH) + "|SYNTHETIC_JOINT_ONLY|30|40|50"
+    return CatalogBundle(
+        tuple(configs), tuple(verified), hashlib.sha256(descriptor.encode("ascii")).hexdigest(),
+        (_packaged_normative_source(),),
+    )
 
 
 def _ack(run, candidate_id: str) -> WarningAcknowledgement | None:
@@ -128,6 +155,27 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _packaged_manufacturer_configuration() -> CraneConfigurationV3:
+    configurations = load_catalog_v3(CATALOG_PATH)
+    if len(configurations) != 1:
+        raise RuntimeError("portable smoke requires one packaged manufacturer configuration")
+    configuration = configurations[0]
+    actual = _sha256(MANUFACTURER_PATH)
+    if configuration.source.sha256.lower() != actual:
+        raise RuntimeError("packaged manufacturer brochure hash does not match catalog V3")
+    return configuration
+
+
+def _packaged_normative_source() -> SourceLocator:
+    return SourceLocator(
+        SourceKind.NORMATIVE,
+        "NORM-001",
+        "ФНП по подъёмным сооружениям, приказ № 461",
+        note="Packaged local normative document",
+        sha256=_sha256(NORMATIVE_PATH),
+    )
 
 
 def run_headless_smoke(output: Path) -> dict:
@@ -196,6 +244,8 @@ def run_headless_smoke(output: Path) -> dict:
     result = {
         "status": "PASS",
         "one_crane": {
+            "scenario_classification": "ANONYMIZED_REFERENCE_FIXTURE",
+            "engineering_use": False,
             "search_status": first.search.status.value,
             "checked": first.search.checked,
             "feasible": len(first.search.candidates),
@@ -208,6 +258,8 @@ def run_headless_smoke(output: Path) -> dict:
             "stage2_gate": gate.status,
         },
         "two_crane": {
+            "scenario_classification": "SYNTHETIC_JOINT_ONLY",
+            "engineering_use": False,
             "search_status": joint.search.status.value,
             "checked": joint.search.checked,
             "feasible": len(joint.search.candidates),
@@ -241,6 +293,14 @@ def run_headless_smoke(output: Path) -> dict:
             "one_crane_pdf": _sha256(one_report),
             "two_crane_pdf": _sha256(joint_report),
             "accepted_package": _sha256(package_path),
+        },
+        "source_evidence": {
+            "manufacturer_file": str(MANUFACTURER_PATH.relative_to(PAYLOAD_ROOT)),
+            "manufacturer_sha256": _sha256(MANUFACTURER_PATH),
+            "normative_file": str(NORMATIVE_PATH.relative_to(PAYLOAD_ROOT)),
+            "normative_sha256": _sha256(NORMATIVE_PATH),
+            "catalog_file": str(CATALOG_PATH.relative_to(PAYLOAD_ROOT)),
+            "catalog_sha256": _sha256(CATALOG_PATH),
         },
     }
     (output / "summary.json").write_text(

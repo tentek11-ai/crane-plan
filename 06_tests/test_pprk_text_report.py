@@ -389,7 +389,7 @@ class PPRKTextReportTests(unittest.TestCase):
     def test_long_title_approval_and_contents_values_are_not_silently_sliced(self):
         bundle = sample_bundle()
         long_organization = "Общество с ограниченной ответственностью Проектирование высотных строительных систем"
-        long_developer = "Иванов-Константинопольский Владимир Александрович"
+        long_developer = "Иванов-Константинопольский Алексей Александрович"
         long_manager = "Петрова-Сидорова Екатерина Михайловна"
         long_approval = "Акционерное общество Генеральный подрядчик и технический заказчик строительства"
         long_contents = "Приложение с полным юридическим наименованием документа и контрольной ведомостью оборудования"

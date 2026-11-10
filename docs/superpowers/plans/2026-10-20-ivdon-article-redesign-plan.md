@@ -64,9 +64,9 @@
 
 ### Generated deliverables
 
-- `output/docx/admissible_area/migin_elsheikh_ivd_revised.docx` - final submission manuscript.
+- `output/docx/admissible_area/article_ivd_revised.docx` - final submission manuscript.
 - `output/docx/admissible_area/response_to_editor.docx` - response letter and correction matrix.
-- `output/pdf/admissible_area/migin_elsheikh_ivd_revised_review.pdf` - internal render for QA only.
+- `output/pdf/admissible_area/article_ivd_revised_review.pdf` - internal render for QA only.
 
 ---
 
@@ -418,7 +418,7 @@ Commit manuscript, claim matrix, editorial matrix, and tests with message `docs:
 - Modify: `04_experiments/create_admissible_area_research_docs.py`
 - Create: `08_dissertation/04_article_1_crane_placement/submission/RESPONSE_TO_EDITOR.md`
 - Create: `08_dissertation/04_article_1_crane_placement/submission/SUBMISSION_CHECKLIST.md`
-- Create: `output/docx/admissible_area/migin_elsheikh_ivd_revised.docx`
+- Create: `output/docx/admissible_area/article_ivd_revised.docx`
 - Create: `output/docx/admissible_area/response_to_editor.docx`
 - Modify: `06_tests/test_io_pdf_report.py` only if reusable document checks belong there; otherwise create `06_tests/test_article_docx.py`.
 

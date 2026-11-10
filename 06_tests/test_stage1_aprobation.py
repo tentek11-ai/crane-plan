@@ -7,17 +7,11 @@ from pathlib import Path
 from pypdf import PdfReader
 
 from crane_plan.calculation_models import CalculationSettings, CatalogBundle, SearchStatus
-from crane_plan.engine.catalog import CapacityPoint, CraneConfigurationV3
-from crane_plan.engine.domain import SourceKind, SourceLocator
-from crane_plan.models import CraneConfiguration, Load, ProjectInput, SiteInput, WorkPoint
+from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint
 from crane_plan.stage1_workflow import WarningAcknowledgement
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "aprobation" / "reference_case_001.json"
-PASSPORT = SourceLocator(SourceKind.PASSPORT, "verified-crane-passport", "load chart", sha256="a" * 64)
-NORMATIVE = SourceLocator(SourceKind.NORMATIVE, "engineering-rule", "stage 1", sha256="b" * 64)
-
-
 def _data() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
@@ -32,7 +26,7 @@ def reference_project() -> ProjectInput:
             lifts=item["lifts"], rigging_height_m=item["rigging_height_m"],
             rigging_type="four-leg sling", rigging_branch_count=4,
             sling_identification="REFERENCE-SLING", rigging_capacity_kg=6000.0,
-            rigging_evidence="verified reference evidence", rigging_verified=True,
+            rigging_evidence="SYNTHETIC_REFERENCE_FIXTURE; NOT FIELD-VERIFIED", rigging_verified=True,
         ))
     points = [
         WorkPoint(
@@ -64,17 +58,9 @@ def reference_project() -> ProjectInput:
 
 
 def reference_catalog() -> CatalogBundle:
-    optimizer = CraneConfiguration(
-        "REFERENCE-CRANE-20", "Liebherr 130 EC-B 6", 1, 20.0, 6000.0, 44.4,
-        ((0.0, 6000.0), (20.0, 6000.0)), "verified passport",
-    )
-    verified = CraneConfigurationV3(
-        "REFERENCE-CRANE-20", "Liebherr", "130 EC-B 6", 1, 20.0, 44.4,
-        (CapacityPoint(0.0, 6000.0), CapacityPoint(20.0, 6000.0)),
-        (5.0, 10.0, 15.0, 20.0), (5.0,), PASSPORT,
-        tower_width_m=1.8, jib_structural_height_m=2.1,
-    )
-    return CatalogBundle((optimizer,), (verified,), "c" * 64, (NORMATIVE,))
+    from crane_plan.portable_smoke import _one_crane_catalog
+
+    return _one_crane_catalog()
 
 
 def reference_settings(*, time_limit_s: float = 30.0) -> CalculationSettings:
@@ -110,7 +96,7 @@ def test_fixture_is_neutral_and_expands_all_five_operations():
         "W1-L1-unloading", "W1-L2-unloading", "W2-L1-unloading",
         "W2-L3-unloading", "W3-L3-unloading",
     ]
-    for forbidden in ("@", "private-address", "private-project-code", "мигин", "tentek"):
+    for forbidden in ("@", "private-address", "private-project-code", "named-person-marker"):
         assert forbidden not in raw
 
 

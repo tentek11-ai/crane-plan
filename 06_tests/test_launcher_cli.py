@@ -1,5 +1,6 @@
 """Behavioral coverage for CLI dispatch and the real Windows launcher."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,12 +31,28 @@ def test_production_headless_smoke_uses_real_engine_and_writes_reproducible_evid
     assert len(PdfReader(result["one_crane"]["report_path"]).pages) == 2
     assert result["two_crane"]["search_status"] == "COMPLETE"
     assert result["two_crane"]["crane_count"] == 2
+    assert result["two_crane"]["scenario_classification"] == "SYNTHETIC_JOINT_ONLY"
+    assert result["two_crane"]["engineering_use"] is False
     assert len(PdfReader(result["two_crane"]["report_path"]).pages) == 3
     assert result["impossible"]["search_status"] == "NO_FEASIBLE"
     assert result["impossible"]["diagnostic_count"] > 0
     assert result["deadline"]["search_status"] == "TIME_LIMITED"
     assert (tmp_path / "smoke" / "summary.json").is_file()
     assert all(len(value) == 64 for value in result["sha256"].values())
+
+
+def test_production_smoke_catalog_uses_hashes_of_packaged_evidence_files():
+    from crane_plan.portable_smoke import _one_crane_catalog
+
+    catalog = _one_crane_catalog()
+    manufacturer = ROOT / "library/cranes/brochures/Liebherr_130_EC-B_6_technical_data.pdf"
+    normative = ROOT / "library/regulations/documents/ФНП_ПС_Приказ_Ростехнадзора_461_ред_2024.pdf"
+    catalog_file = ROOT / "02_processed_data/cranes/crane_configurations_v3.json"
+
+    assert catalog.verified[0].source.sha256 == hashlib.sha256(manufacturer.read_bytes()).hexdigest()
+    assert catalog.normative_sources[0].sha256 == hashlib.sha256(normative.read_bytes()).hexdigest()
+    assert catalog.digest == hashlib.sha256(catalog_file.read_bytes()).hexdigest()
+    assert "DERIVED_FROM_PACKAGED_MANUFACTURER_CATALOG" in catalog.optimizer[0].source
 
 
 @pytest.mark.parametrize('mode,entry', [
@@ -115,3 +132,47 @@ def test_portable_launcher_forwards_arguments_and_python_exit_code():
                                 capture_output=True, timeout=30)
         assert result.returncode == 23, (result.stdout, result.stderr)
         assert result_path.read_text(encoding='utf-8') == '--headless-smoke|value with spaces'
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows BAT launcher')
+def test_portable_launcher_uses_safe_short_alias_when_subst_fails_and_release_path_is_long():
+    evidence_temp = ROOT / '.superpowers'
+    evidence_temp.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='launcher-long-', dir=evidence_temp) as temp_dir:
+        base = Path(temp_dir)
+        root = base / ('segment-' + 'x' * 20) / 'КранПлан'
+        runtime = root / 'runtime'
+        runtime.mkdir(parents=True)
+        python_root = Path(sys.base_prefix)
+        for name in ('python.exe', 'python312.dll', 'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
+            if (python_root / name).is_file():
+                shutil.copy2(python_root / name, runtime / name)
+        shutil.copytree(python_root / 'Lib/encodings', runtime / 'Lib/encodings',
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        shutil.copy2(python_root / 'Lib/os.py', runtime / 'Lib/os.py')
+        source = root / 'app/05_src'
+        source.mkdir(parents=True)
+        (source / 'main.py').write_text(
+            "import sys\nwith open(sys.argv[1], 'w', encoding='utf-8') as stream:\n"
+            "    stream.write(sys.executable)\n"
+            "raise SystemExit(23)\n", encoding='utf-8')
+        launcher = root / 'Запустить КранПлан.bat'
+        shutil.copy2(ROOT / launcher.name, launcher)
+
+        profile = base / 'profile'
+        profile.mkdir()
+        result_path = profile / 'runtime-path.txt'
+        env = os.environ.copy()
+        env['USERPROFILE'] = str(profile)
+        env['CRANEPLAN_DISABLE_SUBST'] = '1'
+        command = f'""{launcher}" "{result_path}""'
+
+        result = subprocess.run(f'cmd.exe /d /s /c {command}', cwd=base,
+                                env=env, capture_output=True, timeout=30)
+
+        assert result.returncode == 23, (result.stdout, result.stderr)
+        executed_python = result_path.read_text(encoding='utf-8')
+        assert len(str(root)) > 190
+        assert str(root) not in executed_python
+        junction_root = profile / '.craneplan-launch'
+        assert not junction_root.exists() or not any(junction_root.iterdir())

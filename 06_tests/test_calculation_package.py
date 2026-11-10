@@ -29,7 +29,7 @@ from crane_plan.models import (
 
 def _project() -> ProjectInput:
     return ProjectInput(
-        "Tower", "Moscow", 2026, "Author", "author@example.test", -3.0, 30.0,
+        "Tower", "Moscow", 2026, "Author", "redacted-contact", -3.0, 30.0,
         SiteInput(
             boundary=[(-20.0, -20.0), (40.0, -20.0), (40.0, 40.0), (-20.0, 40.0)],
             building=[(0.0, 0.0), (20.0, 0.0), (20.0, 15.0), (0.0, 15.0)],
@@ -114,7 +114,7 @@ def test_snapshot_ignores_stage2_identity_dates_and_absolute_paths():
     changed = replace(
         project,
         name="Other title", city="Other city", year=2035,
-        author="Other author", email="other@example.test",
+        author="Other author", email="other-redacted-contact",
         organization="Other org", project_code="OTHER",
         checked_by="Other checker", approved_by="Other approver",
         source_plan_pdf="D:/another/temp/name.pdf",

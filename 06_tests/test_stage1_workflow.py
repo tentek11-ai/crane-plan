@@ -376,7 +376,7 @@ def test_identity_only_edit_remains_fresh_for_acceptance(monkeypatch, tmp_path):
     _patch_success(monkeypatch)
     run = run_stage1(_project(), _catalog(), CalculationSettings())
     monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
-    identity_edit = replace(_project(), author="Other", email="other@example.test", organization="Other")
+    identity_edit = replace(_project(), author="Other", email="redacted-contact", organization="Other")
 
     package = accept_stage1_variant(
         run, run.variants[0].candidate_id, tmp_path / "identity.pdf", tmp_path,

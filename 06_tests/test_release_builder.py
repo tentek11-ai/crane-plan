@@ -1,6 +1,8 @@
 import sys
 import json
+import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -14,6 +16,25 @@ from build_portable_release import build_portable_release  # noqa: E402
 
 
 class PortableReleaseBuilderTests(unittest.TestCase):
+    def test_tracked_text_has_no_local_user_path_email_or_named_author_field(self):
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True,
+        ).stdout.decode("utf-8").split("\0")
+        text_suffixes = {".bat", ".csv", ".json", ".md", ".py", ".txt", ".yaml", ".yml"}
+        violations = []
+        for relative in tracked:
+            path = ROOT / relative
+            if not relative or not path.is_file() or path.suffix.casefold() not in text_suffixes:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if re.search(r"(?i)[a-z]:[\\/]users[\\/]", text):
+                violations.append(f"{relative}: local user path")
+            if re.search(r"(?i)\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", text):
+                violations.append(f"{relative}: email")
+            if re.search(r"(?im)^[ \t]*Автор предметных решений:[ \t]*\S", text):
+                violations.append(f"{relative}: named author field")
+        self.assertEqual(violations, [])
+
     def test_never_archives_library_missing_a_clip_excluded_by_copy_filter(self):
         from crane_plan.pprk_assets import validate_asset_library
         for ignored in ['__pycache__', '.pytest_cache']:

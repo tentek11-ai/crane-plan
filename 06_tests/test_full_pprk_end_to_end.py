@@ -704,7 +704,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
     def test_no_reference_identity_source_paths_blank_or_overflowing_text(self):
         text = "\n".join(self.texts) + str(self.reader.metadata)
         for forbidden in ("ППР ЦЕНТР", "27.06-23", "AUTODESK EDUCATIONAL PRODUCT",
-                          "SOURCE-ANALOGUE", "F:/", "F:\\", str(ROOT), str(self.directory),
+                          "SOURCE-ANALOGUE", "PRIVATE-REFERENCE-PATH", str(ROOT), str(self.directory),
                           "source_page", "reference_clip", "d586d1840d221c96041db449b7d6868824a328e66b25a21c6e6bee0fa4410392"):
             self.assertNotIn(forbidden.casefold(), text.casefold())
         with pdfplumber.open(self.path) as pdf:

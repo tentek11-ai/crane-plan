@@ -39,8 +39,8 @@
 
 - Create: `01_sources/04_article_editorial/README.md` - происхождение отклоненной рукописи и письма редакции без изменения оригиналов.
 - Create: `01_sources/04_article_editorial/source_manifest.csv` - SHA-256, тип и приватный локатор исходной рукописи и редакционного PDF.
-- Preserve privately: `11_backups/article_1_evidence_private/editorial/migin_elsheikh.docx` - неизмененная отклоненная рукопись из `F:\загрузки хром\migin_elsheikh.docx`.
-- Preserve privately: `11_backups/article_1_evidence_private/editorial/Инженерный вестник Дона.pdf` - неизмененный редакционный материал из `F:\загрузки хром\Инженерный вестник Дона.pdf`.
+- Preserve privately: `11_backups/article_1_evidence_private/editorial/article_submission.docx` - неизмененная отклоненная рукопись из закрытого редакционного источника.
+- Preserve privately: `11_backups/article_1_evidence_private/editorial/editorial_material.pdf` - неизмененный редакционный материал из закрытого редакционного источника.
 - Create: `08_dissertation/04_article_1_crane_placement/results/external_validation_attestation.json` - публичная обезличенная фиксация стороннего запуска.
 - Create: `08_dissertation/04_article_1_crane_placement/results/novatorov_v222_result.json` - нормализованный результат версии 2.2.2 по ул. Новаторов.
 - Modify: `08_dissertation/04_article_1_crane_placement/cases/*/case_manifest.json` - корректные статусы проверки.
@@ -133,7 +133,7 @@ git commit -m "test: correct article validation statuses"
 - Modify: `08_dissertation/04_article_1_crane_placement/results/results_summary.csv`
 - Create: `01_sources/04_article_editorial/README.md`
 - Create: `01_sources/04_article_editorial/source_manifest.csv`
-- Preserve privately: `11_backups/article_1_evidence_private/editorial/migin_elsheikh.docx`
+- Preserve privately: `11_backups/article_1_evidence_private/editorial/article_submission.docx`
 - Preserve privately: `11_backups/article_1_evidence_private/editorial/Инженерный вестник Дона.pdf`
 
 **Interfaces:**
@@ -182,7 +182,7 @@ Expected: FAIL because importer and normalized files do not exist.
 Run:
 
 ```powershell
-python 04_experiments/import_ivdon_validation_evidence.py --novatorov-project "C:\Users\Владимир\Documents\КранПлан проекты\2026 — г. Москва — Родильный дом № 4" --article-root 08_dissertation/04_article_1_crane_placement
+python 04_experiments/import_ivdon_validation_evidence.py --novatorov-project "<private-validation-project>" --article-root 08_dissertation/04_article_1_crane_placement
 ```
 
 Expected: two JSON files updated; no absolute user path in public outputs.

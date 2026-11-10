@@ -1,23 +1,34 @@
 @echo off
 chcp 65001 >nul
-setlocal
+setlocal EnableExtensions EnableDelayedExpansion
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONIOENCODING=utf-8"
 set "APP_ROOT=%~dp0"
 if exist "%APP_ROOT%runtime\python.exe" goto portable
-set "BUNDLED_PY=C:\Users\Владимир\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
-if not exist "%BUNDLED_PY%" (
+set "PYTHONPATH=%APP_ROOT%05_src"
+if exist "%APP_ROOT%.venv\Scripts\python.exe" (
+  "%APP_ROOT%.venv\Scripts\python.exe" "%APP_ROOT%05_src\main.py" %*
+  set "CP_EXIT_CODE=!ERRORLEVEL!"
+  goto done
+)
+where py >nul 2>&1
+if not errorlevel 1 (
+  py -3.12 "%APP_ROOT%05_src\main.py" %*
+  set "CP_EXIT_CODE=!ERRORLEVEL!"
+  goto done
+)
+where python >nul 2>&1
+if errorlevel 1 (
   echo Python runtime not found. Use the portable build or install Python 3.12.
   exit /b 1
 )
-set "PYTHONPATH=%APP_ROOT%05_src"
-"%BUNDLED_PY%" "%APP_ROOT%05_src\main.py" %*
+python "%APP_ROOT%05_src\main.py" %*
 set "CP_EXIT_CODE=%ERRORLEVEL%"
 goto done
 
 :portable
 for %%D in (K L M N P Q R S T U V W X Y Z) do if not exist %%D:\ goto use_drive_%%D
-goto portable_direct
+goto portable_short_or_junction
 :use_drive_K
 set "CP_DRIVE=K:"
 goto mapped
@@ -63,12 +74,42 @@ goto mapped
 :use_drive_Z
 set "CP_DRIVE=Z:"
 :mapped
+if /I "%CRANEPLAN_DISABLE_SUBST%"=="1" goto portable_short_or_junction
 subst %CP_DRIVE% "%APP_ROOT%"
-if errorlevel 1 goto portable_direct
+if errorlevel 1 goto portable_short_or_junction
 set "PYTHONPATH=%CP_DRIVE%\app\05_src"
 "%CP_DRIVE%\runtime\python.exe" "%CP_DRIVE%\app\05_src\main.py" %*
 set "CP_EXIT_CODE=%ERRORLEVEL%"
 subst %CP_DRIVE% /d
+goto done
+
+:portable_short_or_junction
+set "CP_TARGET=%APP_ROOT:~0,-1%"
+for %%I in ("%APP_ROOT%.") do set "CP_SHORT=%%~sI"
+if /I not "!CP_SHORT!"=="!CP_TARGET!" if exist "!CP_SHORT!\runtime\python.exe" goto short_ready
+set "CP_LINK_BASE=%USERPROFILE%\.craneplan-launch"
+if not exist "!CP_LINK_BASE!\." mkdir "!CP_LINK_BASE!" >nul 2>&1
+if not exist "!CP_LINK_BASE!\." goto portable_direct
+for /L %%N in (1,1,20) do (
+  set "CP_LINK=!CP_LINK_BASE!\run-!RANDOM!-!RANDOM!"
+  if not exist "!CP_LINK!" (
+    mklink /J "!CP_LINK!" "!CP_TARGET!" >nul 2>&1
+    if not errorlevel 1 goto junction_ready
+  )
+)
+goto portable_direct
+
+:short_ready
+set "PYTHONPATH=!CP_SHORT!\app\05_src"
+"!CP_SHORT!\runtime\python.exe" "!CP_SHORT!\app\05_src\main.py" %*
+set "CP_EXIT_CODE=!ERRORLEVEL!"
+goto done
+
+:junction_ready
+set "PYTHONPATH=!CP_LINK!\app\05_src"
+"!CP_LINK!\runtime\python.exe" "!CP_LINK!\app\05_src\main.py" %*
+set "CP_EXIT_CODE=!ERRORLEVEL!"
+rmdir "!CP_LINK!" >nul 2>&1
 goto done
 
 :portable_direct

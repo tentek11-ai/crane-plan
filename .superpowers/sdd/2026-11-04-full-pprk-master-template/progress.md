@@ -1,6 +1,6 @@
 # SDD ledger — plan: docs/superpowers/plans/2026-11-04-full-pprk-master-template.md
 
-Workspace: `C:/Users/Владимир/Documents/Codex/2026-09-30/files-pasted-by-the-user-senior/crane_plan/.worktrees/full-pprk-master-template`
+Workspace: `<isolated-worktree>`
 Branch: `codex/full-pprk-master-template`
 Baseline: `a0fd87d`; 257 unittest tests passed, 0 failures, with TEMP/TMP set to `tmp/test-temp`.
 

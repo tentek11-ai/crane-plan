@@ -44,7 +44,7 @@ The positive matrix deliberately uses controlled verified normative test records
 ## Commands and final evidence
 
 Every Python/test/build command uses bundled Python:
-`C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe`.
+`<bundled-python>`.
 Environment: `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8`, `TEMP=TMP=<worktree>/tmp/test-temp`.
 
 ```text
@@ -132,7 +132,7 @@ python -m compileall -q 05_src tools 06_tests
 git diff --check
 git diff --cached --check
 python 06_tests/test_full_pprk_end_to_end.py --evidence
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r2-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r2-final
 tmp/pprk-r2-final/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r2-final/CranePlan_Portable_3.0.1
 ```
 
@@ -188,7 +188,7 @@ python -m compileall -q 05_src tools 06_tests
 git diff --check
 git diff --cached --check
 python 06_tests/test_full_pprk_end_to_end.py --evidence
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r3-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r3-final
 tmp/pprk-r3-final/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r3-final/CranePlan_Portable_3.0.1
 ```
 
@@ -233,7 +233,7 @@ python -m compileall -q 05_src tools 06_tests
 git diff --check
 git diff --cached --check
 python 06_tests/test_full_pprk_end_to_end.py --evidence
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r4-ns
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r4-ns
 tmp/pprk-r4-ns/CranePlan_Portable_3.0.1/runtime/python.exe 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r4-ns/CranePlan_Portable_3.0.1
 ```
 
@@ -267,7 +267,7 @@ TDD: `tmp/hardening-r5-red.log`: **7 tests / 73.578 s / 40 assertion failures + 
 - Evidence/render/contact sheets: **50 pages / 50 fresh PNGs / six inspected contact sheets**, no new clipping/overlap; literal page map and canonical image identities retained. `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`, byte-identical to the previous inspected artifact. Minimum ink `0.008339601257019215`.
 - Final portable/own-runtime/source bytes: `tmp/pprk-r5-clause-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,676,697 bytes**, SHA-256 `67c1ecfc9e66b50d8587b22f22d9200feeaaa616d27dc8b1c3a5225de7f61328`. Own runtime with `-B`: **8364 files / six assets / 50 public-GUI pages**, exit 0; CRC, archive/disk inventory, offline-library and source/cache/secret exclusions passed (`tmp/hardening-r5-portable-clause-final-smoke.log`). All **44 Python modules + README + guide + registry (47 files)** match current source bytes. Temporary 19-file library input moved to `tmp/hardening-r5-clause-final-library-input` after containment checks; original library/source unchanged; earlier round-5 builds superseded.
 
-Exact commands use `C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe`, `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8` and worktree-local `TEMP=TMP=<worktree>/tmp/test-temp`:
+Exact commands use `<bundled-python>`, `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8` and worktree-local `TEMP=TMP=<worktree>/tmp/test-temp`:
 
 ```text
 python -m unittest test_pprk_final_round5 -v
@@ -277,7 +277,7 @@ python -m compileall -q 05_src tools 06_tests
 git diff --check
 git diff --cached --check
 python 06_tests/test_full_pprk_end_to_end.py --evidence
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r5-clause-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r5-clause-final
 tmp/pprk-r5-clause-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r5-clause-final/CranePlan_Portable_3.0.1
 ```
 
@@ -323,7 +323,7 @@ TDD evidence:
 - Evidence/render/contact sheets: **50 pages / 50 fresh PNGs / six inspected contact sheets**, no new clipping/overlap; physical page map and canonical assets retained. `tmp/task11-evidence/full-pprk.pdf`, **15,191,640 bytes**, SHA-256 `5033ae3735cb15a4aa9ab1ad529acec4dde96c7a6d4eb59b69093610d0444c99`; quality-final regeneration is byte-identical to the inspected artifact, minimum ink `0.008339601257019215` (`tmp/hardening-r6-evidence-quality-final.log`).
 - Portable/own-runtime/source bytes: `tmp/pprk-r6-quality-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,679,047 bytes**, SHA-256 `c20a5d6121a2fb0fb444c2e945f41665c48e4a629941a9bdd07f4d9f4ef41c2d`. Own-runtime `-B` smoke passed, **8364 files / six assets / 50 public-GUI pages**, exit 0; CRC/inventory/offline-library/source/cache/secret exclusions passed (`tmp/hardening-r6-portable-quality-final-smoke.log`). All **44 production Python modules + README + guide + registry (47 files)** match current bytes. Temporary 19-file library input moved to `tmp/hardening-r6-quality-final-library-input` after containment checks. Original library/source unchanged; earlier round-6 ZIPs superseded.
 
-Exact commands use `C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe`, `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8` and worktree-local `TEMP=TMP=<worktree>/tmp/test-temp`:
+Exact commands use `<bundled-python>`, `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8` and worktree-local `TEMP=TMP=<worktree>/tmp/test-temp`:
 
 ```text
 python -m unittest test_pprk_final_round6 test_pprk_final_round5 test_pprk_final_round4 test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
@@ -332,7 +332,7 @@ python -m compileall -q 05_src tools 06_tests
 git diff --check
 git diff --cached --check
 python 06_tests/test_full_pprk_end_to_end.py --evidence
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r6-quality-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r6-quality-final
 tmp/pprk-r6-quality-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable <worktree>/tmp/pprk-r6-quality-final/CranePlan_Portable_3.0.1
 ```
 
@@ -375,7 +375,7 @@ TDD and author review:
 - Retained public-GUI card evidence: **seven PDFs/full page-42 PNGs and one inspected table contact sheet** in `tmp/round7-card-evidence` (`tmp/hardening-r7-cards-evidence.log`): defect/remark/capacity drafts are pending, all four requested linked-reference production controls are confirmed with exact text; no clipping/overlap. The first auxiliary screenshot script incorrectly expected an unverified source value to be printed on a pending card; its assertion was corrected to the existing suppression behavior before rerunning. No production code/test gate changed for this auxiliary-script correction.
 - Portable build and own-runtime smoke: **exit 0 / 8364 files / six assets / 50 public-GUI pages**, strict archive/disk inventory, CRC, offline library and source/cache/secret exclusions passed (`tmp/hardening-r7-portable-final-smoke.log`). `tmp/pprk-r7-final/CranePlan_Portable_3.0.1_Windows.zip`, **174,680,395 bytes**, SHA-256 `fed05571cf4e6436a9d319b770f24a29c872c43347f1d9ef9fa3a37d62548a36`. All **44 production Python modules + README + guide + shipped registry (47 files)** match current source bytes (`tmp/hardening-r7-artifact-verification.log`). Temporary 19-file library input moved to `tmp/hardening-r7-final-library-input` after absolute containment checks; original library/source unchanged. Own runtime invoked with `-B` from its first invocation; no inventory exemption.
 
-Exact final commands (from this worktree, primary Python `C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe`; `PYTHONPATH=05_src;06_tests`, UTF-8 output and isolated `tmp/test-temp`):
+Exact final commands (from this worktree, primary Python `<bundled-python>`; `PYTHONPATH=05_src;06_tests`, UTF-8 output and isolated `tmp/test-temp`):
 
 ```powershell
 python -m unittest test_pprk_final_round7 test_pprk_final_round6 test_pprk_final_round5 test_pprk_final_round4 test_pprk_final_round3 test_pprk_final_round2 test_pprk_final_hardening test_pprk_merge test_app_pprk_release -v
@@ -383,7 +383,7 @@ python -m unittest discover -s 06_tests -v
 python -m compileall -q 05_src tools 06_tests
 python 06_tests/test_full_pprk_end_to_end.py --evidence
 python tmp/round7_card_evidence.py
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r7-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r7-final
 tmp/pprk-r7-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r7-final/CranePlan_Portable_3.0.1
 git diff --check
 git diff --cached --check
@@ -441,7 +441,7 @@ python -m compileall -q 05_src tools 06_tests
 python 06_tests/test_full_pprk_end_to_end.py --evidence
 python tmp/round8_card_evidence.py
 python tmp/round8_artifact_verification.py
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r8-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r8-final
 tmp/pprk-r8-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r8-final/CranePlan_Portable_3.0.1
 git diff --check
 git diff --cached --check
@@ -499,7 +499,7 @@ python -m compileall -q 05_src tools 06_tests
 python 06_tests/test_full_pprk_end_to_end.py --evidence
 python tmp/round9_card_evidence.py
 python tmp/round9_artifact_verification.py
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r9-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r9-final
 tmp/pprk-r9-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r9-final/CranePlan_Portable_3.0.1
 git diff --check
 git diff --cached --check
@@ -544,7 +544,7 @@ python -m unittest discover -s 06_tests -v
 python -m compileall -q 05_src tools 06_tests
 python 06_tests/test_full_pprk_end_to_end.py --evidence
 python tmp/round10_card_evidence.py
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r10-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r10-final
 tmp/pprk-r10-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r10-final/CranePlan_Portable_3.0.1
 python tmp/round10_artifact_verification.py
 git diff --check
@@ -593,7 +593,7 @@ python -m unittest discover -s 06_tests -v
 python -m compileall -q 05_src tools 06_tests
 python 06_tests/test_full_pprk_end_to_end.py --evidence
 python tmp/round11_card_evidence.py
-python tools/build_portable_release.py --runtime C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python --output tmp/pprk-r11-final
+python tools/build_portable_release.py --runtime <bundled-runtime> --output tmp/pprk-r11-final
 tmp/pprk-r11-final/CranePlan_Portable_3.0.1/runtime/python.exe -B 06_tests/test_full_pprk_end_to_end.py --portable tmp/pprk-r11-final/CranePlan_Portable_3.0.1
 python tmp/round11_artifact_verification.py
 git diff --check

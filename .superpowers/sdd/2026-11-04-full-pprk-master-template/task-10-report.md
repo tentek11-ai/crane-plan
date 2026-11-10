@@ -18,7 +18,7 @@ The preview browser lists the final PDF in physical order and renders the select
 
 ## RED / GREEN
 
-Commands used bundled `C:\Users\Владимир\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe` with worktree-local `TEMP=TMP=<worktree>\tmp`, `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8`.
+Commands used `<bundled-python>` with worktree-local `TEMP=TMP=<worktree>\tmp`, `PYTHONPATH=05_src;06_tests`, `PYTHONIOENCODING=utf-8`.
 
 1. Before production changes, `python -m unittest test_app_pprk_release test_app_engine_integration.AppEngineIntegrationTests.test_preview_uses_selected_scenario_and_marks_expert_status` ran 7 tests with 1 failure and 6 missing-API errors. The existing real preview boundary received a scenario whose warning list had been changed and no immutable bundle. New headless tests specified row normalization, typed fields, metadata/source changes, pending attachments, composer decisions and atomic replacement. Initial GREEN for the UI and engine modules was 20/20.
 2. `python -m unittest test_app_pprk_release.ReleaseEditorTests.test_preliminary_renders_physical_pending_sheets_for_missing_engine_evidence` failed in the unchanged section renderer indexing a nonexistent nearest-floor entry. Isolating that entry exposed a second expected refusal for missing verified danger offset. The draft now emits checked pending leaves and keeps their physical references. The same test then exposed the missing preliminary legend on the real title, which was added and verified through PDF extraction.

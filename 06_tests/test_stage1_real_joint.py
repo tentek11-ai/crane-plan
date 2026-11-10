@@ -3,9 +3,7 @@ from __future__ import annotations
 from pypdf import PdfReader
 
 from crane_plan.calculation_models import CalculationSettings, CatalogBundle, SearchStatus
-from crane_plan.engine.catalog import CapacityPoint, CraneConfigurationV3
-from crane_plan.engine.domain import SourceKind, SourceLocator
-from crane_plan.models import CraneConfiguration, Load, ProjectInput, SiteInput, WorkPoint
+from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint
 from crane_plan.optimizer import optimize
 from crane_plan.stage1_search import expand_stage1_operations, verify_candidate
 from crane_plan.stage1_workflow import preview_stage1_variant, run_stage1
@@ -40,26 +38,15 @@ def joint_project() -> ProjectInput:
 
 
 def joint_catalog() -> CatalogBundle:
-    source = SourceLocator(SourceKind.PASSPORT, "ANON-CRANE", "chart", sha256="a" * 64)
-    norm = SourceLocator(SourceKind.NORMATIVE, "ANON-RULE", "clause", sha256="b" * 64)
-    configs = []
-    verified = []
-    for identity, free_height in (("JOINT-LOW", 30), ("JOINT-HIGH", 40)):
-        configs.append(CraneConfiguration(
-            identity, "130 EC-B 6", 1, 50, 6000, free_height,
-            ((0, 6000), (50, 6000)), "ANON-CRANE chart",
-        ))
-        verified.append(CraneConfigurationV3(
-            identity, "Liebherr", "130 EC-B 6", 1, 50, free_height,
-            (CapacityPoint(0, 6000), CapacityPoint(50, 6000)),
-            tuple(range(5, 51, 5)), (5,), source,
-            tower_width_m=1.8, jib_structural_height_m=2.1,
-        ))
-    return CatalogBundle(tuple(configs), tuple(verified), "c" * 64, (norm,))
+    from crane_plan.portable_smoke import _joint_catalog
+
+    return _joint_catalog()
 
 
 def test_real_joint_optimizer_uses_supported_mast_heights_for_jib_levels():
     project, catalog = joint_project(), joint_catalog()
+    assert all("SYNTHETIC_JOINT_ONLY" in item.source for item in catalog.optimizer)
+    assert all("NOT MANUFACTURER-CONFIRMED" in item.source.note for item in catalog.verified)
     candidates = optimize(
         project, list(catalog.optimizer), max_variants=8,
         candidate_points=((40, 20), (100, 20)),

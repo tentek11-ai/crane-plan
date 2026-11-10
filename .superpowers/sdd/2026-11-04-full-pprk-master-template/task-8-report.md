@@ -56,7 +56,7 @@ All commands used PowerShell, the bundled Python below, PYTHONPATH=05_src and
 TEMP/TMP set to the worktree's tmp/test-temp:
 
 ```powershell
-$python = 'C:/Users/Владимир/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
+$python = '<bundled-python>'
 $env:PYTHONPATH = '05_src'
 $env:TEMP = Join-Path (Get-Location) 'tmp/test-temp'
 $env:TMP = $env:TEMP

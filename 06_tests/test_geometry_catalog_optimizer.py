@@ -107,7 +107,7 @@ class CatalogTests(unittest.TestCase):
 class OptimizerTests(unittest.TestCase):
     def test_finds_one_crane_for_simple_site(self):
         project = ProjectInput(
-            name="Тест", city="Москва", year=2026, author="Автор", email="a@example.test",
+            name="Тест", city="Москва", year=2026, author="Автор", email="redacted-contact",
             pit_bottom_m=0, parapet_m=20,
             site=SiteInput(
                 boundary=[(-50,-50),(50,-50),(50,50),(-50,50)],
@@ -126,7 +126,7 @@ class OptimizerTests(unittest.TestCase):
 
     def test_unassigned_active_load_uses_existing_points_and_is_accounted(self):
         project = ProjectInput(
-            name="Тест", city="Москва", year=2026, author="Автор", email="a@example.test",
+            name="Тест", city="Москва", year=2026, author="Автор", email="redacted-contact",
             pit_bottom_m=0, parapet_m=20,
             site=SiteInput([(-50,-50),(50,-50),(50,50),(-50,50)], [(-5,-5),(5,-5),(5,5),(-5,5)], min_crane_to_building_m=1, max_crane_to_building_m=25),
             loads=[Load("Лёгкий",100,10,1,1,1,70), Load("Без своей точки",1000,100,1,1,1,90)],
