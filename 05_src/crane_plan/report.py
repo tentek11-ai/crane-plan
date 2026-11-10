@@ -10,7 +10,7 @@ from html import escape
 from math import atan2, cos, hypot, pi, radians, sin
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Sequence
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
 from reportlab.lib.pagesizes import A3, A4, landscape
@@ -257,12 +257,16 @@ def _plan_page(
     *,
     verified_danger_zone_offset_m: float | None = None,
     require_verified_danger_zone: bool = False,
+    right_panel_width: float = 0.0,
+    overlay_drawer: Callable | None = None,
 ) -> None:
     font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     stage_suffix=f". {stage_label}" if stage_label else ""
     identity = f"Лист {number}" if str(number).startswith("ГЧ-") else f"Вариант {number}"
     canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. {identity}: расположение башенных кранов{stage_suffix}")
-    left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm,height-68*mm; transform=None
+    left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm-right_panel_width,height-68*mm; transform=None
+    if draw_w <= 80*mm:
+        raise ValueError("Боковая панель оставляет недостаточно места для стройгенплана")
     source=Path(project.source_plan_pdf) if project.source_plan_pdf else None
     if source and source.exists() and project.plan_m_per_pixel>0:
         left,bottom,shown_w,shown_h,scale=_pdf_layout(source,project.plan_render_scale,left,bottom,draw_w,draw_h,project.plan_crop_box)
@@ -329,6 +333,8 @@ def _plan_page(
         _draw_sector_overlay(canvas,(x,y),radius,placement,color,inner)
         _draw_tower_crane_plan(canvas,(x,y),building_target,radius,color,f"К{index} {placement.model}; L={physical_radius:.1f} м")
     canvas.restoreState()
+    if overlay_drawer is not None:
+        overlay_drawer(canvas, transform, (left, bottom, draw_w, draw_h))
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     canvas.drawString(22*mm,52*mm,"Синий - здание; красный - запрет/опасная огибающая; оранжевый - разгрузка; фиолетовый - склад; ТПГ - точка подачи груза.")
     canvas.drawString(22*mm,48.5*mm,"Толстая дуга - разрешённый сектор; красная штриховая дуга - блокировка; розовая линза - зона взаимного доступа кранов.")
@@ -395,7 +401,7 @@ class SectionDrawing:
     table_clears_inset: bool
     notes_fit: bool
 
-    def draw(self, canvas, *, draw_source=True):
+    def draw(self, canvas, *, draw_source=True, overlay_drawer: Callable | None = None):
         if canvas._pagesize != self.page_size:
             raise ValueError("Размер листа разреза не соответствует проверенному формату")
         if not self.notes_fit:
@@ -407,6 +413,8 @@ class SectionDrawing:
         for command in self.commands:
             command(canvas)
         canvas.restoreState()
+        if overlay_drawer is not None:
+            overlay_drawer(canvas)
         canvas.showPage()
 
     def fits_frame(self):
@@ -604,12 +612,12 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
 
 
 def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str,
-                  draw_source: bool = True, stage_label: str = "") -> None:
+                  draw_source: bool = True, stage_label: str = "", overlay_drawer: Callable | None = None) -> None:
     from .pprk_sheets import section_transform_contract
 
     transform = section_transform_contract(project, scenario, canvas._pagesize)
     drawing = build_section_drawing(project, scenario, number, canvas._pagesize, transform, stage_label)
-    drawing.draw(canvas, draw_source=draw_source)
+    drawing.draw(canvas, draw_source=draw_source, overlay_drawer=overlay_drawer)
 
 
 def _wrapped(canvas, text, x, y, width_chars=55, leading=3.5*mm, max_lines=4):
@@ -806,7 +814,7 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
     _sheet_frame(canvas,project,"Совместная работа. Сектора и противоколлизионная защита",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
-def _draw_joint_phase_panel(canvas, project: ProjectInput, scenario: ScenarioResult, x, y, w, h, phase: int):
+def _draw_joint_phase_panel(canvas, project: ProjectInput, scenario: ScenarioResult, x, y, w, h, phase: int, phase_label=None):
     """Миниатюра стадии, развивающая четырёхкадровую схему из исходного ППРк."""
     joint=scenario.joint_plan; placements=scenario.placements[:2]; colors_by_crane=[colors.HexColor("#004C99"),colors.HexColor("#C05000")]
     canvas.setStrokeColor(colors.black); canvas.setFillColor(colors.white); canvas.setLineWidth(.6); canvas.setDash(); canvas.rect(x,y,w,h,stroke=1,fill=1)
@@ -831,16 +839,21 @@ def _draw_joint_phase_panel(canvas, project: ProjectInput, scenario: ScenarioRes
         tower_edge=transform((p.x+joint.tower_protection_radius_m,p.y)); _draw_tower_protection(canvas,center,abs(tower_edge[0]-center[0]),color)
         canvas.setFillColor(color); canvas.setFont(_font(),6); canvas.drawString(center[0]+2*mm,center[1]+2*mm,f"К{index+1}")
     canvas.setFillColor(NAVY); canvas.setFont(_font(),7.5); canvas.drawString(x+3*mm,y+h-6*mm,f"ЭТАП {phase}")
-    label=[f"К{lower+1} работает; К{higher+1} ожидает",f"К{lower+1} освобождает общую зону",f"К{higher+1} работает; К{lower+1} заблокирован",f"Передача разрешения К{higher+1} -> К{lower+1}"][phase-1]
+    label=phase_label or [f"К{lower+1} работает; К{higher+1} ожидает",f"К{lower+1} освобождает общую зону",f"К{higher+1} работает; К{lower+1} заблокирован",f"Передача разрешения К{higher+1} -> К{lower+1}"][phase-1]
     canvas.setFillColor(colors.black); canvas.setFont(_font(),6.2); canvas.drawString(x+18*mm,y+h-6*mm,label)
 
 
-def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, variant_number: int, sheet_number: int):
+def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, variant_number: int, sheet_number: int,
+                              overlay_drawer: Callable | None = None, verified_stage_labels: Sequence[str] | None = None):
     font=_font(); width,height=landscape(A3); joint=scenario.joint_plan; canvas.saveState(); canvas.setFillColor(NAVY); canvas.setFont(font,14)
     higher=joint.higher_crane_index; lower=2 if higher==1 else 1
     canvas.drawString(22*mm,height-13*mm,f"ГРАФИК СОВМЕСТНОЙ РАБОТЫ К1 И К2. ВАРИАНТ {variant_number}")
+    stage_labels = tuple(verified_stage_labels or ())
+    if stage_labels and len(stage_labels) != 4:
+        raise ValueError("График совместной работы должен содержать четыре проверенные стадии")
+    headers = [f"Этап {index}: {stage_labels[index - 1]}" if stage_labels else f"Этап {index}" for index in range(1, 5)]
     rows=[
-        ["Участник / система","Этап 1","Этап 2","Этап 3","Этап 4"],
+        ["Участник / система",*headers],
         [f"Кран К{lower}",f"РАБОТА в секторе К{lower}","ВЫХОД из общей зоны","СТОП / блокировка","ОЖИДАНИЕ разрешения"],
         [f"Кран К{higher}","ОЖИДАНИЕ вне общей зоны","ОЖИДАНИЕ подтверждения","РАБОТА в общей зоне","ВЫХОД из общей зоны"],
         ["Ответственный специалист","Контролирует радиоканал","Подтверждает «зона свободна»",f"Разрешает работу К{higher}",f"Подтверждает и разрешает К{lower}"],
@@ -854,7 +867,9 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
     canvas.setFillColor(colors.black); canvas.setFont(font,7); canvas.drawString(22*mm,height-97*mm,"t0");
     for index,label in enumerate(("t1: команда на выход","t2: зона свободна",f"t3: К{higher} закончил","t4: новый цикл"),1): canvas.drawString((75+80*(index-1))*mm,height-97*mm,label)
     panel_y=87*mm; panel_w=91*mm; panel_h=93*mm
-    for phase in range(1,5): _draw_joint_phase_panel(canvas,project,scenario,(22+(phase-1)*94)*mm,panel_y,panel_w,panel_h,phase)
+    for phase in range(1,5):
+        phase_label = stage_labels[phase - 1] if stage_labels else None
+        _draw_joint_phase_panel(canvas,project,scenario,(22+(phase-1)*94)*mm,panel_y,panel_w,panel_h,phase,phase_label)
     canvas.setFillColor(colors.black); canvas.setFont(font,7)
     separation, clearance = _joint_vertical_geometry(scenario)
     notes=[
@@ -865,6 +880,8 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
     ]
     for index,note in enumerate(notes): canvas.drawString(22*mm,(76-index*6)*mm,"• "+note)
     canvas.setFillColor(RED); canvas.drawString(22*mm,50*mm,"Одновременное нахождение двух перемещаемых грузов в общей зоне запрещено.")
+    if overlay_drawer is not None:
+        overlay_drawer(canvas)
     _sheet_frame(canvas,project,"График совместной работы К1 и К2",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
