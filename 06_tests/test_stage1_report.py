@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
 from pypdf import PdfReader
 
 from crane_plan.calculation_models import (
@@ -351,6 +352,16 @@ def test_joint_page_is_derived_from_selected_variant_not_default_script(tmp_path
     )
     routes = [replace(variant.candidate.routes[0], operation_id="OP-W1-L1-ROUTE-ALPHA"),
               replace(variant.candidate.routes[1], operation_id="OP-W2-L1-ROUTE-BETA")]
+    first = replace(
+        first,
+        assigned_work_points=[1],
+        sozr_plan=replace(first.sozr_plan, critical_routes=(routes[1],)),
+    )
+    second = replace(
+        second,
+        assigned_work_points=[0],
+        sozr_plan=replace(second.sozr_plan, critical_routes=(routes[0],)),
+    )
     joint = replace(
         variant.candidate.joint_plan,
         rules=["RULE-SPECIAL-17", "RULE-SPECIAL-29"],
@@ -543,3 +554,104 @@ def test_release_rejects_ambiguous_owner_or_assignment_without_route(tmp_path):
     else:
         raise AssertionError("assignment without a verified route was released")
     assert not missing_target.exists()
+
+
+def test_release_rejects_unused_same_base_assignment_alias(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=True)
+    candidate = replace(
+        variant.candidate,
+        operation_assignment_slots={"OP-W1-L1-UNUSED": 2},
+    )
+    target = tmp_path / "unused-same-base-alias.pdf"
+
+    with pytest.raises(ValueError, match="назнач|маршрут|соответ"):
+        generate_stage1_report(
+            target,
+            _project(),
+            replace(variant, candidate=candidate),
+            _protocol(),
+            metadata=_metadata(),
+        )
+
+    assert not target.exists()
+
+
+def test_release_rejects_suffix_workpoint_owner_conflict(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=True)
+    placements = [
+        replace(variant.candidate.placements[0], assigned_work_points=[1]),
+        replace(variant.candidate.placements[1], assigned_work_points=[0]),
+    ]
+    target = tmp_path / "suffix-workpoint-conflict.pdf"
+
+    with pytest.raises(ValueError, match="владел|противореч|назнач"):
+        generate_stage1_report(
+            target,
+            _project(),
+            replace(variant, candidate=replace(variant.candidate, placements=placements)),
+            _protocol(),
+            metadata=_metadata(),
+        )
+
+    assert not target.exists()
+
+
+def test_release_rejects_sozr_explicit_owner_conflict(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=True)
+    first_route = replace(variant.candidate.routes[0], operation_id="OP-W1-L1")
+    placements = list(variant.candidate.placements)
+    placements[0] = replace(
+        placements[0],
+        sozr_plan=replace(placements[0].sozr_plan, critical_routes=()),
+    )
+    placements[1] = replace(
+        placements[1],
+        sozr_plan=replace(placements[1].sozr_plan, critical_routes=(first_route,)),
+    )
+    candidate = replace(
+        variant.candidate,
+        placements=placements,
+        routes=[first_route, variant.candidate.routes[1]],
+        operation_assignment_slots={"OP-W1-L1": 1},
+    )
+    target = tmp_path / "sozr-explicit-conflict.pdf"
+
+    with pytest.raises(ValueError, match="владел|противореч|назнач"):
+        generate_stage1_report(
+            target,
+            _project(),
+            replace(variant, candidate=candidate),
+            _protocol(),
+            metadata=_metadata(),
+        )
+
+    assert not target.exists()
+
+
+def test_release_accepts_owner_evidence_that_agrees(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=True)
+    assignments = {
+        route.operation_id: slot
+        for slot, route in enumerate(variant.candidate.routes, 1)
+    }
+    candidate = replace(variant.candidate, operation_assignment_slots=assignments)
+
+    output = generate_stage1_report(
+        tmp_path / "owner-evidence-agrees.pdf",
+        _project(),
+        replace(variant, candidate=candidate),
+        _protocol(),
+        metadata=_metadata(),
+    )
+    _, pages = _text(output)
+
+    assert "OP-W1-L1-K1 -> К1" in pages[2]
+    assert "OP-W2-L1-K2 -> К2" in pages[2]
