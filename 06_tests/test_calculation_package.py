@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -198,12 +199,14 @@ def test_save_load_archives_previous_package_and_fails_closed(tmp_path):
     package, _, _ = _package(tmp_path)
     target = tmp_path / "calculation-package.json"
     save_calculation_package(target, package)
-    assert load_calculation_package(target) == package
+    loaded = load_calculation_package(target)
+    assert loaded.canonical_sha256 == package.canonical_sha256
+    assert [item.sha256 for item in loaded.sheets] == [item.sha256 for item in package.sheets]
 
     save_calculation_package(target, package)
     archives = sorted(tmp_path.glob("calculation-package.archive.*.json"))
     assert [item.name for item in archives] == ["calculation-package.archive.001.json"]
-    assert load_calculation_package(archives[0]) == package
+    assert load_calculation_package(archives[0]).canonical_sha256 == package.canonical_sha256
 
     target.write_text("{broken", encoding="utf-8")
     with pytest.raises(ValueError, match="calculation package"):
@@ -230,5 +233,78 @@ def test_project_io_keeps_calculation_package_in_a_separate_boundary(tmp_path):
 
     assert target == project_folder / "calculation" / "accepted-package.json"
     assert not (project_folder / "project.json").exists()
-    assert load_project_calculation_package(project_folder) == package
+    loaded = load_project_calculation_package(project_folder)
+    assert loaded.canonical_sha256 == package.canonical_sha256
+
+
+def test_archive_keeps_immutable_portable_sheet_artifacts(tmp_path):
+    project_folder = tmp_path / "project"
+    target = project_folder / "calculation" / "accepted-package.json"
+    package_v1, plan, _ = _package(tmp_path)
+    save_calculation_package(target, package_v1)
+
+    plan.write_bytes(b"plan-v2")
+    snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
+    package_v2 = build_calculation_package(
+        snapshot, (_ranked(selected_id="variant-b"),), "variant-b",
+        ({"code": "CAPACITY", "status": "PASS"},),
+        {"plan": plan, "section": tmp_path / "section.pdf"}, "stage1-1.0",
+    )
+    save_calculation_package(target, package_v2)
+
+    moved = tmp_path / "moved-project"
+    shutil.move(str(project_folder), moved)
+    current = load_calculation_package(moved / "calculation" / "accepted-package.json")
+    archived = load_calculation_package(moved / "calculation" / "accepted-package.archive.001.json")
+    current_plan = next(item for item in current.sheets if item.logical_role == "plan")
+    archived_plan = next(item for item in archived.sheets if item.logical_role == "plan")
+
+    assert Path(current_plan.path).read_bytes() == b"plan-v2"
+    assert Path(archived_plan.path).read_bytes() == b"plan-v1"
+    assert Path(current_plan.path).parent.name == "artifacts"
+    assert Path(archived_plan.path).parent.name == "artifacts"
+    assert current_plan.path != archived_plan.path
+
+
+def test_build_rejects_incomplete_snapshot_before_hashing(tmp_path):
+    sheet = tmp_path / "plan.pdf"
+    sheet.write_bytes(b"plan")
+    with pytest.raises(ValueError, match="snapshot"):
+        build_calculation_package(
+            {"catalog_digest": "x"}, (_ranked(),), "variant-a",
+            ({"code": "CAPACITY", "status": "PASS"},), {"plan": sheet}, "stage1-1.0",
+        )
+
+
+def test_build_rejects_malformed_ranked_variant_with_controlled_error(tmp_path):
+    sheet = tmp_path / "plan.pdf"
+    sheet.write_bytes(b"plan")
+    snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
+    with pytest.raises(ValueError, match="ranked"):
+        build_calculation_package(
+            snapshot, (1,), "variant-a",
+            ({"code": "CAPACITY", "status": "PASS"},), {"plan": sheet}, "stage1-1.0",
+        )
+
+
+@pytest.mark.parametrize(
+    ("section", "bad_value"),
+    [
+        ("ranked_variants", [1]),
+        ("checks", ["not-a-check"]),
+    ],
+)
+def test_load_and_status_fail_closed_on_malformed_canonical_types(tmp_path, section, bad_value):
+    package, _, _ = _package(tmp_path)
+    target = tmp_path / "package.json"
+    save_calculation_package(target, package)
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    raw["canonical"][section] = bad_value
+    target.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="calculation package"):
+        load_calculation_package(target)
+
+    forged = replace(package, **{section: tuple(bad_value)})
+    assert package_status(forged, _project(), CalculationSettings(), "catalog-v1", "stage1-1.0") == "CORRUPT"
 

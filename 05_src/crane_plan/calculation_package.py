@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import shutil
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Iterable, Mapping
@@ -22,6 +22,154 @@ from .models import ProjectInput, RestrictedZone
 
 
 PACKAGE_SCHEMA_VERSION = 1
+
+
+def _require_mapping(value, label: str) -> Mapping:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{label} must be an object")
+    return value
+
+
+def _require_sequence(value, label: str) -> list | tuple:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{label} must be an array")
+    return value
+
+
+def _require_fields(value: Mapping, fields: Iterable[str], label: str) -> None:
+    missing = [field for field in fields if field not in value]
+    if missing:
+        raise ValueError(f"{label}: missing fields {', '.join(missing)}")
+
+
+def _validate_snapshot(snapshot) -> None:
+    snapshot = _require_mapping(snapshot, "snapshot")
+    _require_fields(
+        snapshot,
+        ("snapshot_schema", "catalog_digest", "settings", "vertical", "site", "loads",
+         "work_points", "operation", "tie_inputs", "calibration"),
+        "snapshot",
+    )
+    if snapshot["snapshot_schema"] != 1 or not isinstance(snapshot["catalog_digest"], str) or not snapshot["catalog_digest"].strip():
+        raise ValueError("snapshot schema/catalog_digest is invalid")
+    settings = _require_mapping(snapshot["settings"], "snapshot.settings")
+    _require_fields(settings, ("grid_step_m", "local_step_m", "jib_step_m", "time_limit_s", "seed", "priority", "fixed_assignments"), "snapshot.settings")
+    _require_sequence(settings["fixed_assignments"], "snapshot.settings.fixed_assignments")
+    vertical = _require_mapping(snapshot["vertical"], "snapshot.vertical")
+    _require_fields(vertical, ("pit_bottom_m", "parapet_m", "floors", "section_building_contour"), "snapshot.vertical")
+    _require_sequence(vertical["section_building_contour"], "snapshot.vertical.section_building_contour")
+    site = _require_mapping(snapshot["site"], "snapshot.site")
+    _require_fields(
+        site,
+        ("boundary", "building", "restricted_zones", "unloading_zone", "storage_zones",
+         "min_crane_to_building_m", "max_crane_to_building_m"),
+        "snapshot.site",
+    )
+    for key in ("boundary", "building", "restricted_zones", "unloading_zone", "storage_zones"):
+        _require_sequence(site[key], f"snapshot.site.{key}")
+    for index, zone in enumerate(site["restricted_zones"]):
+        zone = _require_mapping(zone, f"snapshot.site.restricted_zones[{index}]")
+        _require_fields(zone, ("id", "kind", "polygon", "height_m", "horizontal_clearance_m", "verified", "source_refs"), f"snapshot.site.restricted_zones[{index}]")
+        _require_sequence(zone["polygon"], f"snapshot.site.restricted_zones[{index}].polygon")
+        _require_sequence(zone["source_refs"], f"snapshot.site.restricted_zones[{index}].source_refs")
+    loads = _require_sequence(snapshot["loads"], "snapshot.loads")
+    work_points = _require_sequence(snapshot["work_points"], "snapshot.work_points")
+    for index, load in enumerate(loads):
+        load = _require_mapping(load, f"snapshot.loads[{index}]")
+        _require_fields(load, ("name", "load_kg", "rigging_kg", "length_m", "width_m", "height_m", "lifts", "active"), f"snapshot.loads[{index}]")
+    for index, point in enumerate(work_points):
+        point = _require_mapping(point, f"snapshot.work_points[{index}]")
+        _require_fields(point, ("x", "y", "level_m", "load_index", "critical_load_indices"), f"snapshot.work_points[{index}]")
+        _require_sequence(point["critical_load_indices"], f"snapshot.work_points[{index}].critical_load_indices")
+    operation = _require_mapping(snapshot["operation"], "snapshot.operation")
+    _require_fields(operation, ("hours_per_day", "utilization", "route_angle_step_deg", "route_radius_step_m", "vertical_clearance_m"), "snapshot.operation")
+    ties = _require_mapping(snapshot["tie_inputs"], "snapshot.tie_inputs")
+    _require_fields(ties, ("tie_ins_possible", "tie_length_m", "tie_angle_deg", "floors", "section_building_contour"), "snapshot.tie_inputs")
+    _require_sequence(ties["section_building_contour"], "snapshot.tie_inputs.section_building_contour")
+    calibration = _require_mapping(snapshot["calibration"], "snapshot.calibration")
+    _require_fields(calibration, ("plan_m_per_pixel", "plan_crop_box", "section_m_per_pixel", "section_crop_box"), "snapshot.calibration")
+    _require_sequence(calibration["plan_crop_box"], "snapshot.calibration.plan_crop_box")
+    _require_sequence(calibration["section_crop_box"], "snapshot.calibration.section_crop_box")
+    _canonical_bytes(snapshot)
+
+
+def _validate_ranked_variants(ranked_variants) -> None:
+    ranked_variants = _require_sequence(ranked_variants, "ranked_variants")
+    if not ranked_variants:
+        raise ValueError("ranked_variants must not be empty")
+    for index, item in enumerate(ranked_variants):
+        item = _require_mapping(item, f"ranked_variants[{index}]")
+        _require_fields(item, ("candidate_id", "candidate", "metrics", "rank", "selection_explanation"), f"ranked_variants[{index}]")
+        if not isinstance(item["candidate_id"], str) or not item["candidate_id"].strip():
+            raise ValueError(f"ranked_variants[{index}].candidate_id is invalid")
+        candidate = _require_mapping(item["candidate"], f"ranked_variants[{index}].candidate")
+        _require_fields(candidate, ("status", "placements", "reasons", "warnings", "operation_assignment_slots", "stage1_release_verified"), f"ranked_variants[{index}].candidate")
+        _require_sequence(candidate["placements"], f"ranked_variants[{index}].candidate.placements")
+        _require_sequence(candidate["reasons"], f"ranked_variants[{index}].candidate.reasons")
+        _require_sequence(candidate["warnings"], f"ranked_variants[{index}].candidate.warnings")
+        _require_mapping(candidate["operation_assignment_slots"], f"ranked_variants[{index}].candidate.operation_assignment_slots")
+        for placement_index, placement in enumerate(candidate["placements"]):
+            placement = _require_mapping(placement, f"ranked_variants[{index}].candidate.placements[{placement_index}]")
+            _require_fields(placement, ("crane_id", "model", "x", "y", "jib_length_m", "accepted_crane_height_m", "tie_in_levels_m", "tie_in_stage_sections"), f"ranked_variants[{index}].candidate.placements[{placement_index}]")
+            _require_sequence(placement["tie_in_levels_m"], f"ranked_variants[{index}].candidate.placements[{placement_index}].tie_in_levels_m")
+            _require_sequence(placement["tie_in_stage_sections"], f"ranked_variants[{index}].candidate.placements[{placement_index}].tie_in_stage_sections")
+        metrics = _require_mapping(item["metrics"], f"ranked_variants[{index}].metrics")
+        _require_fields(metrics, ("priority", "weights", "raw", "normalized", "weighted", "total_score", "commercial_cost_available", "cost_basis", "cost_note"), f"ranked_variants[{index}].metrics")
+        _require_sequence(metrics["weights"], f"ranked_variants[{index}].metrics.weights")
+        for key in ("raw", "normalized", "weighted"):
+            _require_mapping(metrics[key], f"ranked_variants[{index}].metrics.{key}")
+    _canonical_bytes(ranked_variants)
+
+
+def _validate_checks(checks) -> None:
+    checks = _require_sequence(checks, "checks")
+    for index, check in enumerate(checks):
+        check = _require_mapping(check, f"checks[{index}]")
+        if not isinstance(check.get("code"), str) or not check["code"].strip():
+            raise ValueError(f"checks[{index}].code is invalid")
+        if "status" not in check and "passed" not in check:
+            raise ValueError(f"checks[{index}] requires status or passed")
+    _canonical_bytes(checks)
+
+
+def _valid_sha(value) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def _validate_sheets(sheets) -> None:
+    sheets = _require_sequence(sheets, "sheets")
+    if not sheets:
+        raise ValueError("sheets must not be empty")
+    roles: list[str] = []
+    for index, sheet in enumerate(sheets):
+        if not isinstance(sheet, SheetArtifact):
+            raise ValueError(f"sheets[{index}] is invalid")
+        if not sheet.logical_role.strip() or not sheet.path or not _valid_sha(sheet.sha256) or not isinstance(sheet.size_bytes, int) or sheet.size_bytes < 0:
+            raise ValueError(f"sheets[{index}] is invalid")
+        roles.append(sheet.logical_role)
+    if len(set(roles)) != len(roles):
+        raise ValueError("sheet roles must be unique")
+
+
+def _validate_package_structure(package: CalculationPackage) -> None:
+    if not isinstance(package, CalculationPackage):
+        raise ValueError("calculation package type is invalid")
+    _validate_snapshot(package.input_snapshot)
+    _validate_ranked_variants(package.ranked_variants)
+    _validate_checks(package.checks)
+    _validate_sheets(package.sheets)
+    if not isinstance(package.selected_id, str) or not package.selected_id.strip():
+        raise ValueError("selected_id is invalid")
+    if not isinstance(package.algorithm_version, str) or not package.algorithm_version.strip():
+        raise ValueError("algorithm_version is invalid")
+    if not isinstance(package.catalog_digest, str) or not package.catalog_digest.strip():
+        raise ValueError("catalog_digest is invalid")
+    for label, value in (("input_sha256", package.input_sha256), ("canonical_sha256", package.canonical_sha256), ("sheet_manifest_sha256", package.sheet_manifest_sha256)):
+        if not _valid_sha(value):
+            raise ValueError(f"{label} is invalid")
+    envelope = _require_mapping(package.envelope, "envelope")
+    if any(not isinstance(key, str) or not isinstance(value, str) for key, value in envelope.items()):
+        raise ValueError("envelope values must be strings")
 
 
 def _plain(value):
@@ -136,10 +284,14 @@ def canonical_input_snapshot(
             "section_crop_box": project.section_crop_box,
         },
     }
-    return _plain(snapshot)
+    normalized = _plain(snapshot)
+    _validate_snapshot(normalized)
+    return normalized
 
 
 def _ranked_snapshot(item: RankedVariant) -> dict[str, object]:
+    if not isinstance(item, RankedVariant):
+        raise ValueError("ranked variant must be RankedVariant")
     return _plain({
         "candidate_id": item.candidate_id,
         "candidate": item.candidate,
@@ -194,14 +346,17 @@ def build_calculation_package(
     if not str(algorithm_version).strip():
         raise ValueError("algorithm_version is required")
     normalized_snapshot = _plain(snapshot)
+    _validate_snapshot(normalized_snapshot)
     catalog_digest = str(normalized_snapshot.get("catalog_digest", ""))
     if not catalog_digest:
         raise ValueError("snapshot catalog_digest is required")
     ranked_snapshots = tuple(_ranked_snapshot(item) for item in ranked)
+    _validate_ranked_variants(ranked_snapshots)
     ids = [str(item.get("candidate_id", "")) for item in ranked_snapshots]
     if not selected_id or ids.count(selected_id) != 1:
         raise ValueError("selected_id must identify exactly one ranked variant")
     normalized_checks = tuple(_plain(item) for item in checks)
+    _validate_checks(normalized_checks)
     sheets: list[SheetArtifact] = []
     for role, path in _sheet_items(sheet_files):
         if not role.strip() or not path.is_file():
@@ -213,7 +368,7 @@ def build_calculation_package(
     )
     canonical_sha = _sha256_bytes(_canonical_bytes(block))
     manifest_sha = _sha256_bytes(_canonical_bytes(_manifest(sheets)))
-    return CalculationPackage(
+    package = CalculationPackage(
         PACKAGE_SCHEMA_VERSION,
         normalized_snapshot,
         input_sha,
@@ -227,6 +382,8 @@ def build_calculation_package(
         manifest_sha,
         {},
     )
+    _validate_package_structure(package)
+    return package
 
 
 def _package_dict(package: CalculationPackage) -> dict[str, object]:
@@ -248,9 +405,22 @@ def _package_dict(package: CalculationPackage) -> dict[str, object]:
     }
 
 
-def _integrity_errors(package: CalculationPackage, *, verify_files: bool = True) -> list[str]:
+def _sheet_path(sheet: SheetArtifact, base_dir: Path | None = None) -> Path:
+    path = Path(sheet.path)
+    if not path.is_absolute() and base_dir is not None:
+        path = base_dir / path
+    return path
+
+
+def _integrity_errors(
+    package: CalculationPackage,
+    *,
+    verify_files: bool = True,
+    base_dir: Path | None = None,
+) -> list[str]:
     errors: list[str] = []
     try:
+        _validate_package_structure(package)
         if package.schema_version != PACKAGE_SCHEMA_VERSION:
             errors.append("unsupported schema")
         if package.catalog_digest != str(package.input_snapshot.get("catalog_digest", "")):
@@ -263,7 +433,7 @@ def _integrity_errors(package: CalculationPackage, *, verify_files: bool = True)
         )
         if package.canonical_sha256 != _sha256_bytes(_canonical_bytes(block)):
             errors.append("canonical digest mismatch")
-        ids = [str(item.get("candidate_id", "")) for item in package.ranked_variants]
+        ids = [str(item["candidate_id"]) for item in package.ranked_variants]
         if ids.count(package.selected_id) != 1:
             errors.append("selected variant mismatch")
         roles = [sheet.logical_role for sheet in package.sheets]
@@ -273,12 +443,12 @@ def _integrity_errors(package: CalculationPackage, *, verify_files: bool = True)
             errors.append("sheet manifest mismatch")
         if verify_files:
             for sheet in package.sheets:
-                path = Path(sheet.path)
+                path = _sheet_path(sheet, base_dir)
                 if not path.is_file():
                     errors.append(f"missing sheet {sheet.logical_role}")
                 elif path.stat().st_size != sheet.size_bytes or _sha256_file(path) != sheet.sha256:
                     errors.append(f"sheet digest mismatch {sheet.logical_role}")
-    except (OSError, TypeError, ValueError, KeyError):
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
         errors.append("malformed canonical content")
     return errors
 
@@ -310,13 +480,43 @@ def _archive_path(target: Path) -> Path:
     raise ValueError("Calculation package archive limit exceeded")
 
 
+def _portable_package(target: Path, package: CalculationPackage) -> CalculationPackage:
+    artifact_dir = target.parent / "artifacts"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    portable: list[SheetArtifact] = []
+    for sheet in package.sheets:
+        source = _sheet_path(sheet)
+        suffix = source.suffix.lower() or ".bin"
+        destination = artifact_dir / f"{sheet.sha256}{suffix}"
+        if destination.exists():
+            if destination.stat().st_size != sheet.size_bytes or _sha256_file(destination) != sheet.sha256:
+                raise ValueError(f"Immutable sheet artifact is corrupt: {sheet.logical_role}")
+        else:
+            temporary = artifact_dir / f".{destination.name}.{uuid4().hex}.tmp"
+            try:
+                shutil.copy2(source, temporary)
+                if temporary.stat().st_size != sheet.size_bytes or _sha256_file(temporary) != sheet.sha256:
+                    raise ValueError(f"Sheet changed while packaging: {sheet.logical_role}")
+                temporary.replace(destination)
+            finally:
+                if temporary.exists():
+                    temporary.unlink()
+        relative = destination.relative_to(target.parent).as_posix()
+        portable.append(replace(sheet, path=relative))
+    result = replace(package, sheets=tuple(portable))
+    if _integrity_errors(result, base_dir=target.parent):
+        raise ValueError("Cannot persist calculation package artifacts")
+    return result
+
+
 def save_calculation_package(path: Path, package: CalculationPackage) -> None:
     target = Path(path)
     if _integrity_errors(package):
         raise ValueError("Cannot save a corrupt calculation package")
     target.parent.mkdir(parents=True, exist_ok=True)
+    portable_package = _portable_package(target, package)
     serialized = json.dumps(
-        _plain(_package_dict(package)), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False,
+        _plain(_package_dict(portable_package)), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False,
     )
     temporary = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
     try:
@@ -338,7 +538,7 @@ def load_calculation_package(path: Path) -> CalculationPackage:
     if not isinstance(raw, dict) or raw.get("schema_version") != PACKAGE_SCHEMA_VERSION:
         raise ValueError("Unsupported calculation package schema")
     try:
-        canonical = raw["canonical"]
+        canonical = _require_mapping(raw["canonical"], "canonical")
         sheets = tuple(SheetArtifact(**item) for item in raw["sheets"])
         package = CalculationPackage(
             int(raw["schema_version"]),
@@ -356,6 +556,10 @@ def load_calculation_package(path: Path) -> CalculationPackage:
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("Malformed calculation package") from exc
-    if _integrity_errors(package):
+    if _integrity_errors(package, base_dir=source.parent):
         raise ValueError("Corrupt calculation package")
-    return package
+    resolved_sheets = tuple(
+        replace(sheet, path=str(_sheet_path(sheet, source.parent).resolve()))
+        for sheet in package.sheets
+    )
+    return replace(package, sheets=resolved_sheets)
