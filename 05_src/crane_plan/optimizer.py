@@ -727,6 +727,29 @@ def _duration(project: ProjectInput, placements: list[Placement]) -> float:
     return _duration_ledger(project,placements)[0]
 
 
+def _capacity_reserve(project: ProjectInput, placements: list[Placement],
+                      configurations: dict[str, CraneConfiguration]) -> float | None:
+    """Return the worst proven relative Q(R) reserve for assigned operations."""
+    margins: list[float] = []
+    for placement in placements:
+        configuration = configurations.get(placement.crane_id)
+        if configuration is None:
+            return None
+        for point_index in placement.assigned_work_points:
+            if not 0 <= point_index < len(project.work_points):
+                return None
+            point = project.work_points[point_index]
+            radius = distance((placement.x, placement.y), point.point)
+            allowed = allowed_capacity_kg(configuration, radius)
+            if allowed <= 0:
+                return None
+            for load_index in point.assigned_load_indices():
+                if not 0 <= load_index < len(project.loads) or not project.loads[load_index].active:
+                    continue
+                margins.append(max(0.0, (allowed - project.loads[load_index].total_kg) / allowed))
+    return min(margins) if margins else None
+
+
 def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration], step_m: float = 2.0) -> list[str]:
     """Объяснить пользователю, почему поиск не дал допустимого размещения."""
     reasons: list[str] = []
@@ -954,6 +977,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         scenario.total_active_lifts=total_lifts
         scenario.accounted_lifts=accounted_lifts
         scenario.crane_work_hours=work_hours
+        scenario.capacity_reserve_ratio=_capacity_reserve(project, scenario.placements, configs_by_id)
         scenario.placements=[replace(p,radial_limits_m=_radial_work_envelope(p,project)) for p in scenario.placements]
         chosen={p.crane_id for p in scenario.placements}; audit=[]
         for config in sorted(configs,key=lambda item:(item.priority,item.model)):

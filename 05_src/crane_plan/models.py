@@ -415,6 +415,9 @@ class ScenarioResult:
     route_failures: list[RouteFailure] = field(default_factory=list)
     # Explicit Stage 1 operation ownership: legacy operation ID -> one-based crane slot.
     operation_assignment_slots: dict[str, int] = field(default_factory=dict)
+    # Worst verified relative Q(R) margin among assigned operations.  None
+    # means the legacy producer did not preserve the capacity evidence.
+    capacity_reserve_ratio: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return _plain_value(asdict(self))

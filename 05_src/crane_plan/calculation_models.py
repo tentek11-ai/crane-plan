@@ -61,3 +61,25 @@ class SearchOutcome:
     candidates: tuple[ScenarioResult, ...]
     checked: int
     elapsed_s: float
+
+
+@dataclass(frozen=True)
+class VariantMetrics:
+    priority: Literal["balanced", "speed", "cost"]
+    weights: tuple[float, float, float]
+    raw: dict[str, float]
+    normalized: dict[str, float]
+    weighted: dict[str, float]
+    total_score: float
+    commercial_cost_available: bool
+    cost_basis: Literal["commercial_cost", "organizational_complexity"]
+    cost_note: str
+
+
+@dataclass(frozen=True)
+class RankedVariant:
+    candidate_id: str
+    candidate: ScenarioResult
+    metrics: VariantMetrics
+    rank: int
+    selection_explanation: str = ""

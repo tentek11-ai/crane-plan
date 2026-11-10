@@ -171,6 +171,9 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(result.total_active_lifts,160)
         self.assertEqual(result.accounted_lifts,160)
         self.assertGreater(result.calendar_days,.5)
+        self.assertIsNotNone(result.capacity_reserve_ratio)
+        self.assertGreaterEqual(result.capacity_reserve_ratio,0.0)
+        self.assertLessEqual(result.capacity_reserve_ratio,1.0)
 
     def test_restricted_zone_blocks_boom_direction(self):
         project = ProjectInput(
