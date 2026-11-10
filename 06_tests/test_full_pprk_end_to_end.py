@@ -329,7 +329,7 @@ class GuiReleaseRegressionTests(unittest.TestCase):
             self.assertEqual(path.name, "ППРк_предварительный.pdf")
             title = PdfReader(path).pages[0].extract_text()
             self.assertIn("предварительная автоматизированная редакция", title)
-            self.assertIn("предварительная", title)
+            self.assertIn("НЕ ДЛЯ ВЫПУСКА", title)
             protocol = json.loads((path.parent / "calculation_protocol_v21.json").read_text(encoding="utf-8"))
             self.assertEqual(protocol["input_sha256"], verification.protocol.input_sha256)
 
@@ -543,7 +543,7 @@ def check_portable_release(directory):
             parts = Path(name).parts
             if any(p in excluded or p.startswith(".env.") for p in parts) or name.endswith((".pyc", ".pyo")):
                 raise AssertionError(f"Scratch/cache/secret in archive: {name}")
-            if "тружен" in name.casefold() or "reference.pdf" in name.casefold():
+            if "source-analogue" in name.casefold() or "reference.pdf" in name.casefold():
                 raise AssertionError(f"Source analogue in archive: {name}")
             if name.lower().endswith(".pdf"):
                 if hashlib.sha256(package.read(name)).hexdigest() == "d586d1840d221c96041db449b7d6868824a328e66b25a21c6e6bee0fa4410392":
@@ -594,6 +594,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         self.assertTrue(any("консервативной грузовой характеристике" in text for text in self.verification.messages))
         self.assertEqual(self.release.bundle.effective_status, ReleaseStatus.PRELIMINARY)
         self.assertIn("предварительная автоматизированная редакция", self.texts[0])
+        self.assertIn("НЕ ДЛЯ ВЫПУСКА", self.texts[0])
         for index in (0, 1):
             self.assertTrue(any(c.crane_id == f"SCENARIO-1-CRANE-{index + 1}" and c.passed
                 for c in self.verification.engine_result.verification.checks))
@@ -703,7 +704,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
     def test_no_reference_identity_source_paths_blank_or_overflowing_text(self):
         text = "\n".join(self.texts) + str(self.reader.metadata)
         for forbidden in ("ППР ЦЕНТР", "27.06-23", "AUTODESK EDUCATIONAL PRODUCT",
-                          "Тружен", "F:/", "F:\\", str(ROOT), str(self.directory),
+                          "SOURCE-ANALOGUE", "F:/", "F:\\", str(ROOT), str(self.directory),
                           "source_page", "reference_clip", "d586d1840d221c96041db449b7d6868824a328e66b25a21c6e6bee0fa4410392"):
             self.assertNotIn(forbidden.casefold(), text.casefold())
         with pdfplumber.open(self.path) as pdf:

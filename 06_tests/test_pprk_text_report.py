@@ -294,7 +294,7 @@ class PPRKTextReportTests(unittest.TestCase):
         self.assertIn("LONG-45", text)
         self.assertIn("НЕ ЗАПОЛНЕНО: developer_name", text)
         self.assertIn("Перемещение груза над людьми запрещается", text)
-        for forbidden in ("Тружеников", "Хамовник", "АрхиКом", "AC-TRZ"):
+        for forbidden in ("SOURCE-ANALOGUE", "PRIVATE-DISTRICT", "PRIVATE-DESIGNER", "PRIVATE-PROJECT-CODE"):
             self.assertNotIn(forbidden, text)
 
     def test_contents_uses_actual_start_page_when_a_section_wraps(self):

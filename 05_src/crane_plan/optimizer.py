@@ -79,16 +79,24 @@ def _assigned_load(project: ProjectInput, wp_index: int):
 
 
 def _unassigned_active_load_indices(project: ProjectInput) -> list[int]:
-    assigned={wp.load_index for wp in project.work_points if 0<=wp.load_index<len(project.loads)}
+    assigned={
+        load_index
+        for wp in project.work_points
+        for load_index in wp.assigned_load_indices()
+        if 0 <= load_index < len(project.loads)
+    }
     return [index for index,load in enumerate(project.loads) if load.active and index not in assigned]
 
 
 def _loads_for_work_point(project: ProjectInput, wp_index: int):
     """Назначенный груз и консервативно все активные грузы без своей точки."""
-    assigned=_assigned_load(project,wp_index)
-    loads=[] if assigned is None else [assigned]
-    loads.extend(project.loads[index] for index in _unassigned_active_load_indices(project))
-    return loads
+    point = project.work_points[wp_index]
+    indices = [
+        index for index in point.assigned_load_indices()
+        if 0 <= index < len(project.loads) and project.loads[index].active
+    ]
+    indices.extend(index for index in _unassigned_active_load_indices(project) if index not in indices)
+    return [project.loads[index] for index in indices]
 
 
 def _coverage(point: Point, config: CraneConfiguration, project: ProjectInput,
@@ -330,11 +338,27 @@ def _plan_logistics_for_placement(
         chains = build_logistics_chains(project.site, work_point, work_index=work_index)
         if not chains:
             continue
-        load_indices = [work_point.load_index] + [index for index in unassigned if index != work_point.load_index]
+        load_indices = [
+            index for index in work_point.assigned_load_indices()
+            if 0 <= index < len(project.loads) and project.loads[index].active
+        ]
+        load_indices.extend(index for index in unassigned if index not in load_indices)
         for load_index in load_indices:
             chain_results: list[ChainPlanResult] = []
             for chain in chains:
-                load_chain = [replace(leg, load_index=load_index) for leg in chain]
+                operation_id = f"OP-W{work_index + 1}-L{load_index + 1}"
+                load_chain = [
+                    replace(
+                        leg,
+                        load_index=load_index,
+                        operation_id=(
+                            operation_id
+                            if leg_index == len(chain) - 1
+                            else f"{operation_id}:{leg.source_id}->{leg.destination_id}"
+                        ),
+                    )
+                    for leg_index, leg in enumerate(chain)
+                ]
                 chain_results.append(
                     evaluate_logistics_chain(placement, load_chain, project, settings, configuration, other_cranes)
                 )
@@ -678,10 +702,33 @@ def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], 
     levels[higher_index]=base_level+vertical_centerline_separation
     pa=replace(a,assigned_work_points=work_assignments[0],assigned_contour_points=contour_assignments[0],assigned_logistics_zones=logistics_assignments[0],max_radius_m=required_radii[0],required_hook_height_m=required_heights[0],jib_length_m=mounted_jibs[0],jib_level_m=levels[0],allowed_sector_start_deg=sectors[0][0],allowed_sector_end_deg=sectors[0][1],tower_exclusion_start_deg=tower_exclusions[0][0],tower_exclusion_end_deg=tower_exclusions[0][1])
     pb=replace(b,assigned_work_points=work_assignments[1],assigned_contour_points=contour_assignments[1],assigned_logistics_zones=logistics_assignments[1],max_radius_m=required_radii[1],required_hook_height_m=required_heights[1],jib_length_m=mounted_jibs[1],jib_level_m=levels[1],allowed_sector_start_deg=sectors[1][0],allowed_sector_end_deg=sectors[1][1],tower_exclusion_start_deg=tower_exclusions[1][0],tower_exclusion_end_deg=tower_exclusions[1][1])
-    pa,wa=_with_tie_in_plan(pa,configs[pa.crane_id],project,levels[0])
-    pb,wb=_with_tie_in_plan(pb,configs[pb.crane_id],project,levels[1])
-    if pa is None or pb is None:
+    # The tie planner accepts hook heights, while ``jib_level_m`` is the
+    # underside of the structural jib. Select actual supported mast heights
+    # first, then separate the upper jib from the complete lower jib envelope.
+    placements = [pa, pb]
+    tie_warnings = [[], []]
+    lower = placements[lower_index]
+    lower, tie_warnings[lower_index] = _with_tie_in_plan(
+        lower, configs[lower.crane_id], project,
+        levels[lower_index] + jib_heights[lower_index],
+    )
+    if lower is None:
         return None
+    placements[lower_index] = lower
+    levels[lower_index] = lower.accepted_crane_height_m - jib_heights[lower_index]
+    upper = placements[higher_index]
+    upper, tie_warnings[higher_index] = _with_tie_in_plan(
+        upper, configs[upper.crane_id], project,
+        levels[lower_index] + jib_heights[lower_index]
+        + VERTICAL_FREE_CLEARANCE_M + jib_heights[higher_index],
+    )
+    if upper is None:
+        return None
+    placements[higher_index] = upper
+    levels[higher_index] = upper.accepted_crane_height_m - jib_heights[higher_index]
+    pa, pb = [replace(placement, jib_level_m=level)
+              for placement, level in zip(placements, levels)]
+    wa, wb = tie_warnings
     overlap_area,overlap_polygon=_circle_overlap(centers[0],mounted_jibs[0],centers[1],mounted_jibs[1])
     plan=JointCranePlan(axis_distance,5.0,sum(tower_radii),levels[higher_index]-levels[lower_index],higher_index+1,higher_index+1,bool(overlap_polygon),overlap_area,overlap_polygon,[
         f"К{higher_index+1} является высотным и операционным приоритетом в общей зоне.",
@@ -710,20 +757,23 @@ def _operation_ledger(
         return 0.0, 0, 0, [], None
     operation_assignment_slots = operation_assignment_slots or {}
     work_hours = [0.0 for _ in placements]
-    total_lifts=sum(load.lifts for load in project.loads if load.active)
+    total_lifts=0
     accounted_lifts=0
     capacity_margins: list[float] = []
     for load_index, load in enumerate(project.loads):
         if not load.active:
             continue
-        points = [
+        explicit_points = [
             point_index for point_index, point in enumerate(project.work_points)
             if load_index in point.assigned_load_indices()
-        ] or list(range(len(project.work_points)))
+        ]
+        points = explicit_points or list(range(len(project.work_points)))
         if not points:
             continue
-        accounted_lifts += load.lifts
-        per_point_lifts = load.lifts / len(points)
+        operation_count = len(explicit_points) if explicit_points else 1
+        total_lifts += load.lifts * operation_count
+        accounted_lifts += load.lifts * operation_count
+        per_point_lifts = load.lifts if explicit_points else load.lifts / len(points)
         for point_index in points:
             operation_id = f"OP-W{point_index + 1}-L{load_index + 1}"
             explicit_slot = operation_assignment_slots.get(operation_id)

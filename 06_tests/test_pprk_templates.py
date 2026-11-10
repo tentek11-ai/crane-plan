@@ -184,7 +184,7 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
     def test_catalog_contains_no_reference_project_identifiers(self):
         raw = (ROOT / "05_src/crane_plan/assets/pprk/sections.json").read_text(encoding="utf-8").lower()
 
-        for forbidden in ("тружеников", "хамовник", "ac-trz", "архиком", "вл.12", "27.06-23"):
+        for forbidden in ("source-analogue", "private-district", "private-project-code", "private-designer", "private-address", "27.06-23"):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, raw)
 

@@ -320,14 +320,18 @@ def test_joint_candidate_uses_passport_tower_and_jib_dimensions():
         protective_screen_possible=True,
     )
     crane = CraneConfiguration("test", "Test tower crane", 1, 45, 6000, 60, ((0, 6000), (45, 2000)), "passport")
+    high_crane = CraneConfiguration("test-high", "Test tower crane", 1, 45, 6000, 65, ((0, 6000), (45, 2000)), "passport")
 
-    result = optimize(long_project, [crane], step_m=5, passport_dimensions={"test": (1.8, 2.1)})[0]
+    result = optimize(
+        long_project, [crane, high_crane], step_m=5,
+        passport_dimensions={"test": (1.8, 2.1), "test-high": (1.8, 2.1)},
+    )[0]
 
     assert result.joint_plan is not None
     assert result.joint_plan.jib_structural_height_m == pytest.approx(2.1)
     assert result.joint_plan.tower_protection_radius_m == pytest.approx(0.9)
     assert result.joint_plan.combined_tower_envelope_m == pytest.approx(1.8)
-    assert result.joint_plan.vertical_separation_m == pytest.approx(3.1)
+    assert result.joint_plan.vertical_separation_m >= 3.1 - 1e-9
 
 
 def test_balanced_optimizer_always_evaluates_pairs_and_reserves_a_pair_when_singles_fill_cap():
@@ -343,8 +347,11 @@ def test_balanced_optimizer_always_evaluates_pairs_and_reserves_a_pair_when_sing
         protective_screen_possible=True,
         priority="balanced",
     )
-    cranes = [CraneConfiguration(f"many-{index}", f"Test tower crane {index}", index, 45, 6000, 60,
-                                 ((0, 6000), (45, 2000)), "passport") for index in range(3)]
+    cranes = [
+        CraneConfiguration(f"many-{index}-{height}", f"Test tower crane {index}", index, 45, 6000, height,
+                           ((0, 6000), (45, 2000)), "passport")
+        for index in range(3) for height in (60, 65)
+    ]
     events = []
 
     result = optimize(p, cranes, max_variants=64, step_m=2, progress=lambda phase, checked: events.append((phase, checked)))

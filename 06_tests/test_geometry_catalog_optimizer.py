@@ -136,7 +136,7 @@ class OptimizerTests(unittest.TestCase):
 
         result = optimize(project, [crane], step_m=5)[0]
 
-        self.assertIn(result.status,{"PASS","PASS_WITH_CONDITIONS"})
+        self.assertIn(result.status,{"PASS","PASS_WITH_CONDITIONS"}, result.reasons)
         self.assertEqual(result.total_active_lifts,160)
         self.assertEqual(result.accounted_lifts,160)
         self.assertTrue(any("без отдельной точки" in warning for warning in result.warnings))
@@ -174,6 +174,34 @@ class OptimizerTests(unittest.TestCase):
         self.assertIsNotNone(result.capacity_reserve_ratio)
         self.assertGreaterEqual(result.capacity_reserve_ratio,0.0)
         self.assertLessEqual(result.capacity_reserve_ratio,1.0)
+
+    def test_every_selected_point_load_pair_has_exact_route_and_lift_accounting(self):
+        project=ProjectInput(
+            "Тест","Москва",2026,"","",0,10,
+            SiteInput(
+                [(0,0),(24,0),(24,24),(0,24)],
+                [(6,5),(18,5),(18,13),(6,13)],
+                unloading_zone=[(1.25,2),(4.5,2),(4.5,5),(1.25,5)],
+                min_crane_to_building_m=1,max_crane_to_building_m=30,
+            ),
+            [Load("A",500,50,1,1,1,70),Load("B",600,50,1,1,1,90)],
+            [
+                WorkPoint(7.5,6.75,10,0,critical_load_indices=[0,1]),
+                WorkPoint(16.5,11.25,10,0,critical_load_indices=[0,1]),
+            ],
+            protective_screen_possible=True,
+        )
+        crane=CraneConfiguration("test","130 EC-B 6",1,20,6000,44.4,((0,6000),(20,6000)),"test")
+
+        result=optimize(project,[crane],step_m=6)[0]
+
+        self.assertIn(result.status,{"PASS","PASS_WITH_CONDITIONS"}, result.reasons)
+        self.assertEqual(
+            {route.operation_id for route in result.routes},
+            {"OP-W1-L1","OP-W1-L2","OP-W2-L1","OP-W2-L2"},
+        )
+        self.assertEqual(result.total_active_lifts,320)
+        self.assertEqual(result.accounted_lifts,320)
 
     def test_restricted_zone_blocks_boom_direction(self):
         project = ProjectInput(
@@ -226,7 +254,8 @@ class OptimizerTests(unittest.TestCase):
             protective_screen_possible=True,
         )
         crane = CraneConfiguration("test","Тестовый башенный кран",1,45,6000,60,((0,6000),(45,2000)),"test")
-        result = optimize(project,[crane],step_m=5)
+        high_crane = CraneConfiguration("test-high","Тестовый башенный кран",1,45,6000,65,((0,6000),(45,2000)),"test")
+        result = optimize(project,[crane, high_crane],step_m=5)
         self.assertIn(result[0].status,{"PASS","PASS_WITH_CONDITIONS"})
         self.assertEqual(len(result[0].placements),2)
         self.assertTrue(any("Совместная работа" in warning for warning in result[0].warnings))

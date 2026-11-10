@@ -50,7 +50,7 @@ class ProjectIOTests(unittest.TestCase):
     def test_schema_v4_persists_full_release_configuration(self):
         project = sample_project()
         project.pprk_release.title = "Полный комплект ППРк"
-        project.pprk_release.object_address = "Москва, Тружеников пер."
+        project.pprk_release.object_address = "Испытательный адрес"
         project.pprk_release.approvals = [ApprovalSlot(organization="Заказчик", full_name="Иванов И.И.")]
         project.pprk_release.external_documents = [
             ExternalDocument("foundation", "Проект фундамента", required=True, present=False)

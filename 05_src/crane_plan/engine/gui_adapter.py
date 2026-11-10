@@ -98,16 +98,13 @@ def _configuration_for_placement(
     jib_length_m: float,
     catalog: tuple[CraneConfigurationV3, ...],
 ) -> tuple[CraneConfigurationV3 | None, AdapterIssue | None, str | None]:
-    if crane_id != BASE_LEGACY_CONFIGURATION_ID:
-        return None, AdapterIssue(
-            "CONFIGURATION_NOT_IN_V3_CATALOG",
-            f"Конфигурация {crane_id} пока не подтверждена в каталоге V3.",
-        ), None
-    base = next((item for item in catalog if item.id == BASE_V3_CONFIGURATION_ID), None)
+    base = next((item for item in catalog if item.id == crane_id), None)
+    if base is None and crane_id == BASE_LEGACY_CONFIGURATION_ID:
+        base = next((item for item in catalog if item.id == BASE_V3_CONFIGURATION_ID), None)
     if base is None:
         return None, AdapterIssue(
             "CONFIGURATION_NOT_IN_V3_CATALOG",
-            f"В каталоге V3 отсутствует {BASE_V3_CONFIGURATION_ID}.",
+            f"Конфигурация {crane_id} не подтверждена в каталоге V3.",
         ), None
     actual_jib = jib_length_m or base.jib_length_m
     if not any(abs(actual_jib - allowed) <= EPS for allowed in base.allowed_jib_lengths_m):
@@ -370,15 +367,44 @@ def adapt_scenario_v21(
             source_id, destination_id = "selected-logistics", f"work-{work_number}"
         selected_waypoints = selected.waypoints
         transport_height = selected.transport_hook_height_m
-        if requests is not None and source_id.startswith("storage-"):
-            generic_id = f"WP{work_number}:unloading->{source_id}"
-            exact_feeder_ids = {f"{identifier}:unloading->{source_id}" for identifier in exact_ids if identifier}
-            exact_feeders = [route for route in scenario.routes if route.operation_id in exact_feeder_ids]
-            generic_feeders = [route for route in scenario.routes if route.operation_id == generic_id]
+        if requests is not None:
+            exact_feeders = [
+                route for route in scenario.routes
+                if any(
+                    route.operation_id.startswith(f"{identifier}:unloading->storage-")
+                    for identifier in exact_ids if identifier
+                )
+            ]
+            generic_feeders = [
+                route for route in scenario.routes
+                if route.operation_id.startswith(f"WP{work_number}:unloading->storage-")
+            ] if source_id.startswith("storage-") else []
             feeders = exact_feeders if exact_feeders else generic_feeders
-            if len(feeders) != 1:
+            if not feeders and not source_id.startswith("storage-"):
+                feeders = []
+            elif len(feeders) != 1:
                 code = "AMBIGUOUS_FEEDER_ROUTE" if feeders else "FEEDER_ROUTE_REQUIRED"
                 issues.append(AdapterIssue(code, f"Feeder route for operation {operation.id} is not unique."))
+                continue
+            if not feeders:
+                operation_routes.append(
+                    OperationRouteV3(
+                        operation.id,
+                        placement_id,
+                        transport_height,
+                        tuple(
+                            RouteWaypointV3(
+                                waypoint.x,
+                                waypoint.y,
+                                waypoint.hook_height_m,
+                                waypoint.movement,
+                            )
+                            for waypoint in selected_waypoints
+                        ),
+                        source_id,
+                        destination_id,
+                    )
+                )
                 continue
             first_leg = feeders[0]
             if len(first_leg.waypoints) < 2 or len(selected.waypoints) < 2:

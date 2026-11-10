@@ -10,7 +10,7 @@ from pathlib import Path
 
 APP_DIRECTORIES = ("02_processed_data", "05_src", "library")
 APP_FILES = ("README.md", "requirements-lock.txt")
-REFERENCE_PDF_NAME = "ППРк_Труженников пер (1).pdf".casefold()
+PRIVATE_REFERENCE_NAMES = {"source_analogue.pdf"}
 REFERENCE_PDF_SHA256 = "d586d1840d221c96041db449b7d6868824a328e66b25a21c6e6bee0fa4410392"
 
 
@@ -19,7 +19,7 @@ def _ignore_generated(_directory: str, names: list[str]) -> set[str]:
         name
         for name in names
         if name == "__pycache__"
-        or name.casefold() == REFERENCE_PDF_NAME
+        or name.casefold() in PRIVATE_REFERENCE_NAMES
         or (name.lower().endswith('.pdf')
             and (Path(_directory) / name).is_file()
             and hashlib.sha256((Path(_directory) / name).read_bytes()).hexdigest() == REFERENCE_PDF_SHA256)
@@ -33,6 +33,14 @@ def _write_archive(release_dir: Path, archive: Path) -> None:
         for path in sorted(release_dir.rglob("*")):
             if path.is_file():
                 package.write(path, path.relative_to(release_dir.parent))
+
+
+def _ignore_runtime_generated(directory: str, names: list[str]) -> set[str]:
+    ignored = _ignore_generated(directory, names)
+    ignored.update(name for name in names
+                   if name.casefold() in {'test', 'tests'}
+                   and (Path(directory) / name).is_dir())
+    return ignored
 
 
 def build_portable_release(
@@ -90,7 +98,7 @@ def build_portable_release(
         raise ValueError("Invalid packaged PPRk asset library: " + "; ".join(
             f"{issue.asset_id}: {issue.code}: {issue.message}" for issue in packaged_issues))
 
-    shutil.copytree(runtime_source, release_dir / "runtime", ignore=_ignore_generated)
+    shutil.copytree(runtime_source, release_dir / "runtime", ignore=_ignore_runtime_generated)
     shutil.copy2(project_root / "Запустить КранПлан.bat", release_dir / "Запустить КранПлан.bat")
     shutil.copy2(
         project_root / "07_docs" / "USER_GUIDE.md",

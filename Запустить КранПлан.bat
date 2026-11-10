@@ -2,23 +2,22 @@
 chcp 65001 >nul
 setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
+set "PYTHONIOENCODING=utf-8"
 set "APP_ROOT=%~dp0"
 if exist "%APP_ROOT%runtime\python.exe" goto portable
 set "BUNDLED_PY=C:\Users\Владимир\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
 if not exist "%BUNDLED_PY%" (
   echo Python runtime not found. Use the portable build or install Python 3.12.
-  pause
   exit /b 1
 )
 set "PYTHONPATH=%APP_ROOT%05_src"
-"%BUNDLED_PY%" "%APP_ROOT%05_src\main.py"
+"%BUNDLED_PY%" "%APP_ROOT%05_src\main.py" %*
+set "CP_EXIT_CODE=%ERRORLEVEL%"
 goto done
 
 :portable
 for %%D in (K L M N P Q R S T U V W X Y Z) do if not exist %%D:\ goto use_drive_%%D
-echo No free drive letter is available for the portable launcher.
-pause
-exit /b 1
+goto portable_direct
 :use_drive_K
 set "CP_DRIVE=K:"
 goto mapped
@@ -65,8 +64,16 @@ goto mapped
 set "CP_DRIVE=Z:"
 :mapped
 subst %CP_DRIVE% "%APP_ROOT%"
+if errorlevel 1 goto portable_direct
 set "PYTHONPATH=%CP_DRIVE%\app\05_src"
-"%CP_DRIVE%\runtime\python.exe" "%CP_DRIVE%\app\05_src\main.py"
+"%CP_DRIVE%\runtime\python.exe" "%CP_DRIVE%\app\05_src\main.py" %*
+set "CP_EXIT_CODE=%ERRORLEVEL%"
 subst %CP_DRIVE% /d
+goto done
+
+:portable_direct
+set "PYTHONPATH=%APP_ROOT%app\05_src"
+"%APP_ROOT%runtime\python.exe" "%APP_ROOT%app\05_src\main.py" %*
+set "CP_EXIT_CODE=%ERRORLEVEL%"
 :done
-endlocal
+endlocal & exit /b %CP_EXIT_CODE%

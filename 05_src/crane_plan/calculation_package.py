@@ -494,6 +494,15 @@ def _validate_ranked_variants(ranked_variants) -> None:
 
 
 def _validate_checks(checks) -> None:
+    text_value_codes = {
+        "CONFIGURATION_SUPPORTED", "TIE_SCHEDULE_COMPLETE", "TIE_STAGE_SECTIONS",
+        "BASE_INSIDE_SITE", "BASE_OUTSIDE_BUILDING", "RESTRICTED_ZONE_CLEAR",
+        "BASE_CLEARANCE", "PROTECTIVE_MEASURE_UNSUPPORTED", "NORMATIVE_INPUT_ERROR",
+        "ROUTE_EXACT_CLEAR", "DANGER_ZONE_INSIDE_SITE", "DANGER_ZONE_PROTECTED",
+        "DANGER_ZONE_CONFLICT", "DANGER_ROUTE_INSIDE_SITE", "DANGER_ROUTE_PROTECTED",
+        "SECOND_CRANE_CONFLICT", "PAIR_ASSIGNED_OPERATION_REQUIRED",
+        "PAIR_ROUTE_EVIDENCE_REQUIRED",
+    }
     checks = _require_sequence(checks, "checks")
     for index, check in enumerate(checks):
         check = _require_mapping(check, f"checks[{index}]")
@@ -510,7 +519,12 @@ def _validate_checks(checks) -> None:
             raise ValueError(f"checks[{index}].status is invalid")
         for key in ("measured", "measured_value", "limit"):
             if key in check and check[key] is not None:
-                _require_number(check[key], f"checks[{index}].{key}")
+                value = check[key]
+                if isinstance(value, str):
+                    if check["code"] not in text_value_codes or not value.strip():
+                        raise ValueError(f"checks[{index}].{key} must be a finite number or allowed structured text")
+                else:
+                    _require_number(value, f"checks[{index}].{key}")
         for key in ("units", "operation_id", "crane_id"):
             if key in check and check[key] is not None and not isinstance(check[key], str):
                 raise ValueError(f"checks[{index}].{key} must be a string or null")

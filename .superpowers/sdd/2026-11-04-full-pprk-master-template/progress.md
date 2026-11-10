@@ -30,7 +30,7 @@ Baseline: `a0fd87d`; 257 unittest tests passed, 0 failures, with TEMP/TMP set to
 | Task 10 self-check | UI tests and release guards | Existing report tab | Clean: extend current tab, do not create a second workflow. |
 | Task 11 self-check | Full regression and portable build | All prior tasks | Clean. |
 | Test runner | Plan says `pytest` | Bundled runtime has no pytest | Ruling: use `python -m unittest` equivalents and always set TEMP/TMP inside the worktree; no network dependency installation is needed. The GUI integration save test also pins its own temporary project directory under `tmp/test-temp` and captures `showerror`, preventing Windows Sandbox temp failures from opening a misleading real dialog. |
-| Reference PDF | Task 1 needs source outside repo | Read-only extraction | Ruling: use `F:/работа/аспирантура/апробация/ППРк_Труженников пер (1).pdf`; do not modify or package the source PDF. |
+| Reference PDF | Task 1 needs source outside repo | Read-only extraction | Ruling: use the reference source PDF outside the repository; do not modify or package the source PDF. |
 
 ## Task status
 

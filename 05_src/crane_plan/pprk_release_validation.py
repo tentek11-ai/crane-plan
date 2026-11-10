@@ -15,8 +15,8 @@ from pypdf.generic import IndirectObject
 from .pprk_assets import FORBIDDEN_STRINGS
 
 
-FORBIDDEN_RELEASE_STRINGS = (*FORBIDDEN_STRINGS, "Тружеников", "Труженников",
-    "Хамовник", "AC-TRZ", "АрхиКом", "F:/работа/аспирантура/апробация")
+FORBIDDEN_RELEASE_STRINGS = (*FORBIDDEN_STRINGS, "SOURCE-ANALOGUE",
+    "PRIVATE-DISTRICT", "PRIVATE-DESIGNER", "PRIVATE-PROJECT-CODE", "F:/private/reference")
 
 
 class ForbiddenReferenceError(ValueError):

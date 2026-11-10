@@ -46,6 +46,17 @@ def _with_fixed_assignments(project: ProjectInput, candidate: ScenarioResult,
         if existing is not None and existing != crane_slot:
             return None
         operation_slots[operation_id] = crane_slot
+    for point_index, point in enumerate(project.work_points):
+        owners = [
+            slot for slot, placement in enumerate(candidate.placements, start=1)
+            if point_index in placement.assigned_work_points
+        ]
+        if not owners:
+            return None
+        for load_index in point.assigned_load_indices():
+            if 0 <= load_index < len(project.loads) and project.loads[load_index].active:
+                operation_id = f"OP-W{point_index + 1}-L{load_index + 1}"
+                operation_slots.setdefault(operation_id, owners[0])
     return replace(candidate, operation_assignment_slots=operation_slots)
 
 

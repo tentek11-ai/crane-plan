@@ -65,9 +65,20 @@ class PortableReleaseBuilderTests(unittest.TestCase):
             (root / "Запустить КранПлан.bat").write_text("@echo off", encoding="utf-8")
             runtime.mkdir()
             (runtime / "python.exe").write_bytes(b"runtime")
+            removed = ('Lib/site-packages/numpy/tests/test_smoke.py',
+                       'Lib/site-packages/pkg/test/check.py', 'Lib/test/check.py')
+            retained = ('Lib/site-packages/numpy/testing/__init__.py',
+                        'Lib/unittest/__init__.py', 'DLLs/_tkinter.pyd',
+                        'tcl/tk8.6/tk.tcl', 'Lib/site-packages/pkg-1.dist-info/METADATA')
+            for relative in removed + retained:
+                target = runtime / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b'fixture')
+            (root / '05_src/tests').mkdir()
+            (root / '05_src/tests/production-data.txt').write_text('keep', encoding='utf-8')
             assets = root / '05_src/crane_plan/assets/pprk'
             shutil.copytree(ROOT / '05_src/crane_plan/assets/pprk', assets)
-            source_name = 'ППРк_Труженников пер (1).pdf'
+            source_name = 'source_analogue.pdf'
             (root / 'library' / source_name).write_bytes(b'private source reference')
 
             # A missing manifest-listed clip must stop the build before output.
@@ -85,6 +96,11 @@ class PortableReleaseBuilderTests(unittest.TestCase):
             self.assertTrue((release_dir / "app/05_src/main.py").is_file())
             self.assertTrue((release_dir / "app/library/cranes/manifest.json").is_file())
             self.assertTrue((release_dir / "runtime/python.exe").is_file())
+            for relative in removed:
+                self.assertFalse((release_dir / 'runtime' / relative).exists(), relative)
+            for relative in retained:
+                self.assertTrue((release_dir / 'runtime' / relative).is_file(), relative)
+            self.assertTrue((release_dir / 'app/05_src/tests/production-data.txt').is_file())
             self.assertTrue((release_dir / "Руководство пользователя.md").is_file())
             self.assertFalse((release_dir / "app/05_src/crane_plan/__pycache__").exists())
             self.assertFalse((release_dir / 'app/library' / source_name).exists())
@@ -94,6 +110,10 @@ class PortableReleaseBuilderTests(unittest.TestCase):
             self.assertTrue(archive.is_file())
             with zipfile.ZipFile(archive) as package:
                 names = set(package.namelist())
+            for relative in removed:
+                self.assertNotIn('CranePlan_Portable_2.1.0/runtime/' + relative, names)
+            for relative in retained:
+                self.assertIn('CranePlan_Portable_2.1.0/runtime/' + relative, names)
             self.assertIn(
                 "CranePlan_Portable_2.1.0/app/05_src/main.py",
                 names,

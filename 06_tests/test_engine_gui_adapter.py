@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -166,6 +167,16 @@ class GuiAdapterTests(unittest.TestCase):
     def test_unknown_crane_is_not_mapped_to_supported_configuration(self):
         adapted = adapt_scenario_v21(make_project(), make_scenario(crane_id="OTHER"), CATALOG, scenario_index=0)
         self.assertIn("CONFIGURATION_NOT_IN_V3_CATALOG", [issue.code for issue in adapted.issues])
+
+    def test_direct_verified_catalogue_id_is_supported_without_legacy_alias(self):
+        direct_catalog = (replace(CATALOG[0], id="CFG-DIRECT"),)
+
+        adapted = adapt_scenario_v21(
+            make_project(), make_scenario(crane_id="CFG-DIRECT"), direct_catalog, scenario_index=0,
+        )
+
+        self.assertEqual(adapted.issues, ())
+        self.assertEqual(adapted.catalog[0].id, "CFG-DIRECT")
 
     def test_two_cranes_are_adapted_with_distinct_assignments(self):
         project = make_project()

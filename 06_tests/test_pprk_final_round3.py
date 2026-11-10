@@ -14,7 +14,8 @@ from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, Na
 from reportlab.pdfgen.canvas import Canvas
 
 import test_pprk_final_round2 as round2
-from test_full_pprk_end_to_end import verify, save_via_gui, external_fixture
+from test_full_pprk_end_to_end import CATALOG, verify, save_via_gui, external_fixture
+from crane_plan.engine import verify_scenario_v21
 from crane_plan.pdf_workspace import render_page
 from crane_plan.pprk_context import build_pprk_context
 from crane_plan.pprk_models import ExternalDocument, ReleaseStatus
@@ -113,21 +114,43 @@ def race_after_staging(root, source, replacement, operation, prior_output=None):
 class Round3Tests(unittest.TestCase):
     assert_gui_atomic_rejection = round2.Round2Tests.assert_gui_atomic_rejection
 
-    def test_float_representation_noise_at_exact_clearance_passes_geometry_gate(self):
-        from crane_plan.report import _joint_vertical_geometry
-
+    def test_float_representation_noise_at_exact_clearance_passes_gui_and_legacy(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for index, (low, high) in enumerate(((30.8, 30.8 + 3), (31.3, 34.3), (61.1, 64.1))):
+            for index, (low, high) in enumerate(((30.8, 30.8 + 3.1), (31.3, 34.4), (61.1, 64.2))):
                 with self.subTest(levels=(low, high)):
                     project, scenario = round2.ready(root / f"fixture-{index}")
-                    scenario.placements[0].jib_level_m = low
-                    scenario.placements[1].jib_level_m = high
-                    scenario.joint_plan.vertical_separation_m = 3
+                    catalog = (
+                        replace(CATALOG[0], id=f"ROUND3-LOW-{index}", max_free_standing_hook_height_m=low + 2.1,
+                                allowed_jib_lengths_m=tuple(sorted(set((*CATALOG[0].allowed_jib_lengths_m, 40.0))))),
+                        replace(CATALOG[0], id=f"ROUND3-HIGH-{index}", max_free_standing_hook_height_m=high + 2.1,
+                                allowed_jib_lengths_m=tuple(sorted(set((*CATALOG[0].allowed_jib_lengths_m, 40.0))))),
+                    )
+                    for placement, configuration, jib_level in zip(scenario.placements, catalog, (low, high)):
+                        placement.crane_id = configuration.id
+                        placement.jib_level_m = jib_level
+                        placement.max_free_standing_height_m = configuration.max_free_standing_hook_height_m
+                        placement.accepted_crane_height_m = configuration.max_free_standing_hook_height_m
+                        placement.tie_in_levels_m = []
+                        placement.tie_in_stage_sections = []
+                        placement.tie_nearest_floors = []
+                        placement.total_additional_sections = 0
+                    scenario.joint_plan.vertical_separation_m = 3.1
+                    scenario.joint_plan.jib_structural_height_m = 2.1
                     scenario.joint_plan.higher_crane_index = 2
-                    separation, clearance = _joint_vertical_geometry(scenario)
-                    self.assertAlmostEqual(separation, 3.0, places=12)
-                    self.assertAlmostEqual(clearance, 1.0, places=12)
+                    checked = verify_scenario_v21(
+                        project, scenario, catalog, scenario_index=0,
+                        run_id="ROUND3-CLEARANCE", created_at="2026-11-10T00:00:00Z",
+                    )
+                    self.assertTrue(checked.release_allowed, checked.messages)
+                    release = prepare_release(project, scenario, checked)
+                    require_saveable_release(release, checked)
+                    gui = save_via_gui(project, scenario, checked, root / f"gui-{index}")
+                    legacy = generate_report(root / f"legacy-{index}.pdf", project, [scenario])
+                    for path in (gui, legacy):
+                        sections = [p.extract_text() for p in PdfReader(path).pages if p.extract_text().startswith("ВЫСОТНАЯ ПРИВЯЗКА")]
+                        self.assertEqual(len(sections), 1)
+                        self.assertIn("чистый зазор 1.0 м", sections[0])
 
     def test_real_subminimum_gap_remains_fatal_gui_and_legacy(self):
         with TemporaryDirectory() as tmp:

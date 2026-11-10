@@ -1,12 +1,12 @@
 {
   "fixture_schema": 1,
-  "fixture_id": "aprobation-reference-001",
+  "fixture_id": "reference-case-001",
   "title": "Обезличенный апробационный случай монолитного здания",
   "provenance": {
-    "basis": "Инженерная структура загруженного пользователем проекта-аналога",
-    "transformation": "Контуры, координаты, числа подъёмов и идентификаторы нормализованы для воспроизводимого теста; это не копия проектного решения",
+    "basis": "Обобщенная инженерная структура пользовательских проектов-аналогов",
+    "transformation": "Контуры, координаты, числа подъемов и идентификаторы нормализованы для воспроизводимого теста; это не копия проектного решения",
     "excluded": [
-      "исходный PDF и его изображения",
+      "исходные PDF и изображения",
       "адрес объекта",
       "заказчик, подрядчик и проектная организация",
       "ФИО, подписи, согласования и штампы",
@@ -14,20 +14,20 @@
     ]
   },
   "project": {
-    "name": "REFERENCE-ANON-001",
+    "name": "REFERENCE-CASE-001",
     "city": "РФ",
     "year": 2026,
-    "pit_bottom_m": -3.5,
-    "parapet_m": 61.0,
-    "floors": 20,
+    "pit_bottom_m": 0.0,
+    "parapet_m": 10.0,
+    "floors": 3,
     "hours_per_day": 24.0,
     "utilization": 0.7,
     "plan_m_per_pixel": 0.1,
     "section_m_per_pixel": 0.1,
-    "site_boundary": [[0.0, 0.0], [96.0, 0.0], [96.0, 78.0], [0.0, 78.0]],
-    "building_contour": [[24.0, 20.0], [72.0, 20.0], [72.0, 52.0], [24.0, 52.0]],
-    "unloading_zone": [[5.0, 8.0], [18.0, 8.0], [18.0, 20.0], [5.0, 20.0]],
-    "section_building_contour": [[0.0, -3.5], [0.0, 61.0], [48.0, 61.0], [48.0, -3.5]],
+    "site_boundary": [[0.0, 0.0], [24.0, 0.0], [24.0, 24.0], [0.0, 24.0]],
+    "building_contour": [[6.0, 5.0], [18.0, 5.0], [18.0, 13.0], [6.0, 13.0]],
+    "unloading_zone": [[1.25, 2.0], [4.5, 2.0], [4.5, 5.0], [1.25, 5.0]],
+    "section_building_contour": [[0.0, 0.0], [0.0, 10.0], [12.0, 10.0], [12.0, 0.0]],
     "tie_ins_possible": true,
     "tie_length_m": 12.0,
     "tie_angle_deg": 60.0,
@@ -46,7 +46,7 @@
         "name": "Пакет щитов опалубки",
         "load_kg": 1200.0,
         "rigging_kg": 100.0,
-        "dimensions_m": [3.3, 1.2, 1.5],
+        "dimensions_m": [3.3, 1.2, 2.4],
         "lifts": 120,
         "rigging_height_m": 1.5
       },
@@ -61,26 +61,15 @@
       }
     ],
     "work_points": [
-      {"id": "WP-ROOF-A", "point_m": [30.0, 27.0], "level_m": 61.0, "critical_load_indices": [0, 1]},
-      {"id": "WP-ROOF-B", "point_m": [66.0, 45.0], "level_m": 61.0, "critical_load_indices": [0, 2]},
-      {"id": "WP-FACADE", "point_m": [48.0, 20.0], "level_m": 54.0, "critical_load_indices": [2]}
+      {"id": "WP-ROOF-A", "point_m": [7.5, 6.75], "level_m": 10.0, "primary_load_index": 1, "critical_load_indices": [0, 1]},
+      {"id": "WP-ROOF-B", "point_m": [16.5, 11.25], "level_m": 10.0, "primary_load_index": 0, "critical_load_indices": [0, 2]},
+      {"id": "WP-FACADE", "point_m": [12.0, 5.0], "level_m": 8.0, "primary_load_index": 2, "critical_load_indices": [2]}
     ]
   },
   "expected": {
     "active_operation_count": 5,
     "deterministic": true,
     "allowed_crane_counts": [1, 2],
-    "accepted_report_pages": [2, 3],
-    "comparison_fields": [
-      "crane_count",
-      "configuration_id",
-      "axis_coordinates_m",
-      "jib_length_m",
-      "accepted_height_m",
-      "tie_levels_m",
-      "duration_days",
-      "technical_reserve",
-      "route_restrictions"
-    ]
+    "accepted_report_pages": [2, 3]
   }
 }

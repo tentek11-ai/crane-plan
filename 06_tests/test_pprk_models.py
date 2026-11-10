@@ -28,7 +28,7 @@ class PPRKReleaseModelTests(unittest.TestCase):
     def test_release_round_trip_preserves_title_external_documents_and_overrides(self):
         release = PPRKReleaseConfig(
             title="ППРк на возведение монолитного здания",
-            object_address="г. Москва, 1-й Тружеников пер.",
+            object_address="Испытательный адрес",
             developer_organization="ООО Проект",
             project_code="ППРк-01",
             issue_city="Москва",

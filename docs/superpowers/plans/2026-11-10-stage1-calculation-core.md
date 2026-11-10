@@ -399,7 +399,7 @@ git commit -m "feat: expose two-stage desktop workflow"
 
 **Interfaces:**
 - Consumes all prior tasks.
-- Produces one anonymized fixture for the Truzhennikov reference project plus existing synthetic fixtures, without embedding copyrighted reference PDFs in Git unless already licensed and tracked.
+- Produces one neutral anonymized reference fixture plus existing synthetic fixtures, without embedding source PDFs in Git unless already licensed and tracked.
 
 - [ ] **Step 1: Add failing reproducibility and reference-case tests**
 
