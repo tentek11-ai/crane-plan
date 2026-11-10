@@ -96,7 +96,7 @@ git commit -m "feat: support critical loads per delivery point"
 
 **Interfaces:**
 - Produces: `Stage1Issue(code: str, message: str, object_ref: str | None, severity: Literal["error", "warning"])`.
-- Produces: `CatalogBundle(optimizer: tuple[CraneConfiguration, ...], verified: tuple[CraneConfigurationV3, ...], digest: str)`; IDs in both tuples must map one-to-one before a configuration may receive final PASS.
+- Produces: `CatalogBundle(optimizer: tuple[CraneConfiguration, ...], verified: tuple[CraneConfigurationV3, ...], digest: str, normative_sources: tuple[SourceLocator, ...] = ())`; IDs in both crane tuples must map one-to-one before a configuration may receive final PASS. Every normative source used for Stage 1 must have kind `NORMATIVE` and nonblank document ID, locator and SHA-256; otherwise validation emits `RULE_SOURCE_UNVERIFIED`.
 - Produces: `validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tuple[Stage1Issue, ...]`.
 - Consumes: `WorkPoint.assigned_load_indices()` from Task 1.
 
