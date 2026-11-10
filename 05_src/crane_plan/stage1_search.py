@@ -16,7 +16,7 @@ from .geometry import distance_to_polygon, polygon_centroid
 from .tieins import calculate_tie_in_plan
 from .stage1_validation import _source_complete
 from .models import ProjectInput, ScenarioResult
-from .optimizer import optimize
+from .optimizer import optimize, recalculate_operation_metrics
 
 
 def _run_optimizer_batch(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
@@ -129,8 +129,12 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
             if candidate is None:
                 emit(phase, current)
                 continue
+            candidate = recalculate_operation_metrics(
+                search_project, candidate, {item.id: item for item in catalog.optimizer},
+            )
             verification = verify_candidate(search_project, candidate, operations, catalog)
             if verification.release_allowed:
+                candidate = replace(candidate, stage1_release_verified=True)
                 accepted.setdefault(_candidate_key(candidate), candidate)
             emit(phase, current)
         return None

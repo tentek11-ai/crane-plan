@@ -64,6 +64,7 @@ def _candidate(
     restricted_sectors: int = 0,
     capacity_reserve: float = 0.25,
     status: str = "PASS",
+    verified: bool = True,
 ) -> ScenarioResult:
     placements = []
     for slot in range(crane_count):
@@ -82,6 +83,7 @@ def _candidate(
         crane_work_hours=[work_hours] * crane_count,
         routes=[_route(length=route_length, turns=turns, storage=storage)],
         capacity_reserve_ratio=capacity_reserve,
+        stage1_release_verified=verified,
     )
 
 
@@ -160,14 +162,27 @@ def test_ranking_excludes_unverified_candidates_and_has_stable_ties():
     first = _candidate(0.0)
     same_metrics_later_axis = _candidate(20.0)
     rejected = _candidate(40.0, status="BLOCKED")
-    conditional = _candidate(60.0, status="PASS_WITH_CONDITIONS")
+    conditional = _candidate(60.0, status="PASS_WITH_CONDITIONS", verified=False)
 
     a = rank_balanced(_project(), (same_metrics_later_axis, rejected, first, conditional), CalculationSettings())
     b = rank_balanced(_project(), (conditional, first, same_metrics_later_axis, rejected), CalculationSettings())
 
     assert [item.candidate_id for item in a] == [item.candidate_id for item in b]
-    assert all(item.candidate.status == "PASS" for item in a)
+    assert all(item.candidate.stage1_release_verified for item in a)
     assert len(a) == 2
+
+
+def test_verified_conditional_pair_survives_ranking_and_unverified_one_does_not():
+    verified_pair = _candidate(40.0, crane_count=2, status="PASS_WITH_CONDITIONS", verified=True)
+    unverified_pair = _candidate(60.0, crane_count=2, status="PASS_WITH_CONDITIONS", verified=False)
+    one = _candidate(0.0, work_hours=10.0)
+
+    ranked = rank_balanced(_project(), (one, unverified_pair, verified_pair), CalculationSettings())
+    selected = select_diverse(ranked, limit=2, require_two_crane=True)
+
+    assert verified_pair in [item.candidate for item in ranked]
+    assert unverified_pair not in [item.candidate for item in ranked]
+    assert any(item.candidate is verified_pair for item in selected)
 
 
 def test_ranking_excludes_incomplete_lift_ledger_even_when_status_says_pass():

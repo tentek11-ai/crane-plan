@@ -11,6 +11,7 @@ from crane_plan.engine.domain import SourceKind, SourceLocator
 from crane_plan.models import CraneConfiguration, Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint
 from crane_plan.optimizer import optimize
 from crane_plan.stage1_search import SearchStatus, search_candidates
+from crane_plan.variant_ranking import rank_balanced, select_diverse
 import crane_plan.stage1_search as search_module
 import crane_plan.optimizer as optimizer_module
 
@@ -168,6 +169,40 @@ def test_fixed_assignments_bind_two_load_operations_at_one_point_to_different_cr
     assert seen == [{"OP-W1-L1": 1, "OP-W1-L2": 2}]
     assert len(result.candidates) == 1
     assert result.candidates[0].operation_assignment_slots["OP-W1-L2"] == 2
+
+
+def test_fixed_load_assignments_recompute_each_cranes_hours_and_capacity_reserve(monkeypatch):
+    p = project()
+    p.loads[0] = replace(p.loads[0], lifts=60, load_kg=500, rigging_kg=50)
+    p.loads.append(replace(p.loads[0], name="Heavy", lifts=20, load_kg=3000, rigging_kg=50))
+    p.work_points[0].critical_load_indices = [0, 1]
+    a = CraneConfiguration("CFG-A", "130 EC-B 6 A", 1, 20, 6000, 44.4, ((0, 6000), (20, 6000)), "passport")
+    b = CraneConfiguration("CFG-B", "130 EC-B 6 B", 2, 20, 4000, 44.4, ((0, 4000), (20, 4000)), "passport")
+    va = replace(bundle().verified[0], id="CFG-A", model="130 EC-B 6 A",
+                 capacity_curve=(CapacityPoint(0, 6000), CapacityPoint(20, 6000)))
+    vb = replace(bundle().verified[0], id="CFG-B", model="130 EC-B 6 B",
+                 capacity_curve=(CapacityPoint(0, 4000), CapacityPoint(20, 4000)))
+    catalog = CatalogBundle((a, b), (va, vb), "digest", (NORM,))
+    candidate = ScenarioResult("PASS_WITH_CONDITIONS", [
+        Placement("CFG-A", "130 EC-B 6 A", 0, 8, [0], 8, 15, 15,
+                  max_free_standing_height_m=44.4, accepted_crane_height_m=44.4),
+        Placement("CFG-B", "130 EC-B 6 B", 0, -8, [0], 8, 15, 15,
+                  max_free_standing_height_m=44.4, accepted_crane_height_m=44.4),
+    ], [], ["joint work"])
+    install_batches(monkeypatch, ((candidate,), ()))
+
+    result = search_candidates(
+        p, catalog, CalculationSettings(fixed_assignments=((0, 0, 1), (0, 1, 2))),
+    )
+
+    saved, = result.candidates
+    cycle_minutes = max(8.0, 6.0 + 0.18 * 8.0 + 0.12 * 10.0)
+    assert saved.crane_work_hours == pytest.approx([60 * cycle_minutes / 60, 20 * cycle_minutes / 60])
+    assert saved.capacity_reserve_ratio == pytest.approx((4000 - 3050) / 4000)
+    assert saved.stage1_release_verified is True
+    ranked = rank_balanced(p, result.candidates, CalculationSettings())
+    selected = select_diverse(ranked, limit=3, require_two_crane=True)
+    assert [item.candidate for item in selected] == [saved]
 
 
 def test_real_optimizer_reports_active_progress_and_honours_cancel_before_return():

@@ -117,7 +117,8 @@ def rank_balanced(
         raise ValueError(f"unsupported ranking priority: {settings.priority}")
     feasible = sorted((
         item for item in candidates
-        if item.status == "PASS"
+        if item.status in {"PASS", "PASS_WITH_CONDITIONS"}
+        and item.stage1_release_verified
         and item.total_active_lifts > 0
         and item.accounted_lifts == item.total_active_lifts
         and bool(item.crane_work_hours)

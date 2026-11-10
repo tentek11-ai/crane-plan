@@ -700,27 +700,60 @@ def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], 
     return pa,pb,plan
 
 
-def _duration_ledger(project: ProjectInput, placements: list[Placement]) -> tuple[float, int, int, list[float]]:
+def _operation_ledger(
+    project: ProjectInput,
+    placements: list[Placement],
+    operation_assignment_slots: dict[str, int] | None = None,
+    configurations: dict[str, CraneConfiguration] | None = None,
+) -> tuple[float, int, int, list[float], float | None]:
     if not placements:
-        return 0.0, 0, 0, []
+        return 0.0, 0, 0, [], None
+    operation_assignment_slots = operation_assignment_slots or {}
     work_hours = [0.0 for _ in placements]
     total_lifts=sum(load.lifts for load in project.loads if load.active)
     accounted_lifts=0
-    points_by_load = {index: [i for i, wp in enumerate(project.work_points) if wp.load_index == index] for index in range(len(project.loads))}
+    capacity_margins: list[float] = []
     for load_index, load in enumerate(project.loads):
         if not load.active:
             continue
-        points = points_by_load[load_index] or list(range(len(project.work_points)))
+        points = [
+            point_index for point_index, point in enumerate(project.work_points)
+            if load_index in point.assigned_load_indices()
+        ] or list(range(len(project.work_points)))
+        if not points:
+            continue
         accounted_lifts += load.lifts
         per_point_lifts = load.lifts / len(points)
         for point_index in points:
-            owner = next((i for i, placement in enumerate(placements) if point_index in placement.assigned_work_points), 0)
+            operation_id = f"OP-W{point_index + 1}-L{load_index + 1}"
+            explicit_slot = operation_assignment_slots.get(operation_id)
+            if explicit_slot is not None and 1 <= explicit_slot <= len(placements):
+                owner = explicit_slot - 1
+            else:
+                owner = next((i for i, placement in enumerate(placements)
+                              if point_index in placement.assigned_work_points), 0)
             placement = placements[owner]
             wp = project.work_points[point_index]
             radius = distance((placement.x, placement.y), wp.point)
             cycle_minutes = max(8.0, 6.0 + 0.18 * radius + 0.12 * max(0.0, wp.level_m))
             work_hours[owner] += per_point_lifts * cycle_minutes / 60.0
-    return max(work_hours) / (project.hours_per_day * project.utilization), total_lifts, accounted_lifts, work_hours
+            if configurations is not None:
+                configuration = configurations.get(placement.crane_id)
+                if configuration is not None:
+                    allowed = allowed_capacity_kg(configuration, radius)
+                    if allowed > 0:
+                        capacity_margins.append(max(0.0, (allowed - load.total_kg) / allowed))
+    capacity_reserve = min(capacity_margins) if capacity_margins else None
+    return (max(work_hours) / (project.hours_per_day * project.utilization), total_lifts,
+            accounted_lifts, work_hours, capacity_reserve)
+
+
+def _duration_ledger(project: ProjectInput, placements: list[Placement],
+                     operation_assignment_slots: dict[str, int] | None = None) -> tuple[float, int, int, list[float]]:
+    duration, total, accounted, hours, _ = _operation_ledger(
+        project, placements, operation_assignment_slots,
+    )
+    return duration, total, accounted, hours
 
 
 def _duration(project: ProjectInput, placements: list[Placement]) -> float:
@@ -728,26 +761,28 @@ def _duration(project: ProjectInput, placements: list[Placement]) -> float:
 
 
 def _capacity_reserve(project: ProjectInput, placements: list[Placement],
-                      configurations: dict[str, CraneConfiguration]) -> float | None:
+                      configurations: dict[str, CraneConfiguration],
+                      operation_assignment_slots: dict[str, int] | None = None) -> float | None:
     """Return the worst proven relative Q(R) reserve for assigned operations."""
-    margins: list[float] = []
-    for placement in placements:
-        configuration = configurations.get(placement.crane_id)
-        if configuration is None:
-            return None
-        for point_index in placement.assigned_work_points:
-            if not 0 <= point_index < len(project.work_points):
-                return None
-            point = project.work_points[point_index]
-            radius = distance((placement.x, placement.y), point.point)
-            allowed = allowed_capacity_kg(configuration, radius)
-            if allowed <= 0:
-                return None
-            for load_index in point.assigned_load_indices():
-                if not 0 <= load_index < len(project.loads) or not project.loads[load_index].active:
-                    continue
-                margins.append(max(0.0, (allowed - project.loads[load_index].total_kg) / allowed))
-    return min(margins) if margins else None
+    return _operation_ledger(
+        project, placements, operation_assignment_slots, configurations,
+    )[4]
+
+
+def recalculate_operation_metrics(
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    configurations: dict[str, CraneConfiguration],
+) -> ScenarioResult:
+    """Recompute duration and Q(R) evidence from final operation ownership."""
+    duration, total, accounted, hours, capacity = _operation_ledger(
+        project, scenario.placements, scenario.operation_assignment_slots, configurations,
+    )
+    return replace(
+        scenario, calendar_days=duration, total_active_lifts=total,
+        accounted_lifts=accounted, crane_work_hours=hours,
+        capacity_reserve_ratio=capacity,
+    )
 
 
 def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration], step_m: float = 2.0) -> list[str]:
@@ -972,12 +1007,16 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         if fallback_warning:
             scenario.warnings.append(fallback_warning)
             scenario.status="PASS_WITH_CONDITIONS"
-        duration,total_lifts,accounted_lifts,work_hours=_duration_ledger(project,scenario.placements)
+        duration,total_lifts,accounted_lifts,work_hours=_duration_ledger(
+            project, scenario.placements, scenario.operation_assignment_slots,
+        )
         scenario.calendar_days=duration
         scenario.total_active_lifts=total_lifts
         scenario.accounted_lifts=accounted_lifts
         scenario.crane_work_hours=work_hours
-        scenario.capacity_reserve_ratio=_capacity_reserve(project, scenario.placements, configs_by_id)
+        scenario.capacity_reserve_ratio=_capacity_reserve(
+            project, scenario.placements, configs_by_id, scenario.operation_assignment_slots,
+        )
         scenario.placements=[replace(p,radial_limits_m=_radial_work_envelope(p,project)) for p in scenario.placements]
         chosen={p.crane_id for p in scenario.placements}; audit=[]
         for config in sorted(configs,key=lambda item:(item.priority,item.model)):

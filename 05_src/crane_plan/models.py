@@ -418,6 +418,9 @@ class ScenarioResult:
     # Worst verified relative Q(R) margin among assigned operations.  None
     # means the legacy producer did not preserve the capacity evidence.
     capacity_reserve_ratio: float | None = None
+    # Set only by the public Stage 1 boundary after independent verification
+    # has allowed release. Optimizer status alone is not release evidence.
+    stage1_release_verified: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return _plain_value(asdict(self))
