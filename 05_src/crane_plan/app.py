@@ -54,6 +54,7 @@ from .stage1_workflow import (
     ALGORITHM_VERSION as STAGE1_ALGORITHM_VERSION,
     WarningAcknowledgement,
     accept_stage1_variant,
+    preview_stage1_variant,
     run_stage1,
     stage2_gate,
 )
@@ -201,6 +202,8 @@ class CranePlanApp(tk.Tk):
         self._stage1_future = None
         self._stage1_progress_checked = 0
         self._stage1_project_dir: Path | None = None
+        self._stage1_poll_job = None
+        self._stage1_results_owned = False
         self.loads_verified = tk.BooleanVar(value=False)
         self.warning_acceptances = []
         self.release_variant_var = tk.StringVar(value="")
@@ -1403,6 +1406,8 @@ class CranePlanApp(tk.Tk):
         if not path: return
         try:
             project=load_project(path)
+            self._stage1_run = None
+            self._stage1_project_dir = Path(path).parent
             self._load_release_config(project.pprk_release)
             for var,value in (
                 (self.project_name,project.name),(self.city,project.city),(self.year,project.year),(self.author,project.author),(self.email,project.email),
@@ -1440,6 +1445,7 @@ class CranePlanApp(tk.Tk):
                 self.section_label.config(text=Path(self.section_pdf).name); self._show_section(); self._redraw_section_calibration()
             else: self.section_label.config(text="Исходный разрез не найден; выберите PDF повторно")
             self._reset_calculation_results(); self.report_page_order=None; self.report_excluded_pages.clear()
+            self._refresh_stage2_gate()
             self.status.set(f"Проект открыт: {Path(path).parent}")
         except Exception as exc: messagebox.showerror("Проект не открыт",str(exc))
 
@@ -2099,6 +2105,9 @@ class CranePlanApp(tk.Tk):
 
     def _run_stage1_calculation(self) -> None:
         """Start the public Stage 1 service without invoking PPRk completeness."""
+        if "recalculation" in self.__dict__:
+            self.recalculation.invalidate()
+        self._stage1_results_owned = True
         try:
             project = deepcopy(self._project(require_geometry=False))
             catalog = self._stage1_catalog()
@@ -2135,9 +2144,10 @@ class CranePlanApp(tk.Tk):
 
         self._stage1_future = self._calculation_executor.submit(worker)
         self._stage1_future.add_done_callback(lambda future: events.put(("done", future)))
-        self.after(0, self._poll_stage1_worker, revision)
+        self._stage1_poll_job = self.after(0, self._poll_stage1_worker, revision)
 
     def _poll_stage1_worker(self, revision: int) -> None:
+        self._stage1_poll_job = None
         if revision != self._stage1_revision:
             return
         events = self._stage1_event_queue
@@ -2155,7 +2165,7 @@ class CranePlanApp(tk.Tk):
                 completed = True
                 self._finish_stage1_calculation(revision, payload)
         if not completed and revision == self._stage1_revision:
-            self.after(50, self._poll_stage1_worker, revision)
+            self._stage1_poll_job = self.after(50, self._poll_stage1_worker, revision)
 
     def _on_stage1_progress(self, revision: int, progress: SearchProgress) -> None:
         if revision != self._stage1_revision:
@@ -2263,7 +2273,12 @@ class CranePlanApp(tk.Tk):
                 ).pack(anchor="w", padx=6, pady=4)
                 ttk.Button(
                     panel,
-                    text=f"Принять и открыть {card['page_count']} листа",
+                    text=f"Предпросмотр {card['page_count']} листов",
+                    command=lambda identity=card["variant_id"]: self._preview_stage1_variant(identity),
+                ).pack(anchor="w", padx=6, pady=(0, 3))
+                ttk.Button(
+                    panel,
+                    text="Принять вариант и перейти к ППРк",
                     command=lambda identity=card["variant_id"]: self._accept_stage1_variant(identity),
                 ).pack(anchor="w", padx=6, pady=(0, 6))
         for card in cards:
@@ -2280,9 +2295,36 @@ class CranePlanApp(tk.Tk):
         report = folder / "reports" / f"Расчётные_листы_{variant_id[:12]}.pdf"
         return report, folder
 
+    def _stage1_preview_path(self, variant_id: str) -> Path:
+        project = self._project(require_geometry=False)
+        folder = create_project_folder(self.project_root, project)
+        return folder / "reports" / f"Предпросмотр_{variant_id[:12]}.pdf"
+
     @staticmethod
     def _open_stage1_report(path: Path) -> None:
         open_local_path(path)
+
+    def _preview_stage1_variant(self, variant_id: str) -> None:
+        if self._stage1_run is None:
+            raise ValueError("Сначала выполните расчёт этапа 1")
+        try:
+            current_project = self._project(require_geometry=False)
+            current_settings = self._stage1_settings()
+            report_path = self._stage1_preview_path(variant_id)
+            preview_stage1_variant(
+                self._stage1_run,
+                variant_id,
+                report_path,
+                current_project=current_project,
+                current_settings=current_settings,
+            )
+        except (ValueError, OSError) as exc:
+            if "tk" in self.__dict__:
+                messagebox.showwarning("Предпросмотр недоступен", str(exc))
+                return
+            raise
+        self.status.set("Предпросмотр расчётных листов сформирован без принятия варианта.")
+        self._open_stage1_report(report_path)
 
     def _accept_stage1_variant(self, variant_id: str) -> None:
         if self._stage1_run is None:
@@ -2301,9 +2343,13 @@ class CranePlanApp(tk.Tk):
             acknowledgement = WarningAcknowledgement(user, comment, codes)
         report_path, project_dir = self._stage1_accept_paths(variant_id)
         try:
+            current_project = self._project(require_geometry=False)
+            current_settings = self._stage1_settings()
             accept_stage1_variant(
                 self._stage1_run, variant_id, report_path, project_dir,
                 warning_ack=acknowledgement,
+                current_project=current_project,
+                current_settings=current_settings,
             )
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
@@ -2325,18 +2371,27 @@ class CranePlanApp(tk.Tk):
     def _refresh_stage2_gate(self) -> None:
         if "stage2_gate_var" not in self.__dict__:
             return
-        if self._stage1_run is None or self._stage1_project_dir is None:
+        if self._stage1_project_dir is None:
             from .stage1_workflow import Stage2Gate
             self._set_stage2_gate(Stage2Gate(False, "MISSING", "Примите вариант этапа 1."))
             return
         try:
             project = self._project(require_geometry=False)
+            settings = self._stage1_settings()
+            catalog_digest = (
+                self._stage1_run.catalog_digest
+                if self._stage1_run is not None else self._stage1_catalog().digest
+            )
+            algorithm_version = (
+                self._stage1_run.algorithm_version
+                if self._stage1_run is not None else STAGE1_ALGORITHM_VERSION
+            )
             gate = stage2_gate(
                 self._stage1_project_dir,
                 project,
-                self._stage1_run.settings,
-                self._stage1_run.catalog_digest,
-                self._stage1_run.algorithm_version,
+                settings,
+                catalog_digest,
+                algorithm_version,
             )
         except (ValueError, OSError) as exc:
             from .stage1_workflow import Stage2Gate
@@ -2413,6 +2468,8 @@ class CranePlanApp(tk.Tk):
         return _CalculationBundle(project,reminders,list(scenarios),verifications)
 
     def _apply_automatic_calculation(self,result) -> None:
+        if getattr(self, "_stage1_results_owned", False):
+            return
         if isinstance(result,Exception):
             self.results.delete("1.0","end")
             self.results.insert("end",f"Расчёт не выполнен: {result}")
@@ -2943,6 +3000,16 @@ class CranePlanApp(tk.Tk):
 
 
     def destroy(self):
+        if self._stage1_cancel_event is not None:
+            self._stage1_cancel_event.set()
+        self._stage1_revision += 1
+        self._stage1_event_queue = None
+        if self._stage1_poll_job is not None:
+            try:
+                self.after_cancel(self._stage1_poll_job)
+            except Exception:
+                pass
+            self._stage1_poll_job = None
         if "recalculation" in self.__dict__:
             self.recalculation.shutdown()
         if "_calculation_executor" in self.__dict__:

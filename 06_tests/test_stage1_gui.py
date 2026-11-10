@@ -54,6 +54,18 @@ class InlineExecutor:
         return future
 
 
+class Coordinator:
+    def __init__(self):
+        self.invalidated = 0
+        self.shutdown_calls = 0
+
+    def invalidate(self):
+        self.invalidated += 1
+
+    def shutdown(self):
+        self.shutdown_calls += 1
+
+
 def project() -> ProjectInput:
     return ProjectInput(
         "", "", 2026, "", "", -3.0, 30.0,
@@ -86,6 +98,9 @@ def app_shell() -> CranePlanApp:
     app.results = Text()
     app._stage1_run = None
     app._stage1_project_dir = None
+    app._stage1_poll_job = None
+    app._stage1_results_owned = False
+    app.recalculation = Coordinator()
     return app
 
 
@@ -142,6 +157,7 @@ def test_explicit_calculate_uses_stage1_service_without_pprk_completeness_and_pr
     with patch("crane_plan.app.run_stage1", side_effect=calculate):
         app._run_stage1_calculation()
 
+    assert app.recalculation.invalidated == 1
     assert source.loads[0].name == "A"
     assert seen[0][0].work_points[0].assigned_load_indices() == (0, 1)
     assert rendered and app._stage1_run is rendered[0]
@@ -272,12 +288,17 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     app._stage1_run = run_result(variants=(item,))
     app._stage1_run.warning_codes = {"selected": ()}
     app._stage1_accept_paths = lambda _variant_id: (tmp_path / "report.pdf", tmp_path / "project")
+    current = project()
+    app._project = lambda **_kwargs: current
+    app._stage1_settings = lambda: "current-settings"
     app._refresh_stage2_gate = lambda: setattr(app, "refreshed", True)
     app._render_stage1_results = lambda _run: None
     app._open_stage1_report = lambda _path: None
     with patch("crane_plan.app.accept_stage1_variant", return_value="package") as accept:
         app._accept_stage1_variant("selected")
     assert accept.call_args.args[:2] == (app._stage1_run, "selected")
+    assert accept.call_args.kwargs["current_project"] is current
+    assert accept.call_args.kwargs["current_settings"] == "current-settings"
     assert app.refreshed
 
 
@@ -287,6 +308,8 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
     app._stage1_run = run_result(variants=(item,))
     app._stage1_run.warning_codes = {"selected": ("WARN-A", "WARN-B")}
     app._stage1_accept_paths = lambda _variant_id: (tmp_path / "report.pdf", tmp_path / "project")
+    app._project = lambda **_kwargs: project()
+    app._stage1_settings = lambda: "current-settings"
     app._refresh_stage2_gate = lambda: None
     with (
         patch("crane_plan.app.simpledialog.askstring", side_effect=["Инженер", "Проверено"]),
@@ -299,9 +322,78 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
     assert acknowledgement.warning_codes == ("WARN-A", "WARN-B")
 
 
+def test_preview_uses_public_service_without_accepting_or_unlocking(tmp_path):
+    app = app_shell()
+    app._stage1_run = run_result(variants=(variant("selected"),))
+    current = project()
+    app._project = lambda **_kwargs: current
+    app._stage1_settings = lambda: "current-settings"
+    app._stage1_preview_path = lambda _variant_id: tmp_path / "preview.pdf"
+    app._open_stage1_report = lambda path: setattr(app, "opened", path)
+
+    with patch("crane_plan.app.preview_stage1_variant", return_value=tmp_path / "preview.pdf") as preview:
+        app._preview_stage1_variant("selected")
+
+    assert preview.call_args.kwargs["current_project"] is current
+    assert preview.call_args.kwargs["current_settings"] == "current-settings"
+    assert app._stage1_project_dir is None
+    assert app.opened == tmp_path / "preview.pdf"
+
+
+def test_refresh_gate_can_restore_saved_package_without_live_run(tmp_path):
+    app = app_shell()
+    app._stage1_run = None
+    app._stage1_project_dir = tmp_path
+    current = project()
+    app._project = lambda **_kwargs: current
+    app._stage1_settings = lambda: "current-settings"
+    app._stage1_catalog = lambda: SimpleNamespace(digest="catalog-digest")
+    app.stage2_gate_var = Var()
+    app.stage2_preview_button = Widget()
+    app.stage2_save_button = Widget()
+
+    with patch("crane_plan.app.stage2_gate", return_value=Stage2Gate(True, "CURRENT", "restored")) as gate:
+        app._refresh_stage2_gate()
+
+    assert gate.call_args.args[0] == tmp_path
+    assert gate.call_args.args[1] is current
+    assert app.stage2_preview_button.options["state"] == "normal"
+
+
+def test_late_legacy_result_does_not_replace_stage1_cards():
+    app = app_shell()
+    app._stage1_results_owned = True
+    app.results.value = "STAGE1-CARDS"
+    app._apply_automatic_calculation(SimpleNamespace(project=project()))
+    assert app.results.value == "STAGE1-CARDS"
+
+
+def test_destroy_cancels_active_stage1_and_invalidates_late_callbacks():
+    app = app_shell()
+    app._stage1_revision = 4
+    app._stage1_cancel_event = threading.Event()
+    app._stage1_event_queue = queue.SimpleQueue()
+    app._stage1_poll_job = "poll-token"
+    cancelled = []
+    app.after_cancel = cancelled.append
+    app._calculation_executor = SimpleNamespace(
+        shutdown=lambda **kwargs: setattr(app, "executor_shutdown", kwargs),
+    )
+
+    with patch("tkinter.Tk.destroy") as tk_destroy:
+        app.destroy()
+
+    assert app._stage1_cancel_event.is_set()
+    assert app._stage1_revision == 5
+    assert app._stage1_event_queue is None
+    assert cancelled == ["poll-token"]
+    assert app.executor_shutdown == {"wait": False, "cancel_futures": True}
+    tk_destroy.assert_called_once_with()
+
+
 def test_stage1_public_handlers_exist():
     for name in (
         "_run_stage1_calculation", "_cancel_stage1_calculation", "_render_stage1_results",
-        "_accept_stage1_variant", "_refresh_stage2_gate",
+        "_accept_stage1_variant", "_preview_stage1_variant", "_refresh_stage2_gate",
     ):
         assert callable(getattr(CranePlanApp, name))

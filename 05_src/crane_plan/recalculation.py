@@ -134,6 +134,22 @@ class RecalculationCoordinator:
         self.on_state(_result_state(result))
         return True
 
+    def invalidate(self) -> None:
+        """Reject pending legacy results while keeping future recalculation available."""
+        if self._closed:
+            return
+        self.revision += 1
+        self._active_ticket = None
+        if self._scheduled is not None:
+            try:
+                self.cancel_schedule(self._scheduled)
+            except Exception:
+                pass
+            self._scheduled = None
+        if self._future is not None:
+            self._future.cancel()
+            self._future = None
+
     def shutdown(self) -> None:
         self._closed = True
         self.revision += 1

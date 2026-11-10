@@ -309,15 +309,26 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path):
         return result
 
 
-def accept_stage1_variant(
+def stage1_run_is_current(
+    run: CalculationRun,
+    project: ProjectInput,
+    settings: CalculationSettings,
+) -> bool:
+    """Return whether current engineering inputs still match a completed run."""
+    return (
+        canonical_input_snapshot(run.project, run.settings, run.catalog_digest) == run.input_snapshot
+        and canonical_input_snapshot(project, settings, run.catalog_digest) == run.input_snapshot
+    )
+
+
+def _variant_for_report(
     run: CalculationRun,
     variant_id: str,
-    report_path: Path,
-    project_dir: Path,
-    warning_ack: WarningAcknowledgement | None = None,
-) -> CalculationPackage:
-    """Generate sheets, freeze the selected variant and persist an accepted package."""
-
+    current_project: ProjectInput,
+    current_settings: CalculationSettings,
+) -> tuple[RankedVariant, tuple[VerificationCheck, ...]]:
+    if not stage1_run_is_current(run, current_project, current_settings):
+        raise ValueError("Инженерные исходные данные изменены после расчёта")
     matches = [item for item in run.variants if item.candidate_id == variant_id]
     if len(matches) != 1:
         raise ValueError("Выбранный вариант отсутствует в текущем расчёте")
@@ -338,13 +349,68 @@ def accept_stage1_variant(
         raise ValueError("Для варианта отсутствует протокол независимой проверки")
     if any(not check.passed for check in checks):
         raise ValueError("Критические ошибки проверки нельзя подтвердить комментарием")
-    envelope = _validate_acknowledgement(run.warning_codes.get(variant_id, ()), warning_ack)
-    frozen_snapshot = canonical_input_snapshot(run.project, run.settings, run.catalog_digest)
-    current_snapshot = canonical_input_snapshot(run.current_project, run.settings, run.catalog_digest)
-    if frozen_snapshot != run.input_snapshot or current_snapshot != run.input_snapshot:
-        raise ValueError("Инженерные исходные данные изменены после расчёта")
     if run.metadata is None:
         raise ValueError("Метаданные расчётного запуска отсутствуют")
+    return selected, checks
+
+
+def preview_stage1_variant(
+    run: CalculationRun,
+    variant_id: str,
+    report_path: Path,
+    *,
+    current_project: ProjectInput,
+    current_settings: CalculationSettings,
+) -> Path:
+    """Render calculation sheets without persisting an accepted package."""
+    selected, checks = _variant_for_report(
+        run, variant_id, current_project, current_settings,
+    )
+    report_path = Path(report_path)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    transaction = report_path.parent / f".stage1-preview-{uuid4().hex}"
+    try:
+        transaction.mkdir(parents=False, exist_ok=False)
+        staged_report = transaction / "preview.pdf"
+        generated = generate_stage1_report(
+            staged_report, run.project, selected, checks, metadata=run.metadata,
+        )
+        generated_path = Path(generated)
+        if (
+            generated_path.is_symlink()
+            or not staged_report.is_file()
+            or generated_path.resolve(strict=False) != staged_report.resolve(strict=False)
+        ):
+            raise ValueError("Report renderer escaped the Stage 1 preview transaction")
+        expected_pages = 3 if len(selected.candidate.placements) == 2 else 2
+        if len(PdfReader(str(staged_report)).pages) != expected_pages:
+            expected = "три листа" if expected_pages == 3 else "два листа"
+            raise ValueError(f"Расчётный PDF должен содержать {expected}")
+        _publish_report(staged_report, report_path)
+        return report_path
+    finally:
+        shutil.rmtree(transaction, ignore_errors=True)
+
+
+def accept_stage1_variant(
+    run: CalculationRun,
+    variant_id: str,
+    report_path: Path,
+    project_dir: Path,
+    warning_ack: WarningAcknowledgement | None = None,
+    *,
+    current_project: ProjectInput | None = None,
+    current_settings: CalculationSettings | None = None,
+) -> CalculationPackage:
+    """Generate sheets, freeze the selected variant and persist an accepted package."""
+
+    selected, checks = _variant_for_report(
+        run,
+        variant_id,
+        current_project if current_project is not None else run.current_project,
+        current_settings if current_settings is not None else run.settings,
+    )
+    envelope = _validate_acknowledgement(run.warning_codes.get(variant_id, ()), warning_ack)
 
     project_dir = Path(project_dir)
     report_path = _safe_report_target(Path(report_path), project_dir)

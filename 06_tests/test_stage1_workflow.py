@@ -134,11 +134,16 @@ def test_stage1_workflow_module_and_public_contract_exist():
         Stage2Gate,
         WarningAcknowledgement,
         accept_stage1_variant,
+        preview_stage1_variant,
         run_stage1,
+        stage1_run_is_current,
         stage2_gate,
     )
 
-    assert all((CalculationRun, Stage2Gate, WarningAcknowledgement, accept_stage1_variant, run_stage1, stage2_gate))
+    assert all((
+        CalculationRun, Stage2Gate, WarningAcknowledgement, accept_stage1_variant,
+        preview_stage1_variant, run_stage1, stage1_run_is_current, stage2_gate,
+    ))
 
 
 def test_run_ignores_blank_pprk_identity_and_uses_actual_search_metadata(monkeypatch):
@@ -328,6 +333,76 @@ def test_acceptance_persists_ack_report_hashes_and_unlocks_only_current(monkeypa
     Path(package.sheets[0].path).write_bytes(b"tampered")
     corrupt = stage2_gate(tmp_path, _project(), CalculationSettings(), "c" * 64, run.algorithm_version)
     assert not corrupt.unlocked and corrupt.status == "CORRUPT"
+
+
+@pytest.mark.parametrize(
+    ("project_mutation", "settings"),
+    (
+        (lambda project: replace(project, loads=[replace(project.loads[0], load_kg=3600.0)]), CalculationSettings()),
+        (lambda project: replace(project, work_points=[replace(project.work_points[0], x=11.0)]), CalculationSettings()),
+        (lambda project: replace(project, site=replace(project.site, building=[(0.0, 0.0), (21.0, 0.0), (21.0, 15.0), (0.0, 15.0)])), CalculationSettings()),
+        (lambda project: replace(project, parapet_m=31.0), CalculationSettings()),
+        (lambda project: project, CalculationSettings(priority="speed")),
+        (lambda project: replace(project, hours_per_day=20.0), CalculationSettings()),
+    ),
+)
+def test_acceptance_rejects_current_engineering_or_settings_edits(
+    monkeypatch, tmp_path, project_mutation, settings,
+):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    _patch_success(monkeypatch)
+    original = _project()
+    run = run_stage1(original, _catalog(), CalculationSettings())
+    monkeypatch.setattr(
+        workflow, "generate_stage1_report",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stale input rendered")),
+    )
+
+    with pytest.raises(ValueError, match="изменены после расчёта"):
+        accept_stage1_variant(
+            run, run.variants[0].candidate_id, tmp_path / "stale.pdf", tmp_path,
+            current_project=project_mutation(_project()), current_settings=settings,
+        )
+
+
+def test_identity_only_edit_remains_fresh_for_acceptance(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    identity_edit = replace(_project(), author="Other", email="other@example.test", organization="Other")
+
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "identity.pdf", tmp_path,
+        current_project=identity_edit, current_settings=CalculationSettings(),
+    )
+
+    assert package.selected_id == run.variants[0].candidate_id
+
+
+def test_preview_generates_sheets_without_accepting_or_unlocking(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import preview_stage1_variant, run_stage1, stage2_gate
+
+    _patch_success(monkeypatch)
+    project = _project()
+    settings = CalculationSettings()
+    run = run_stage1(project, _catalog(), settings)
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+
+    preview = preview_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "preview.pdf",
+        current_project=project, current_settings=settings,
+    )
+
+    assert preview == tmp_path / "preview.pdf" and preview.is_file()
+    assert not (tmp_path / "calculation").exists()
+    gate = stage2_gate(tmp_path, project, settings, run.catalog_digest, run.algorithm_version)
+    assert not gate.unlocked and gate.status == "MISSING"
 
 
 def test_failed_acceptance_does_not_replace_existing_current_package(monkeypatch, tmp_path):

@@ -99,6 +99,19 @@ class RecalculationCoordinatorTests(unittest.TestCase):
         runtime.run_last_scheduled()
         self.assertEqual(results, [])
 
+    def test_invalidate_rejects_active_and_already_scheduled_completion_without_closing(self):
+        coordinator, runtime, _source, _states, results = self.make_coordinator()
+        coordinator.recalculate_now()
+        future = runtime.futures[-1]
+        future.set_result(10)
+        apply_handle = runtime.scheduled[-1]
+
+        coordinator.invalidate()
+        apply_handle[1]()
+
+        self.assertEqual(results, [])
+        self.assertIsNotNone(coordinator.recalculate_now())
+
 
 if __name__ == "__main__":
     unittest.main()
