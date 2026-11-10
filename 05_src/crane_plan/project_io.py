@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
+from .calculation_models import CalculationPackage
+from .calculation_package import load_calculation_package, save_calculation_package
 from .models import (
     Load,
     ProjectInput,
@@ -71,6 +73,17 @@ def copy_source_pdf(source: str | Path, folder: str | Path, role: str) -> Path:
     if source.resolve() != target.resolve():
         shutil.copy2(source, target)
     return target
+
+
+def save_project_calculation_package(folder: str | Path, package: CalculationPackage) -> Path:
+    """Persist the accepted Stage 1 package outside editable project.json."""
+    target = Path(folder) / "calculation" / "accepted-package.json"
+    save_calculation_package(target, package)
+    return target
+
+
+def load_project_calculation_package(folder: str | Path) -> CalculationPackage:
+    return load_calculation_package(Path(folder) / "calculation" / "accepted-package.json")
 
 
 def load_project(path: str | Path) -> ProjectInput:

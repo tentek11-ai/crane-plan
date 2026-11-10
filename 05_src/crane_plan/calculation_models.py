@@ -83,3 +83,28 @@ class RankedVariant:
     metrics: VariantMetrics
     rank: int
     selection_explanation: str = ""
+
+
+@dataclass(frozen=True)
+class SheetArtifact:
+    logical_role: str
+    path: str
+    sha256: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
+class CalculationPackage:
+    schema_version: int
+    input_snapshot: dict[str, object]
+    input_sha256: str
+    ranked_variants: tuple[dict[str, object], ...]
+    selected_id: str
+    checks: tuple[dict[str, object], ...]
+    algorithm_version: str
+    catalog_digest: str
+    canonical_sha256: str
+    sheets: tuple[SheetArtifact, ...]
+    sheet_manifest_sha256: str
+    # Envelope data is deliberately outside the canonical calculation hash.
+    envelope: dict[str, str]
