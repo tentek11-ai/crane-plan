@@ -134,10 +134,10 @@ def test_two_crane_pass_requires_passport_envelope_evidence():
     second.y = 15
     second.assigned_work_points = []
     scenario.placements.append(second)
-    result = verify_candidate(project, scenario, expand_stage1_operations(project), CatalogBundle((), CATALOG, 'digest'))
+    missing = (replace(CATALOG[0], tower_width_m=0),)
+    result = verify_candidate(project, scenario, expand_stage1_operations(project), CatalogBundle((), missing, 'digest'))
     assert not result.release_allowed
-    assert result.status.value == 'EXPERT_REVIEW_REQUIRED'
-    assert any('ENVELOPE' in message for message in result.messages)
+    assert any(check.code == 'CONFIGURATION_SUPPORTED' and not check.passed for check in result.engine_result.verification.checks)
 
 
 def test_tie_schedule_requires_expert_review_in_stage1():

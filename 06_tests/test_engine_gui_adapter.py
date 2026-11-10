@@ -167,7 +167,7 @@ class GuiAdapterTests(unittest.TestCase):
         self.assertEqual(assignments["OP-W1-L1"], "SCENARIO-1-CRANE-1")
         self.assertEqual(assignments["OP-W2-L1"], "SCENARIO-1-CRANE-2")
 
-    def test_safe_two_crane_scenario_passes_release_adapter(self):
+    def test_two_crane_scenario_without_routes_requires_review(self):
         project = make_project()
         project.work_points.append(WorkPoint(35, 5, 20, 0, "Подача 2"))
         scenario = make_scenario()
@@ -181,7 +181,8 @@ class GuiAdapterTests(unittest.TestCase):
             project, scenario, CATALOG, scenario_index=0,
             run_id="TWO-CRANE", created_at="2026-10-22T00:00:00+03:00",
         )
-        self.assertTrue(result.release_allowed, result.messages)
+        self.assertFalse(result.release_allowed)
+        self.assertTrue(any("PAIR_ROUTE_EVIDENCE_REQUIRED" in message for message in result.messages))
 
     def test_tie_ins_are_marked_for_expert_review(self):
         scenario = make_scenario()

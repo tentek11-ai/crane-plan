@@ -39,7 +39,7 @@ def make_case() -> tuple[ProjectV3, CraneConfigurationV3, ProjectSolutionV3]:
         "RF-2026",
         "catalog-3",
     )
-    config = CraneConfigurationV3("CFG", "Liebherr", "Test", 1, 30, 44.4, (CapacityPoint(25, 5900), CapacityPoint(30, 5200)), (25, 30), (5,), PASSPORT_SOURCE)
+    config = CraneConfigurationV3("CFG", "Liebherr", "Test", 1, 30, 44.4, (CapacityPoint(25, 5900), CapacityPoint(30, 5200)), (25, 30), (5,), PASSPORT_SOURCE, tower_width_m=1.8, jib_structural_height_m=2.1)
     solution = ProjectSolutionV3("P", (StageSolutionV3("S", (CranePlacementV3("C", "S", "CFG", 0, 0),), (OperationAssignment("OP", "C"),)),))
     return project, config, solution
 

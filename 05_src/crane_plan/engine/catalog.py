@@ -31,6 +31,8 @@ class CraneConfigurationV3:
     allowed_jib_lengths_m: tuple[float, ...]
     allowed_tower_section_heights_m: tuple[float, ...]
     source: SourceLocator
+    tower_width_m: float = 0.0
+    jib_structural_height_m: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,14 @@ def validate_capacity_curve(config: CraneConfigurationV3) -> tuple[CatalogIssue,
                 )
             )
 
+    for name in ("tower_width_m", "jib_structural_height_m"):
+        value = getattr(config, name)
+        if not math.isfinite(value) or value <= 0:
+            issues.append(CatalogIssue("PASSPORT_DIMENSION_REQUIRED", name, "Positive passport dimension required."))
+
     source = config.source
+    if source.kind != SourceKind.PASSPORT:
+        issues.append(CatalogIssue("PASSPORT_SOURCE_REQUIRED", "source.kind", "Crane dimensions require a passport source."))
     sha256 = source.sha256.lower()
     complete_hash = len(sha256) == 64 and all(character in "0123456789abcdef" for character in sha256)
     if not source.document_id.strip() or not source.locator.strip() or not complete_hash:
@@ -126,6 +135,8 @@ def _parse_configuration(data: dict[str, object]) -> CraneConfigurationV3:
             float(value) for value in data["allowed_tower_section_heights_m"]  # type: ignore[union-attr]
         ),
         source=source,
+        tower_width_m=float(data.get("tower_width_m", 0)),
+        jib_structural_height_m=float(data.get("jib_structural_height_m", 0)),
     )
 
 

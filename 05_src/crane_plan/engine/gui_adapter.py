@@ -152,9 +152,6 @@ def adapt_scenario_v21(
     assigned_indices = {point.load_index for point in project.work_points}
     unassigned_indices = [index for index in active_indices if index not in assigned_indices]
     requests = operations
-    if requests is not None and len(scenario.placements) > 1:
-        issues.append(AdapterIssue("CRANE_ENVELOPE_EVIDENCE_REQUIRED",
-                                   "Passport boom and tower envelope dimensions require expert verification."))
     operations: list[LiftingOperation] = []
     for work_index, point in enumerate(project.work_points) if requests is None else ():
         source_point = source_points[work_index]
@@ -206,6 +203,7 @@ def adapt_scenario_v21(
             )
 
     request_work_indices: dict[str, int] = {}
+    request_legacy_ids: dict[str, str] = {}
     if requests is not None:
         library = {}
         for index, load in enumerate(project.loads):
@@ -220,10 +218,11 @@ def adapt_scenario_v21(
             )
         operations = list(build_operations(requests, library))
         for request, operation in zip(requests, operations):
-            match = re.match(r"W(\d+)-L\d+-", request.request_id)
+            match = re.match(r"W(\d+)-L(\d+)-", request.request_id)
             if not match or not 1 <= int(match.group(1)) <= len(project.work_points):
                 raise ValueError(f"Invalid stage 1 request identity: {request.request_id}")
             request_work_indices[operation.id] = int(match.group(1)) - 1
+            request_legacy_ids[operation.id] = f"OP-W{match.group(1)}-L{match.group(2)}"
 
     mounting_level = max((point.level_m for point in project.work_points), default=0.0)
     duration = max(1, int(ceil(scenario.calendar_days or 1)))
@@ -287,16 +286,13 @@ def adapt_scenario_v21(
         configurations[configuration.id] = configuration
         if conditional_message:
             conditional_messages.append(conditional_message)
-        if legacy_placement.tie_in_levels_m or (
-            legacy_placement.accepted_crane_height_m
-            and legacy_placement.accepted_crane_height_m > configuration.max_free_standing_hook_height_m + EPS
+        if len(legacy_placement.tie_in_levels_m) != len(legacy_placement.tie_in_stage_sections) or (
+            legacy_placement.accepted_crane_height_m > configuration.max_free_standing_hook_height_m + EPS
+            and not legacy_placement.tie_in_levels_m
         ):
-            issues.append(
-                AdapterIssue(
-                    "TIE_INS_NOT_VERIFIED",
-                    f"Кран {placement_index}: пристёжки и высота выше свободностоящей конфигурации требуют экспертной проверки.",
-                )
-            )
+            issues.append(AdapterIssue("TIE_INS_NOT_VERIFIED", "Tie schedule is incomplete and requires review."))
+        if legacy_placement.tie_in_levels_m and not legacy_placement.tie_geometry_ok:
+            issues.append(AdapterIssue("TIE_GEOMETRY_INVALID", "Tie geometry is not valid and requires review."))
         placement_id = f"SCENARIO-{scenario_index + 1}-CRANE-{placement_index}"
         placement_rows.append(CranePlacementV3(
             placement_id,
@@ -307,7 +303,11 @@ def adapt_scenario_v21(
             protective_measures,
             legacy_placement.jib_level_m
             if legacy_placement.jib_level_m is not None
-            else (legacy_placement.accepted_crane_height_m or configuration.max_free_standing_hook_height_m) - 2.0,
+            else (legacy_placement.accepted_crane_height_m or configuration.max_free_standing_hook_height_m) - configuration.jib_structural_height_m,
+            legacy_placement.max_free_standing_height_m or configuration.max_free_standing_hook_height_m,
+            legacy_placement.accepted_crane_height_m or configuration.max_free_standing_hook_height_m,
+            tuple(legacy_placement.tie_in_levels_m),
+            tuple(legacy_placement.tie_in_stage_sections),
         ))
         for work_index in legacy_placement.assigned_work_points:
             if work_index in work_to_placement:
@@ -340,6 +340,7 @@ def adapt_scenario_v21(
                 route
                 for route in scenario.routes
                 if route.operation_id == operation.id
+                or route.operation_id == request_legacy_ids.get(operation.id)
                 or (
                     route.operation_id.startswith(f"WP{work_number}:")
                     and route.operation_id.endswith(f"->work-{work_number}")

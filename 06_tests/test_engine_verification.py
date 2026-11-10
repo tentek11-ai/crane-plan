@@ -70,6 +70,7 @@ def make_case() -> tuple[ProjectV3, dict[str, CraneConfigurationV3], ProjectSolu
         (25, 30),
         (5,),
         PASSPORT_SOURCE,
+        tower_width_m=1.8, jib_structural_height_m=2.1,
     )
     solution = ProjectSolutionV3(
         "P",

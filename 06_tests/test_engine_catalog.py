@@ -27,6 +27,8 @@ def make_config() -> CraneConfigurationV3:
         capacity_curve=(CapacityPoint(25.0, 5900.0), CapacityPoint(30.0, 5200.0)),
         allowed_jib_lengths_m=(25.0, 30.0),
         allowed_tower_section_heights_m=(5.0,),
+        tower_width_m=1.8,
+        jib_structural_height_m=2.1,
         source=SourceLocator(
             SourceKind.PASSPORT,
             "CRANE-CAT-TEST",

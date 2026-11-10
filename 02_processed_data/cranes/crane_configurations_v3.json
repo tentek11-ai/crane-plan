@@ -13,6 +13,8 @@
       "model": "130 EC-B 6",
       "priority": 1,
       "jib_length_m": 60.0,
+      "tower_width_m": 1.8,
+      "jib_structural_height_m": 2.1,
       "max_free_standing_hook_height_m": 44.4,
       "capacity_curve": [
         [20.0, 6000.0],
@@ -38,7 +40,7 @@
       "source": {
         "kind": "PASSPORT",
         "document_id": "CRANE-CAT-001",
-        "locator": "pp. 2 (capacity chart), 4 (hook heights)",
+        "locator": "pp. 2 (capacity chart and jib geometry), 4 (hook heights), 6 (tower cross-section)",
         "sha256": "5c3d9c1d41736a7d9a38475ddaf79930dbf9b7fa4352501d8981e9d57890c0ed",
         "note": "Local file: library/cranes/brochures/Liebherr_130_EC-B_6_technical_data.pdf"
       }

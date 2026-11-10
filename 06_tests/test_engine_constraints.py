@@ -33,6 +33,7 @@ def make_config(**changes: object) -> CraneConfigurationV3:
         (25.0, 30.0),
         (5.0,),
         PASSPORT,
+        tower_width_m=1.8, jib_structural_height_m=2.1,
     )
     return replace(config, **changes)
 

@@ -173,6 +173,10 @@ class CranePlacementV3:
     y_m: float
     protective_measures: tuple[str, ...] = ()
     jib_bottom_m: float | None = None
+    free_standing_height_m: float | None = None
+    accepted_height_m: float | None = None
+    tie_levels_m: tuple[float, ...] = ()
+    tie_sections_per_stage: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -228,6 +232,10 @@ class ProjectSolutionV3:
                     "y_m": placement.y_m,
                     "protective_measures": sorted(placement.protective_measures),
                     "jib_bottom_m": placement.jib_bottom_m,
+                    "free_standing_height_m": placement.free_standing_height_m,
+                    "accepted_height_m": placement.accepted_height_m,
+                    "tie_levels_m": placement.tie_levels_m,
+                    "tie_sections_per_stage": placement.tie_sections_per_stage,
                 }
                 for placement in sorted(stage.placements, key=lambda item: item.id)
             ]

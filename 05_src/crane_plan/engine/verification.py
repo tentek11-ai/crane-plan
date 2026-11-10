@@ -5,7 +5,7 @@ This module deliberately does not import the candidate constraint evaluator.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import atan2, cos, degrees, hypot, pi, sin
 from typing import Mapping
@@ -25,6 +25,7 @@ from crane_plan.geometry import (
     segment_intersects_polygon,
     segments_intersect,
 )
+from crane_plan.tieins import SECTION_HEIGHT_M, MAX_SECTIONS_PER_STAGE, TIE_OFFSET_M, STAGE_RISE_M
 from crane_plan.normative import (
     NormativeInputError,
     danger_zone_offset_from_outer_edge,
@@ -186,7 +187,8 @@ def verify_solution(
 
         def continuous_pair_conflict(moving, fixed) -> str:
             moving_config = configurations.get(moving.configuration_id)
-            if moving_config is None:
+            fixed_config = configurations.get(fixed.configuration_id)
+            if moving_config is None or fixed_config is None:
                 return ""
             center = (moving.x_m, moving.y_m)
             fixed_segments = jib_segments(fixed)
@@ -201,11 +203,11 @@ def verify_solution(
                     clockwise = ((start_angle-end_angle)%360.0) < ((end_angle-start_angle)%360.0)
                     if end.movement == "slew" and sector_intersects_polygon_exact(
                         center, moving_config.jib_length_m, start_angle, end_angle, clockwise,
-                        list(_circle_polygon((fixed.x_m, fixed.y_m), 2.0)),
+                        list(_circle_polygon((fixed.x_m, fixed.y_m), fixed_config.tower_width_m / 2)),
                     ):
                         return f"башня {fixed.id}–стрела {moving.id} на секторе поворота"
                     if moving.jib_bottom_m is not None and fixed.jib_bottom_m is not None and _vertical_conflict(
-                        moving.jib_bottom_m, 2.0, fixed.jib_bottom_m, 2.0
+                        moving.jib_bottom_m, moving_config.jib_structural_height_m, fixed.jib_bottom_m, fixed_config.jib_structural_height_m
                     ):
                         for fixed_start, fixed_end in fixed_segments:
                             if end.movement == "slew" and sector_intersects_polygon_exact(
@@ -216,7 +218,7 @@ def verify_solution(
                     if operation is None or fixed.jib_bottom_m is None:
                         continue
                     load_bottom = min(start.hook_height_m, end.hook_height_m) - operation.load.rigging_height_m - operation.load.height_m
-                    if not _vertical_conflict(load_bottom, operation.load.height_m, fixed.jib_bottom_m, 2.0):
+                    if not _vertical_conflict(load_bottom, operation.load.height_m, fixed.jib_bottom_m, fixed_config.jib_structural_height_m):
                         continue
                     load_radius = max(operation.load.length_m, operation.load.width_m) / 2.0
                     for fixed_start, fixed_end in fixed_segments:
@@ -230,17 +232,42 @@ def verify_solution(
             return ""
 
         placement_list=[placements[key] for key in sorted(placements)]
+        missing_pair_routes: set[str] = set()
+        if len(placement_list) > 1:
+            for placement in placement_list:
+                if not assignments_by_placement[placement.id]:
+                    missing_pair_routes.add(placement.id)
+                    config = configurations.get(placement.configuration_id)
+                    sources = (config.source,) if config is not None else ()
+                    record("PAIR_ASSIGNED_OPERATION_REQUIRED", False, "unassigned", "assigned operation and route", "",
+                           None, placement.id, sources, review_required=True)
+                for operation_id in assignments_by_placement[placement.id]:
+                    route = operation_routes.get((operation_id, placement.id))
+                    missing = route is None or len(route.waypoints) < 2
+                    if missing:
+                        missing_pair_routes.add(placement.id)
+                        config = configurations.get(placement.configuration_id)
+                        sources = operations[operation_id].sources + operations[operation_id].load.sources
+                        if config is not None:
+                            sources += (config.source,)
+                        record("PAIR_ROUTE_EVIDENCE_REQUIRED", False, "missing", "explicit route", "",
+                               operation_id, placement.id, sources, review_required=True)
+
         for first_index,first in enumerate(placement_list):
             for second in placement_list[first_index+1:]:
                 first_segments=jib_segments(first); second_segments=jib_segments(second)
                 first_center=(first.x_m,first.y_m); second_center=(second.x_m,second.y_m)
                 conflict=""
-                if any(distance_point_to_segment(second_center,*segment)<=2.0+EPS for segment in first_segments):
+                first_config = configurations.get(first.configuration_id)
+                second_config = configurations.get(second.configuration_id)
+                if first_config is None or second_config is None:
+                    continue
+                if any(distance_point_to_segment(second_center,*segment)<=second_config.tower_width_m/2+EPS for segment in first_segments):
                     conflict=f"башня {second.id}–стрела {first.id}"
-                elif any(distance_point_to_segment(first_center,*segment)<=2.0+EPS for segment in second_segments):
+                elif any(distance_point_to_segment(first_center,*segment)<=first_config.tower_width_m/2+EPS for segment in second_segments):
                     conflict=f"башня {first.id}–стрела {second.id}"
                 elif first.jib_bottom_m is not None and second.jib_bottom_m is not None:
-                    first_top=first.jib_bottom_m+2.0; second_top=second.jib_bottom_m+2.0
+                    first_top=first.jib_bottom_m+first_config.jib_structural_height_m; second_top=second.jib_bottom_m+second_config.jib_structural_height_m
                     vertical_clear=first_top+1.0<=second.jib_bottom_m+EPS or second_top+1.0<=first.jib_bottom_m+EPS
                     if not vertical_clear and any(segments_intersect(*a,*b) for a in first_segments for b in second_segments):
                         conflict=f"стрела {first.id}–стрела {second.id}"
@@ -248,13 +275,14 @@ def verify_solution(
                     conflict = continuous_pair_conflict(first, second) or continuous_pair_conflict(second, first)
                 record(
                     "SECOND_CRANE_CONFLICT",
-                    not conflict,
-                    conflict or "clear",
+                    not conflict and not (first.id in missing_pair_routes or second.id in missing_pair_routes),
+                    conflict or ("route evidence required" if first.id in missing_pair_routes or second.id in missing_pair_routes else "clear"),
                     "башня вне сектора стрелы; между стрелами не менее 1 м",
                     "",
                     None,
                     f"{first.id}/{second.id}",
-                    project.site.sources,
+                    project.site.sources + (first_config.source, second_config.source),
+                    review_required=not conflict and bool(first.id in missing_pair_routes or second.id in missing_pair_routes),
                 )
 
         for placement_id in sorted(placements):
@@ -288,6 +316,41 @@ def verify_solution(
                 placement.id,
                 config_sources,
             )
+            free_height = placement.free_standing_height_m if placement.free_standing_height_m is not None else config.max_free_standing_hook_height_m
+            accepted_height = placement.accepted_height_m if placement.accepted_height_m is not None else free_height
+            levels = placement.tie_levels_m
+            sections = placement.tie_sections_per_stage
+            tie_sources = config_sources + next((stage.sources for stage in project.stages if stage.id == stage_solution.stage_id), ())
+            complete = (abs(free_height - config.max_free_standing_hook_height_m) <= EPS
+                        and len(levels) == len(sections)
+                        and (bool(levels) or abs(accepted_height - free_height) <= EPS))
+            record("TIE_SCHEDULE_COMPLETE", complete, f"{len(levels)} levels / {len(sections)} stages; free={free_height}",
+                   f"matching stages; free={config.max_free_standing_hook_height_m}", "", None, placement.id, tie_sources, review_required=not complete)
+            schedule_ok = complete
+            if levels:
+                first_ok = 0 < levels[0] <= free_height - TIE_OFFSET_M + EPS
+                record("TIE_FIRST_LEVEL", first_ok, levels[0], free_height - TIE_OFFSET_M, "m", None, placement.id, tie_sources)
+                schedule_ok &= first_ok
+            for index, count in enumerate(sections):
+                valid = isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= MAX_SECTIONS_PER_STAGE
+                record("TIE_STAGE_SECTIONS", valid, count, f"1..{MAX_SECTIONS_PER_STAGE}", "sections", None, placement.id, tie_sources)
+                schedule_ok &= valid
+            for index in range(1, len(levels)):
+                limit = levels[index - 1] + STAGE_RISE_M
+                valid = abs(levels[index] - limit) <= EPS
+                record("TIE_STAGE_LEVEL", valid, levels[index], limit, "m", None, placement.id, tie_sources)
+                schedule_ok &= valid
+                if all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in sections[:index]) and len(sections) >= index:
+                    reached_limit = free_height + SECTION_HEIGHT_M * sum(sections[:index]) - TIE_OFFSET_M
+                    reached = levels[index] <= reached_limit + EPS
+                    record("TIE_STAGE_REACH", reached, levels[index], reached_limit, "m", None, placement.id, tie_sources)
+                    schedule_ok &= reached
+            numeric_sections = all(isinstance(n, int) and not isinstance(n, bool) for n in sections)
+            expected_height = free_height + SECTION_HEIGHT_M * sum(sections) if numeric_sections else free_height
+            height_valid = abs(accepted_height - expected_height) <= EPS
+            record("TIE_ACCEPTED_HEIGHT", height_valid, accepted_height, expected_height, "m", None, placement.id, tie_sources, review_required=not complete)
+            schedule_ok &= height_valid
+            verified_height = accepted_height if schedule_ok else config.max_free_standing_hook_height_m
             record(
                 "BASE_INSIDE_SITE",
                 point_in_polygon(point, list(project.site.boundary)),
@@ -397,15 +460,17 @@ def verify_solution(
                 else:
                     record(
                         "HEIGHT",
-                        required_height_m <= config.max_free_standing_hook_height_m + EPS,
+                        required_height_m <= verified_height + EPS,
                         required_height_m,
-                        config.max_free_standing_hook_height_m,
+                        verified_height,
                         "m",
                         operation.id,
                         placement.id,
                         operation_sources,
                     )
                 route = operation_routes.get((operation.id, placement.id))
+                if route is not None and len(route.waypoints) < 2:
+                    route = None
                 if route is None:
                     route_conflict = any(
                         segment_intersects_polygon(source_point, destination_point, list(zone.buffered_polygon))
@@ -437,7 +502,7 @@ def verify_solution(
                         if (
                             waypoint_radius > config.jib_length_m + EPS
                             or conservative_capacity_kg(config, waypoint_radius) + EPS < operation.load.total_kg
-                            or waypoint.hook_height_m > config.max_free_standing_hook_height_m + EPS
+                            or waypoint.hook_height_m > verified_height + EPS
                             or not point_in_polygon((waypoint.x_m, waypoint.y_m), list(project.site.boundary))
                         ):
                             route_clear = False
@@ -601,6 +666,12 @@ def verify_solution(
                             operation.id, placement.id, operation_sources + project.site.sources,
                         )
 
+    failed_route_cranes = {check.crane_id for check in checks
+                           if check.code == "ROUTE_EXACT_CLEAR" and not check.passed}
+    checks = [replace(check, passed=False, measured_value="route not independently verified", review_required=True)
+              if check.code == "SECOND_CRANE_CONFLICT" and check.passed
+              and failed_route_cranes.intersection((check.crane_id or "").split("/")) else check
+              for check in checks]
     hard_failure = any(not check.passed and not check.review_required for check in checks)
     if hard_failure:
         status = VerificationStatus.INVALID
