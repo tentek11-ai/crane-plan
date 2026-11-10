@@ -96,7 +96,8 @@ git commit -m "feat: support critical loads per delivery point"
 
 **Interfaces:**
 - Produces: `Stage1Issue(code: str, message: str, object_ref: str | None, severity: Literal["error", "warning"])`.
-- Produces: `validate_stage1_inputs(project: ProjectInput, catalog: Sequence[CraneConfig]) -> tuple[Stage1Issue, ...]`.
+- Produces: `CatalogBundle(optimizer: tuple[CraneConfiguration, ...], verified: tuple[CraneConfigurationV3, ...], digest: str)`; IDs in both tuples must map one-to-one before a configuration may receive final PASS.
+- Produces: `validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tuple[Stage1Issue, ...]`.
 - Consumes: `WorkPoint.assigned_load_indices()` from Task 1.
 
 - [ ] **Step 1: Write failing readiness tests**
@@ -134,7 +135,7 @@ git commit -m "feat: separate calculation readiness from pprk completeness"
 
 **Interfaces:**
 - Produces: `expand_stage1_operations(project: ProjectInput) -> tuple[OperationRequest, ...]`.
-- Produces: `verify_candidate(project: ProjectInput, scenario: ScenarioResult, operations: Sequence[OperationRequest]) -> ScenarioVerificationV21`.
+- Produces: `verify_candidate(project: ProjectInput, scenario: ScenarioResult, operations: Sequence[OperationRequest], catalog: CatalogBundle) -> ScenarioVerificationV21`.
 - Every operation identity is stable: `point_id + load_id + source_id`.
 
 - [ ] **Step 1: Write failing operation tests**
@@ -285,8 +286,8 @@ git commit -m "feat: freeze accepted calculation packages"
 - Test: `06_tests/test_stage1_report.py`
 
 **Interfaces:**
-- Produces: `generate_stage1_report(path: Path, project: ProjectInput, variant: RankedVariant, protocol: Sequence[CheckRecord]) -> Path`.
-- Consumes: selected `RankedVariant` from Task 5 and check records from Task 3.
+- Produces: `generate_stage1_report(path: Path, project: ProjectInput, variant: RankedVariant, protocol: Sequence[VerificationCheck]) -> Path`.
+- Consumes: selected `RankedVariant` from Task 5 and `VerificationCheck` records from Task 3.
 
 - [ ] **Step 1: Write failing PDF tests**
 
@@ -321,7 +322,7 @@ git commit -m "feat: generate stage one calculation sheets"
 - Test: `06_tests/test_stage1_workflow.py`
 
 **Interfaces:**
-- Produces: `run_stage1(project, catalog, settings, *, progress=None, cancelled=None) -> CalculationRun`.
+- Produces: `run_stage1(project: ProjectInput, catalog: CatalogBundle, settings: CalculationSettings, *, progress=None, cancelled=None) -> CalculationRun`.
 - Produces: `WarningAcknowledgement(user_name: str, comment: str, warning_codes: tuple[str, ...])`.
 - Produces: `accept_stage1_variant(run, variant_id: str, report_path: Path, project_dir: Path, warning_ack: WarningAcknowledgement | None = None) -> CalculationPackage`.
 - Produces: `stage2_gate(project_dir, project, settings, catalog_digest, algorithm_version) -> Stage2Gate`.
