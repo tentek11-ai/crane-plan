@@ -10,6 +10,8 @@ from crane_plan.models import ProjectInput, ScenarioResult
 
 from .catalog import CraneConfigurationV3
 from .gui_adapter import adapt_scenario_v21
+from .operations import OperationRequest
+from .domain import SourceLocator
 from .protocol import CalculationProtocolV3
 from .service import EngineRequestV21, EngineResultV21, run_engine_v21
 from .verification import VerificationCheck, VerificationStatus
@@ -44,6 +46,11 @@ class ScenarioVerificationV21:
                     "units": check.units,
                     "operation_id": check.operation_id,
                     "crane_id": check.crane_id,
+                    "sources": [
+                        {"kind": source.kind.value, "document_id": source.document_id,
+                         "locator": source.locator, "note": source.note, "sha256": source.sha256}
+                        for source in check.sources
+                    ],
                     "conditional": check.conditional,
                     "review_required": check.review_required,
                 }
@@ -112,8 +119,12 @@ def verify_scenario_v21(
     scenario_index: int,
     run_id: str,
     created_at: str,
+    operations: Sequence[OperationRequest] | None = None,
+    normative_sources: tuple[SourceLocator, ...] = (),
 ) -> ScenarioVerificationV21:
-    adapted = adapt_scenario_v21(project, scenario, catalog, scenario_index=scenario_index)
+    adapted = adapt_scenario_v21(project, scenario, catalog, scenario_index=scenario_index,
+                                 operations=tuple(operations) if operations is not None else None,
+                                 normative_sources=normative_sources)
     adapter_messages = tuple(f"{issue.code}: {issue.message}" for issue in adapted.issues)
     if adapted.project is None or adapted.solution is None or not adapted.catalog:
         return ScenarioVerificationV21(

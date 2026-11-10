@@ -11,6 +11,7 @@ from crane_plan.models import ProjectInput, ScenarioResult
 from crane_plan.restricted_zones import buffered_zone_polygon
 
 from .catalog import EPS, CraneConfigurationV3
+from .operations import OperationRequest, build_operations
 from .domain import (
     ConstructionStage,
     CranePlacementV3,
@@ -131,12 +132,14 @@ def adapt_scenario_v21(
     catalog: tuple[CraneConfigurationV3, ...],
     *,
     scenario_index: int,
+    operations: tuple[OperationRequest, ...] | None = None,
+    normative_sources: tuple[SourceLocator, ...] = (),
 ) -> AdaptedScenarioV21:
     """Convert one legacy scenario without importing or touching Tkinter."""
 
     issues: list[AdapterIssue] = []
     source_points: list[tuple[float, float] | None] = []
-    for work_index in range(len(project.work_points)):
+    for work_index in range(len(project.work_points)) if operations is None else ():
         source_point, logistics_issue = _logistics_source(project, scenario, work_index)
         source_points.append(source_point)
         if logistics_issue:
@@ -148,8 +151,12 @@ def adapt_scenario_v21(
     active_indices = [index for index, load in enumerate(project.loads) if load.active]
     assigned_indices = {point.load_index for point in project.work_points}
     unassigned_indices = [index for index in active_indices if index not in assigned_indices]
+    requests = operations
+    if requests is not None and len(scenario.placements) > 1:
+        issues.append(AdapterIssue("CRANE_ENVELOPE_EVIDENCE_REQUIRED",
+                                   "Passport boom and tower envelope dimensions require expert verification."))
     operations: list[LiftingOperation] = []
-    for work_index, point in enumerate(project.work_points):
+    for work_index, point in enumerate(project.work_points) if requests is None else ():
         source_point = source_points[work_index]
         load_indices: list[int] = []
         if point.load_index in active_indices:
@@ -198,6 +205,26 @@ def adapt_scenario_v21(
                 )
             )
 
+    request_work_indices: dict[str, int] = {}
+    if requests is not None:
+        library = {}
+        for index, load in enumerate(project.loads):
+            verified = project.loads_verified and load.rigging_verified and bool(load.rigging_evidence.strip())
+            evidence = (_project_source(project, f"Load {index + 1}: {load.rigging_evidence}"),) if verified else (
+                SourceLocator(SourceKind.ASSUMPTION, "", "", note="Load or rigging evidence requires confirmation."),
+            )
+            library[f"LOAD-L{index + 1}"] = LoadSpec(
+                id=f"LOAD-L{index + 1}", name=load.name, load_kg=load.load_kg,
+                rigging_kg=load.rigging_kg, length_m=load.length_m, width_m=load.width_m,
+                height_m=load.height_m, rigging_height_m=load.rigging_height_m, sources=evidence,
+            )
+        operations = list(build_operations(requests, library))
+        for request, operation in zip(requests, operations):
+            match = re.match(r"W(\d+)-L\d+-", request.request_id)
+            if not match or not 1 <= int(match.group(1)) <= len(project.work_points):
+                raise ValueError(f"Invalid stage 1 request identity: {request.request_id}")
+            request_work_indices[operation.id] = int(match.group(1)) - 1
+
     mounting_level = max((point.level_m for point in project.work_points), default=0.0)
     duration = max(1, int(ceil(scenario.calendar_days or 1)))
     stage = ConstructionStage(
@@ -230,7 +257,7 @@ def adapt_scenario_v21(
             ),
             min_crane_to_building_m=project.site.min_crane_to_building_m,
             max_crane_to_building_m=project.site.max_crane_to_building_m,
-            sources=(_project_source(project, "План: границы площадки, здания и запретных зон"),),
+            sources=(_project_source(project, "План: границы площадки, здания и запретных зон"),) + normative_sources,
         ),
         operations=tuple(operations),
         normative_profile_id="RF-2026",
@@ -292,7 +319,7 @@ def adapt_scenario_v21(
     assignments_list: list[OperationAssignment] = []
     for operation in operations:
         match = re.match(r"OP-W(\d+)-L\d+", operation.id)
-        work_index = int(match.group(1)) - 1 if match else -1
+        work_index = request_work_indices.get(operation.id, int(match.group(1)) - 1 if match else -1)
         placement_id = work_to_placement.get(work_index)
         if placement_id is None:
             issues.append(AdapterIssue("WORK_POINT_NOT_ASSIGNED", f"Точка подачи {work_index + 1} не назначена ни одному крану."))
@@ -302,9 +329,9 @@ def adapt_scenario_v21(
     operation_routes: list[OperationRouteV3] = []
     for operation in operations:
         match = re.match(r"OP-W(\d+)-L\d+", operation.id)
-        if not match:
+        if not match and operation.id not in request_work_indices:
             continue
-        work_number = int(match.group(1))
+        work_number = request_work_indices[operation.id] + 1 if operation.id in request_work_indices else int(match.group(1))
         placement_id = work_to_placement.get(work_number - 1)
         if placement_id is None:
             continue
@@ -327,11 +354,22 @@ def adapt_scenario_v21(
             source_id, destination_id = route_name.split("->", 1)
         else:
             source_id, destination_id = "selected-logistics", f"work-{work_number}"
+        selected_waypoints = selected.waypoints
+        transport_height = selected.transport_hook_height_m
+        if requests is not None and source_id.startswith("storage-"):
+            first_leg = next((route for route in scenario.routes
+                              if route.operation_id == f"WP{work_number}:unloading->{source_id}"), None)
+            if first_leg is not None and first_leg.waypoints and selected.waypoints:
+                end, start = first_leg.waypoints[-1], selected.waypoints[0]
+                if abs(end.x - start.x) <= EPS and abs(end.y - start.y) <= EPS:
+                    selected_waypoints = first_leg.waypoints + selected.waypoints
+                    transport_height = max(transport_height, first_leg.transport_hook_height_m)
+                    source_id = "unloading"
         operation_routes.append(
             OperationRouteV3(
                 operation.id,
                 placement_id,
-                selected.transport_hook_height_m,
+                transport_height,
                 tuple(
                     RouteWaypointV3(
                         waypoint.x,
@@ -339,7 +377,7 @@ def adapt_scenario_v21(
                         waypoint.hook_height_m,
                         waypoint.movement,
                     )
-                    for waypoint in selected.waypoints
+                    for waypoint in selected_waypoints
                 ),
                 source_id,
                 destination_id,
