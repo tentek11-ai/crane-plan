@@ -134,6 +134,7 @@ def test_stage1_workflow_module_and_public_contract_exist():
         Stage2Gate,
         WarningAcknowledgement,
         accept_stage1_variant,
+        load_accepted_stage1_settings,
         preview_stage1_variant,
         run_stage1,
         stage1_run_is_current,
@@ -142,7 +143,8 @@ def test_stage1_workflow_module_and_public_contract_exist():
 
     assert all((
         CalculationRun, Stage2Gate, WarningAcknowledgement, accept_stage1_variant,
-        preview_stage1_variant, run_stage1, stage1_run_is_current, stage2_gate,
+        load_accepted_stage1_settings, preview_stage1_variant, run_stage1,
+        stage1_run_is_current, stage2_gate,
     ))
 
 
@@ -396,13 +398,88 @@ def test_preview_generates_sheets_without_accepting_or_unlocking(monkeypatch, tm
 
     preview = preview_stage1_variant(
         run, run.variants[0].candidate_id, tmp_path / "preview.pdf",
-        current_project=project, current_settings=settings,
+        project_dir=tmp_path, current_project=project, current_settings=settings,
     )
 
     assert preview == tmp_path / "preview.pdf" and preview.is_file()
     assert not (tmp_path / "calculation").exists()
     gate = stage2_gate(tmp_path, project, settings, run.catalog_digest, run.algorithm_version)
     assert not gate.unlocked and gate.status == "MISSING"
+
+
+def test_preview_cannot_overwrite_current_accepted_artifact(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import (
+        accept_stage1_variant, preview_stage1_variant, run_stage1, stage2_gate,
+    )
+
+    _patch_success(monkeypatch)
+    project = _project()
+    settings = CalculationSettings()
+    run = run_stage1(project, _catalog(), settings)
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "accepted.pdf", tmp_path,
+        current_project=project, current_settings=settings,
+    )
+    artifact = Path(package.sheets[0].path)
+    before = artifact.read_bytes()
+    monkeypatch.setattr(
+        workflow, "generate_stage1_report",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("protected path rendered")),
+    )
+
+    with pytest.raises(ValueError, match="calculation"):
+        preview_stage1_variant(
+            run, run.variants[0].candidate_id, artifact,
+            project_dir=tmp_path, current_project=project, current_settings=settings,
+        )
+
+    assert artifact.read_bytes() == before
+    assert stage2_gate(
+        tmp_path, project, settings, run.catalog_digest, run.algorithm_version,
+    ).status == "CURRENT"
+
+
+def test_nondefault_settings_round_trip_from_accepted_package(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.project_io import load_project, save_project
+    from crane_plan.stage1_workflow import (
+        accept_stage1_variant, load_accepted_stage1_settings, run_stage1, stage2_gate,
+    )
+
+    _patch_success(monkeypatch)
+    project = replace(_project(), hours_per_day=18.0, utilization=0.63)
+    settings = CalculationSettings(
+        grid_step_m=0.75,
+        local_step_m=0.1,
+        jib_step_m=2.5,
+        time_limit_s=60.0,
+        seed=42,
+        priority="speed",
+        fixed_assignments=((0, 0, 1),),
+    )
+    save_project(tmp_path, project)
+    run = run_stage1(project, _catalog(), settings)
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    accept_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "accepted.pdf", tmp_path,
+        current_project=project, current_settings=settings,
+    )
+
+    reopened_project = load_project(tmp_path / "project.json")
+    reopened_settings = load_accepted_stage1_settings(tmp_path)
+
+    assert reopened_settings == settings
+    assert reopened_project.hours_per_day == 18.0
+    assert reopened_project.utilization == 0.63
+    assert stage2_gate(
+        tmp_path, reopened_project, reopened_settings, run.catalog_digest, run.algorithm_version,
+    ).status == "CURRENT"
+    assert stage2_gate(
+        tmp_path, reopened_project, replace(reopened_settings, time_limit_s=120.0),
+        run.catalog_digest, run.algorithm_version,
+    ).status == "STALE"
 
 
 def test_failed_acceptance_does_not_replace_existing_current_package(monkeypatch, tmp_path):

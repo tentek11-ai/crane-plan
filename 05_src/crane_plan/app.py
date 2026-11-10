@@ -54,6 +54,7 @@ from .stage1_workflow import (
     ALGORITHM_VERSION as STAGE1_ALGORITHM_VERSION,
     WarningAcknowledgement,
     accept_stage1_variant,
+    load_accepted_stage1_settings,
     preview_stage1_variant,
     run_stage1,
     stage2_gate,
@@ -204,6 +205,7 @@ class CranePlanApp(tk.Tk):
         self._stage1_project_dir: Path | None = None
         self._stage1_poll_job = None
         self._stage1_results_owned = False
+        self._stage1_restored_settings: CalculationSettings | None = None
         self.loads_verified = tk.BooleanVar(value=False)
         self.warning_acceptances = []
         self.release_variant_var = tk.StringVar(value="")
@@ -1408,6 +1410,7 @@ class CranePlanApp(tk.Tk):
             project=load_project(path)
             self._stage1_run = None
             self._stage1_project_dir = Path(path).parent
+            self._stage1_restored_settings = None
             self._load_release_config(project.pprk_release)
             for var,value in (
                 (self.project_name,project.name),(self.city,project.city),(self.year,project.year),(self.author,project.author),(self.email,project.email),
@@ -1445,6 +1448,7 @@ class CranePlanApp(tk.Tk):
                 self.section_label.config(text=Path(self.section_pdf).name); self._show_section(); self._redraw_section_calibration()
             else: self.section_label.config(text="Исходный разрез не найден; выберите PDF повторно")
             self._reset_calculation_results(); self.report_page_order=None; self.report_excluded_pages.clear()
+            self._restore_stage1_settings(self._stage1_project_dir)
             self._refresh_stage2_gate()
             self.status.set(f"Проект открыт: {Path(path).parent}")
         except Exception as exc: messagebox.showerror("Проект не открыт",str(exc))
@@ -2101,7 +2105,18 @@ class CranePlanApp(tk.Tk):
         priority = self.priority.get() if "priority" in self.__dict__ else "balanced"
         if priority not in {"balanced", "speed", "cost"}:
             priority = "balanced"
-        return CalculationSettings(time_limit_s=limit, priority=priority)
+        base = self._stage1_restored_settings or CalculationSettings()
+        return replace(base, time_limit_s=limit, priority=priority)
+
+    def _restore_stage1_settings(self, project_dir: Path) -> None:
+        try:
+            settings = load_accepted_stage1_settings(project_dir)
+        except (ValueError, OSError):
+            self._stage1_restored_settings = None
+            return
+        self._stage1_restored_settings = settings
+        self.priority.set(settings.priority)
+        self.stage1_time_limit.set(f"{settings.time_limit_s:g}")
 
     def _run_stage1_calculation(self) -> None:
         """Start the public Stage 1 service without invoking PPRk completeness."""
@@ -2117,6 +2132,7 @@ class CranePlanApp(tk.Tk):
                 messagebox.showwarning("Расчёт не запущен", str(exc))
             self.status.set(f"Расчёт не запущен: {exc}")
             return
+        self._stage1_restored_settings = settings
 
         if self._stage1_cancel_event is not None:
             self._stage1_cancel_event.set()
@@ -2315,6 +2331,7 @@ class CranePlanApp(tk.Tk):
                 self._stage1_run,
                 variant_id,
                 report_path,
+                project_dir=report_path.parent.parent,
                 current_project=current_project,
                 current_settings=current_settings,
             )
@@ -2357,6 +2374,7 @@ class CranePlanApp(tk.Tk):
                 return
             raise
         self._stage1_project_dir = project_dir
+        self._stage1_restored_settings = current_settings
         self._refresh_stage2_gate()
         self.status.set("Вариант этапа 1 принят. Этап 2 разблокирован.")
         if "tk" in self.__dict__:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 import queue
 import threading
@@ -100,6 +101,7 @@ def app_shell() -> CranePlanApp:
     app._stage1_project_dir = None
     app._stage1_poll_job = None
     app._stage1_results_owned = False
+    app._stage1_restored_settings = None
     app.recalculation = Coordinator()
     return app
 
@@ -328,16 +330,61 @@ def test_preview_uses_public_service_without_accepting_or_unlocking(tmp_path):
     current = project()
     app._project = lambda **_kwargs: current
     app._stage1_settings = lambda: "current-settings"
-    app._stage1_preview_path = lambda _variant_id: tmp_path / "preview.pdf"
+    app._stage1_preview_path = lambda _variant_id: tmp_path / "reports" / "preview.pdf"
     app._open_stage1_report = lambda path: setattr(app, "opened", path)
 
-    with patch("crane_plan.app.preview_stage1_variant", return_value=tmp_path / "preview.pdf") as preview:
+    with patch("crane_plan.app.preview_stage1_variant", return_value=tmp_path / "reports" / "preview.pdf") as preview:
         app._preview_stage1_variant("selected")
 
     assert preview.call_args.kwargs["current_project"] is current
     assert preview.call_args.kwargs["current_settings"] == "current-settings"
+    assert preview.call_args.kwargs["project_dir"] == tmp_path
     assert app._stage1_project_dir is None
-    assert app.opened == tmp_path / "preview.pdf"
+    assert app.opened == tmp_path / "reports" / "preview.pdf"
+
+
+def test_restore_populates_visible_and_hidden_nondefault_settings(tmp_path):
+    from crane_plan.calculation_models import CalculationSettings
+
+    app = app_shell()
+    app.priority = Var("balanced")
+    app.stage1_time_limit = Var("120")
+    restored = CalculationSettings(
+        grid_step_m=0.75,
+        local_step_m=0.1,
+        jib_step_m=2.5,
+        time_limit_s=60.0,
+        seed=42,
+        priority="speed",
+        fixed_assignments=((0, 0, 1),),
+    )
+
+    with patch("crane_plan.app.load_accepted_stage1_settings", return_value=restored):
+        app._restore_stage1_settings(tmp_path)
+
+    assert app.priority.get() == "speed"
+    assert app.stage1_time_limit.get() == "60"
+    assert app._stage1_settings() == restored
+    app._stage1_project_dir = tmp_path
+    app._project = lambda **_kwargs: project()
+    app._stage1_catalog = lambda: SimpleNamespace(digest="catalog-digest")
+    app.stage2_gate_var = Var()
+    app.stage2_preview_button = Widget()
+    app.stage2_save_button = Widget()
+
+    def gate_for_settings(_directory, _project, settings, *_args):
+        status = "CURRENT" if settings == restored else "STALE"
+        return Stage2Gate(status == "CURRENT", status, status.lower())
+
+    with patch("crane_plan.app.stage2_gate", side_effect=gate_for_settings):
+        app._refresh_stage2_gate()
+        assert app.stage2_preview_button.options["state"] == "normal"
+        app.stage1_time_limit.set("120")
+        app._refresh_stage2_gate()
+        assert app.stage2_preview_button.options["state"] == "disabled"
+
+    app.stage1_time_limit.set("120")
+    assert app._stage1_settings() == replace(restored, time_limit_s=120.0)
 
 
 def test_refresh_gate_can_restore_saved_package_without_live_run(tmp_path):

@@ -359,6 +359,7 @@ def preview_stage1_variant(
     variant_id: str,
     report_path: Path,
     *,
+    project_dir: Path,
     current_project: ProjectInput,
     current_settings: CalculationSettings,
 ) -> Path:
@@ -366,7 +367,7 @@ def preview_stage1_variant(
     selected, checks = _variant_for_report(
         run, variant_id, current_project, current_settings,
     )
-    report_path = Path(report_path)
+    report_path = _safe_report_target(Path(report_path), Path(project_dir))
     report_path.parent.mkdir(parents=True, exist_ok=True)
     transaction = report_path.parent / f".stage1-preview-{uuid4().hex}"
     try:
@@ -390,6 +391,21 @@ def preview_stage1_variant(
         return report_path
     finally:
         shutil.rmtree(transaction, ignore_errors=True)
+
+
+def load_accepted_stage1_settings(project_dir: Path) -> CalculationSettings:
+    """Restore the complete immutable settings snapshot from an accepted package."""
+    package = load_project_calculation_package(project_dir)
+    values = package.input_snapshot["settings"]
+    return CalculationSettings(
+        grid_step_m=float(values["grid_step_m"]),
+        local_step_m=float(values["local_step_m"]),
+        jib_step_m=float(values["jib_step_m"]),
+        time_limit_s=float(values["time_limit_s"]),
+        seed=int(values["seed"]),
+        priority=values["priority"],
+        fixed_assignments=tuple(tuple(int(item) for item in row) for row in values["fixed_assignments"]),
+    )
 
 
 def accept_stage1_variant(
