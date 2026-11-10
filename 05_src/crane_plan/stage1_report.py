@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
+import re
 from typing import Sequence
 
 from pypdf import PdfReader
@@ -173,17 +174,75 @@ def _route_color(slot: int):
     return (colors.HexColor("#0070C0"), colors.HexColor("#C05000"))[(slot - 1) % 2]
 
 
+def _operation_base(operation_id: str) -> str | None:
+    match = re.match(r"^(OP-W\d+-L\d+)(?:$|[-_:])", operation_id.upper())
+    return match.group(1) if match else None
+
+
+def _active_operation_ids(project: ProjectInput) -> set[str]:
+    operations = set()
+    for load_index, load in enumerate(project.loads):
+        if not load.active:
+            continue
+        point_indices = [
+            point_index for point_index, point in enumerate(project.work_points)
+            if load_index in point.assigned_load_indices()
+        ] or list(range(len(project.work_points)))
+        for point_index in point_indices:
+            operations.add(f"OP-W{point_index + 1}-L{load_index + 1}")
+    return operations
+
+
 def _route_slot(variant: RankedVariant, operation_id: str) -> int:
-    explicit = variant.candidate.operation_assignment_slots.get(operation_id)
-    if explicit in (1, 2):
+    """Resolve one operation owner from explicit, route, SOZR or work-point evidence."""
+    base = _operation_base(operation_id)
+    explicit_values = {
+        variant.candidate.operation_assignment_slots[key]
+        for key in (operation_id, base)
+        if key is not None and key in variant.candidate.operation_assignment_slots
+    }
+    if len(explicit_values) > 1:
+        raise ValueError(f"Операция {operation_id}: противоречивые ручные назначения")
+    explicit = next(iter(explicit_values), None)
+    if explicit is not None:
+        if explicit not in range(1, len(variant.candidate.placements) + 1):
+            raise ValueError(f"Операция {operation_id}: неверный номер крана-владельца")
         return explicit
-    for slot in (1, 2):
-        if operation_id.upper().endswith(f"K{slot}"):
-            return slot
-    return 1
+    suffix = re.search(r"(?:^|[-_])K([1-9]\d*)$", operation_id.upper())
+    if suffix:
+        slot = int(suffix.group(1))
+        if slot not in range(1, len(variant.candidate.placements) + 1):
+            raise ValueError(f"Операция {operation_id}: суффикс указывает на отсутствующий кран")
+        return slot
+    sozr_owners = [
+        slot for slot, placement in enumerate(variant.candidate.placements, 1)
+        if placement.sozr_plan is not None
+        and any(route.operation_id == operation_id for route in placement.sozr_plan.critical_routes)
+    ]
+    if len(sozr_owners) == 1:
+        return sozr_owners[0]
+    if len(sozr_owners) > 1:
+        raise ValueError(f"Операция {operation_id}: неоднозначный владелец по планам СОЗР")
+    work_match = re.match(r"OP-W(\d+)-L\d+(?:$|-)", operation_id.upper())
+    if work_match:
+        work_index = int(work_match.group(1)) - 1
+        work_owners = [
+            slot for slot, placement in enumerate(variant.candidate.placements, 1)
+            if work_index in placement.assigned_work_points
+        ]
+        if len(work_owners) == 1:
+            return work_owners[0]
+        if len(work_owners) > 1:
+            raise ValueError(f"Операция {operation_id}: рабочая точка назначена нескольким кранам")
+    raise ValueError(f"Операция {operation_id}: владелец маршрута не определён")
 
 
-def _plan_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck], metadata: Stage1ReportMetadata):
+def _plan_overlay(
+    variant: RankedVariant,
+    protocol: Sequence[VerificationCheck],
+    metadata: Stage1ReportMetadata,
+    route_slots: dict[str, int],
+):
     def draw(canvas: Canvas, transform, viewport) -> None:
         font = _font()
         width, height = canvas._pagesize
@@ -195,7 +254,7 @@ def _plan_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck],
             coordinates = [transform(waypoint.point) for waypoint in route.waypoints]
             if len(coordinates) < 2:
                 continue
-            color = _route_color(_route_slot(variant, route.operation_id))
+            color = _route_color(route_slots[route.operation_id])
             canvas.setStrokeColor(color)
             canvas.setLineWidth(1.8)
             for start, end in zip(coordinates, coordinates[1:]):
@@ -296,7 +355,11 @@ def _schedule_overlay(variant: RankedVariant, protocol: Sequence[VerificationChe
     return draw
 
 
-def _validate_release(variant: RankedVariant, protocol: Sequence[VerificationCheck]) -> None:
+def _validate_release(
+    project: ProjectInput,
+    variant: RankedVariant,
+    protocol: Sequence[VerificationCheck],
+) -> dict[str, int]:
     candidate = variant.candidate
     if not candidate.stage1_release_verified or candidate.status not in {"PASS", "PASS_WITH_CONDITIONS"}:
         raise ValueError("Выпуск расчётных листов возможен только для независимо проверенного варианта")
@@ -314,6 +377,37 @@ def _validate_release(variant: RankedVariant, protocol: Sequence[VerificationChe
         stages = candidate.joint_plan.schedule_stages
         if len(stages) != 4 or any(not str(stage).strip() for stage in stages):
             raise ValueError("Подтверждённый график совместной работы должен содержать четыре стадии")
+    route_ids = [route.operation_id for route in candidate.routes]
+    if len(route_ids) != len(set(route_ids)):
+        raise ValueError("Выпуск заблокирован: для операции найдено более одного проверенного маршрута")
+    expected_operations = _active_operation_ids(project)
+    if not expected_operations:
+        raise ValueError("Выпуск заблокирован: в проекте отсутствуют активные операции")
+    grouped_routes: dict[str, list[str]] = {}
+    for route_id in route_ids:
+        base = _operation_base(route_id)
+        if base is None:
+            raise ValueError(f"Маршрут {route_id} не связан с активной операцией OP-Wn-Lm")
+        grouped_routes.setdefault(base, []).append(route_id)
+    for operation_id in sorted(expected_operations):
+        count = len(grouped_routes.get(operation_id, ()))
+        if count != 1:
+            raise ValueError(
+                f"Операция {operation_id}: требуется ровно один проверенный маршрут, найдено {count}"
+            )
+    unexpected = sorted(set(grouped_routes) - expected_operations)
+    if unexpected:
+        raise ValueError("Маршруты не соответствуют активным операциям: " + ", ".join(unexpected))
+    for assignment_id in candidate.operation_assignment_slots:
+        base = _operation_base(assignment_id)
+        if base is None or base not in expected_operations:
+            raise ValueError(f"Назначение {assignment_id}: отсутствует активная операция и проверенный маршрут")
+    route_slots = {}
+    for route in candidate.routes:
+        if not any(alternative.accepted for alternative in route.alternatives):
+            raise ValueError(f"Операция {route.operation_id}: отсутствует принятый проверенный маршрут")
+        route_slots[route.operation_id] = _route_slot(variant, route.operation_id)
+    return route_slots
 
 
 def generate_stage1_report(
@@ -326,7 +420,7 @@ def generate_stage1_report(
 ) -> Path:
     """Generate the compact, calculation-only Stage 1 sheet set."""
 
-    _validate_release(variant, protocol)
+    route_slots = _validate_release(project, variant, protocol)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.stem}.stage1.tmp.pdf")
@@ -342,7 +436,7 @@ def generate_stage1_report(
             variant.candidate,
             "1",
             right_panel_width=170 * mm,
-            overlay_drawer=_plan_overlay(variant, protocol, metadata),
+            overlay_drawer=_plan_overlay(variant, protocol, metadata, route_slots),
             variant_label=variant.candidate_id,
             variant_rank=variant.rank,
             total_sheets=2 if len(variant.candidate.placements) == 1 else 3,
@@ -374,6 +468,7 @@ def generate_stage1_report(
                 variant_rank=variant.rank,
                 total_sheets=3,
                 draw_pprk_stamp=False,
+                operation_owners=route_slots,
             )
         canvas.save()
         expected = 2 if len(variant.candidate.placements) == 1 else 3

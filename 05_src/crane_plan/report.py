@@ -888,7 +888,8 @@ def _draw_joint_phase_panel(canvas, project: ProjectInput, scenario: ScenarioRes
 def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, variant_number: int, sheet_number: int,
                               overlay_drawer: Callable | None = None, verified_stage_labels: Sequence[str] | None = None,
                               variant_label: str | None = None, variant_rank: int | None = None,
-                              total_sheets: int | None = None, draw_pprk_stamp: bool = True):
+                              total_sheets: int | None = None, draw_pprk_stamp: bool = True,
+                              operation_owners: dict[str, int] | None = None):
     font=_font(); width,height=landscape(A3); joint=scenario.joint_plan; canvas.saveState(); canvas.setFillColor(NAVY); canvas.setFont(font,14)
     higher=joint.higher_crane_index; lower=2 if higher==1 else 1
     displayed_variant = variant_label if variant_label is not None else variant_number
@@ -913,15 +914,16 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
             f"К{index}: {placement.crane_id}; {placement.model}; H={placement.accepted_crane_height_m:.1f} м; "
             f"L={placement.jib_length_m:.1f} м; сектор {_sector_text(placement.allowed_sector_start_deg, placement.allowed_sector_end_deg)}"
         )
+    resolved_owners = operation_owners if operation_owners is not None else scenario.operation_assignment_slots
     routed_operations=set()
     for route in scenario.routes:
         routed_operations.add(route.operation_id)
         accepted=[item for item in route.alternatives if item.accepted]
         detail=", ".join(f"{item.kind}: зазор {item.min_clearance_m:.1f} м" for item in accepted) or "нет принятой альтернативы"
-        slot=scenario.operation_assignment_slots.get(route.operation_id)
+        slot=resolved_owners.get(route.operation_id)
         assignment=f" -> К{slot}" if slot is not None else " -> назначение не задано"
         summary_lines.append(f"{route.operation_id}{assignment}; маршрут/ограничение: {detail}")
-    for operation_id, slot in sorted(scenario.operation_assignment_slots.items()):
+    for operation_id, slot in sorted(resolved_owners.items()):
         if operation_id not in routed_operations:
             summary_lines.append(f"{operation_id} -> К{slot}; проверенный маршрут отсутствует")
     summary_lines.extend((

@@ -41,7 +41,10 @@ def _project() -> ProjectInput:
             storage_zones=[[(-18.0, 35.0), (-5.0, 35.0), (-5.0, 48.0), (-18.0, 48.0)]],
         ),
         [Load("Щит опалубки", 1800.0, 200.0, 3.0, 1.0, 2.5, lifts=24)],
-        [WorkPoint(32.0, 12.0, 58.0, 0, "ТПГ-1")],
+        [
+            WorkPoint(32.0, 12.0, 58.0, 0, "ТПГ-1"),
+            WorkPoint(12.0, 12.0, 58.0, 0, "ТПГ-2"),
+        ],
         floors=20,
         section_building_contour=[(0.0, 0.0), (20.0, 0.0), (20.0, 64.0), (0.0, 64.0)],
     )
@@ -78,12 +81,13 @@ def _sozr(crane_id: str, x: float, y: float, route: LiftRoute) -> SOZRPlan:
 
 def _placement(slot: int, *, two: bool) -> Placement:
     x = -12.0 if slot == 1 else 54.0
-    route = _route(f"OP-W1-L1-K{slot}", x)
+    work_number = slot if two else 1
+    route = _route(f"OP-W{work_number}-L1-K{slot}", x)
     accepted = 64.4 if slot == 1 else 69.4
     sections = 4 if slot == 1 else 5
     return Placement(
         f"LIEBHERR-130-ECB-6-{slot}", "Liebherr 130 EC-B 6", x, 12.0,
-        [0], 50.0, 58.0 + 3.1 * (slot - 1), 50.0,
+        [slot - 1] if two else [0, 1], 50.0, 58.0 + 3.1 * (slot - 1), 50.0,
         jib_level_m=60.0 + 3.1 * (slot - 1),
         allowed_sector_start_deg=20.0,
         allowed_sector_end_deg=320.0,
@@ -105,7 +109,7 @@ def _variant(*, two: bool, time_limited: bool = False) -> RankedVariant:
     joint = None
     if two:
         placements.append(_placement(2, two=two))
-        routes.append(_route("OP-W1-L1-K2", placements[1].x))
+        routes.append(_route("OP-W2-L1-K2", placements[1].x))
         joint = JointCranePlan(
             66.0, 5.0, 5.0, 3.1, 2, 2, True, 120.0,
             overlap_polygon=[(10.0, 2.0), (30.0, 2.0), (30.0, 22.0), (10.0, 22.0)],
@@ -116,6 +120,8 @@ def _variant(*, two: bool, time_limited: bool = False) -> RankedVariant:
             schedule_stages=["К1 работает", "Передача", "К2 работает", "Возврат"],
             minimum_vertical_clearance_m=1.0,
         )
+    else:
+        routes.append(_route("OP-W2-L1-K1", placements[0].x))
     candidate = ScenarioResult(
         "PASS_WITH_CONDITIONS" if two else "PASS",
         placements,
@@ -343,8 +349,8 @@ def test_joint_page_is_derived_from_selected_variant_not_default_script(tmp_path
         accepted_crane_height_m=79.4, jib_length_m=55.0,
         allowed_sector_start_deg=201.0, allowed_sector_end_deg=319.0,
     )
-    routes = [replace(variant.candidate.routes[0], operation_id="ROUTE-ALPHA"),
-              replace(variant.candidate.routes[1], operation_id="ROUTE-BETA")]
+    routes = [replace(variant.candidate.routes[0], operation_id="OP-W1-L1-ROUTE-ALPHA"),
+              replace(variant.candidate.routes[1], operation_id="OP-W2-L1-ROUTE-BETA")]
     joint = replace(
         variant.candidate.joint_plan,
         rules=["RULE-SPECIAL-17", "RULE-SPECIAL-29"],
@@ -355,7 +361,7 @@ def test_joint_page_is_derived_from_selected_variant_not_default_script(tmp_path
     candidate = replace(
         variant.candidate,
         placements=[first, second], routes=routes, joint_plan=joint,
-        operation_assignment_slots={"ROUTE-ALPHA": 2, "ROUTE-BETA": 1},
+        operation_assignment_slots={"OP-W1-L1-ROUTE-ALPHA": 2, "OP-W2-L1-ROUTE-BETA": 1},
     )
     variant = replace(variant, candidate=candidate)
     output = generate_stage1_report(
@@ -367,7 +373,7 @@ def test_joint_page_is_derived_from_selected_variant_not_default_script(tmp_path
     for token in (
         "CFG-ALPHA", "MODEL ALPHA", "74.4", "45.0", "11", "123",
         "CFG-BETA", "MODEL BETA", "79.4", "55.0", "201", "319",
-        "ROUTE-ALPHA -> К2", "ROUTE-BETA -> К1", "RULE-SPECIAL-17", "RULE-SPECIAL-29",
+        "OP-W1-L1-ROUTE-ALPHA -> К2", "OP-W2-L1-ROUTE-BETA -> К1", "RULE-SPECIAL-17", "RULE-SPECIAL-29",
         "STAGE-A", "STAGE-D", "1.35", "2.70",
     ):
         assert token in schedule
@@ -386,15 +392,19 @@ def test_joint_page_preserves_all_assignments_and_routes_without_truncation(tmp_
     from crane_plan.stage1_report import generate_stage1_report
 
     variant = _variant(two=True)
+    project = replace(
+        _project(),
+        work_points=[WorkPoint(float(index), 12.0, 58.0, 0, f"ТПГ-{index}") for index in range(1, 13)],
+    )
     template = variant.candidate.routes[0]
-    operation_ids = [f"OPERATION-{index:02d}-VERIFIED" for index in range(1, 13)]
+    operation_ids = [f"OP-W{index}-L1-VERIFIED" for index in range(1, 13)]
     routes = [replace(template, operation_id=operation_id) for operation_id in operation_ids]
     assignments = {operation_id: 1 + index % 2 for index, operation_id in enumerate(operation_ids)}
     candidate = replace(variant.candidate, routes=routes, operation_assignment_slots=assignments)
     variant = replace(variant, candidate=candidate)
 
     output = generate_stage1_report(
-        tmp_path / "many-routes.pdf", _project(), variant, _protocol(), metadata=_metadata(),
+        tmp_path / "many-routes.pdf", project, variant, _protocol(), metadata=_metadata(),
     )
     _, pages = _text(output)
     schedule = pages[2]
@@ -435,3 +445,101 @@ def test_metadata_fits_three_full_digests_and_fails_closed_when_geometry_is_impo
     else:
         raise AssertionError("oversized metadata was silently rendered")
     assert not blocked.exists()
+
+
+def test_non_fixed_two_crane_routes_resolve_owners_without_missing_text(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    project = _project()
+    variant = _variant(two=True)
+    first = replace(variant.candidate.placements[0], assigned_work_points=[0])
+    second = replace(variant.candidate.placements[1], assigned_work_points=[1])
+    routes = [
+        replace(variant.candidate.routes[0], operation_id="OP-W1-L1"),
+        replace(variant.candidate.routes[1], operation_id="OP-W2-L1"),
+    ]
+    candidate = replace(
+        variant.candidate,
+        placements=[first, second], routes=routes, operation_assignment_slots={},
+    )
+    variant = replace(variant, candidate=candidate)
+
+    output = generate_stage1_report(
+        tmp_path / "non-fixed.pdf", project, variant, _protocol(), metadata=_metadata(),
+    )
+    _, pages = _text(output)
+    schedule = pages[2]
+    assert "OP-W1-L1 -> К1" in schedule
+    assert "OP-W2-L1 -> К2" in schedule
+    assert "назначение не задано" not in schedule
+    assert "маршрут отсутствует" not in schedule
+
+
+def test_release_rejects_ambiguous_owner_or_assignment_without_route(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=True)
+    ambiguous_route = replace(variant.candidate.routes[0], operation_id="OP-W1-L1")
+    ambiguous = replace(
+        variant,
+        candidate=replace(
+            variant.candidate,
+            routes=[ambiguous_route, variant.candidate.routes[1]], operation_assignment_slots={},
+            placements=[
+                replace(variant.candidate.placements[0], assigned_work_points=[0]),
+                replace(variant.candidate.placements[1], assigned_work_points=[0]),
+            ],
+        ),
+    )
+    ambiguous_target = tmp_path / "ambiguous.pdf"
+    try:
+        generate_stage1_report(
+            ambiguous_target, _project(), ambiguous, _protocol(), metadata=_metadata(),
+        )
+    except ValueError as exc:
+        assert "владел" in str(exc).lower() or "назнач" in str(exc).lower()
+    else:
+        raise AssertionError("ambiguous route owner was released")
+    assert not ambiguous_target.exists()
+
+    missing_active = replace(
+        variant,
+        candidate=replace(
+            variant.candidate,
+            routes=[replace(variant.candidate.routes[0], operation_id="OP-W1-L1")],
+            operation_assignment_slots={},
+            placements=[
+                replace(variant.candidate.placements[0], assigned_work_points=[0]),
+                replace(variant.candidate.placements[1], assigned_work_points=[1]),
+            ],
+        ),
+    )
+    missing_active_target = tmp_path / "missing-active-route.pdf"
+    try:
+        generate_stage1_report(
+            missing_active_target, _project(), missing_active, _protocol(), metadata=_metadata(),
+        )
+    except ValueError as exc:
+        assert "OP-W2-L1" in str(exc) and "маршрут" in str(exc).lower()
+    else:
+        raise AssertionError("active operation without a verified route was released")
+    assert not missing_active_target.exists()
+
+    missing = replace(
+        variant,
+        candidate=replace(
+            variant.candidate,
+            routes=[variant.candidate.routes[0]],
+            operation_assignment_slots={"MISSING-OPERATION": 1},
+        ),
+    )
+    missing_target = tmp_path / "missing-route.pdf"
+    try:
+        generate_stage1_report(
+            missing_target, _project(), missing, _protocol(), metadata=_metadata(),
+        )
+    except ValueError as exc:
+        assert "маршрут" in str(exc).lower()
+    else:
+        raise AssertionError("assignment without a verified route was released")
+    assert not missing_target.exists()
