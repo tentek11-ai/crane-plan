@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from math import isfinite
 import re
+from time import monotonic
 
-from .calculation_models import CatalogBundle
+from .calculation_models import CatalogBundle, CalculationSettings, SearchOutcome, SearchProgress, SearchStatus
 from .engine.domain import LiftEndpoint, SourceKind, SourceLocator
 from .engine.integration import IntegrationStatus, ScenarioVerificationV21, verify_scenario_v21
 from .engine.operations import OperationRequest
@@ -15,6 +16,142 @@ from .geometry import distance_to_polygon, polygon_centroid
 from .tieins import calculate_tie_in_plan
 from .stage1_validation import _source_complete
 from .models import ProjectInput, ScenarioResult
+from .optimizer import optimize
+
+
+def _run_optimizer_batch(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint):
+    return optimize(project, list(configs), max_variants=max_variants, step_m=step_m,
+                    candidate_points=candidate_points, passport_dimensions=passport_dimensions,
+                    checkpoint=checkpoint)
+
+
+def _candidate_key(candidate: ScenarioResult) -> tuple:
+    return tuple((p.crane_id, round(p.x, 6), round(p.y, 6), round(p.jib_length_m, 6),
+                  round(p.accepted_crane_height_m, 6), tuple(p.tie_in_levels_m)) for p in candidate.placements)
+
+
+def _assignment_matches(project: ProjectInput, candidate: ScenarioResult,
+                        assignments: tuple[tuple[int, int, int], ...]) -> bool:
+    for point_index, load_index, crane_slot in assignments:
+        if not (0 <= point_index < len(project.work_points) and 0 <= load_index < len(project.loads)):
+            return False
+        if load_index not in project.work_points[point_index].assigned_load_indices():
+            return False
+        if not (1 <= crane_slot <= len(candidate.placements)):
+            return False
+        if point_index not in candidate.placements[crane_slot - 1].assigned_work_points:
+            return False
+    return True
+
+
+def _passport_jibs_match(candidate: ScenarioResult, catalog: CatalogBundle, step_m: float) -> bool:
+    allowed = {item.id: tuple(sorted(item.allowed_jib_lengths_m)) for item in catalog.verified}
+    for placement in candidate.placements:
+        lengths = allowed.get(placement.crane_id, ())
+        if not lengths or not any(abs(placement.jib_length_m - value) <= 1e-6 for value in lengths):
+            return False
+        if abs((placement.jib_length_m / step_m) - round(placement.jib_length_m / step_m)) > 1e-6:
+            return False
+    return True
+
+
+def _local_points(candidates: Sequence[ScenarioResult], grid_step: float, local_step: float) -> tuple[tuple[float, float], ...]:
+    points = set()
+    count = int(round(grid_step / local_step))
+    for candidate in candidates:
+        for placement in candidate.placements:
+            for ix in range(-count, count + 1):
+                for iy in range(-count, count + 1):
+                    points.add((round(placement.x + ix * local_step, 9), round(placement.y + iy * local_step, 9)))
+    return tuple(sorted(points))
+
+
+def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: CalculationSettings,
+                      *, progress: Callable[[SearchProgress], None] | None = None,
+                      cancelled: Callable[[], bool] | None = None) -> SearchOutcome:
+    """Run deterministic bounded global and local searches and retain proven candidates only."""
+    if settings.grid_step_m <= 0 or settings.local_step_m <= 0 or settings.jib_step_m <= 0:
+        raise ValueError("search steps must be positive")
+    if settings.time_limit_s <= 0:
+        raise ValueError("time_limit_s must be positive")
+    if settings.priority not in {"balanced", "speed", "cost"}:
+        raise ValueError("unsupported search priority")
+    start = monotonic()
+    checked = 0
+    accepted: dict[tuple, ScenarioResult] = {}
+    search_project = replace(project, priority=settings.priority)
+    operations = expand_stage1_operations(search_project)
+    passport_dimensions = {
+        item.id: (item.tower_width_m, item.jib_structural_height_m)
+        for item in catalog.verified
+    }
+
+    def elapsed() -> float:
+        return max(0.0, monotonic() - start)
+
+    def emit(phase: str, current_elapsed: float) -> None:
+        if progress is not None:
+            progress(SearchProgress(phase, checked, len(accepted), current_elapsed))
+
+    def stop_status(current_elapsed: float) -> SearchStatus | None:
+        if cancelled is not None and cancelled():
+            return SearchStatus.CANCELLED
+        if current_elapsed >= settings.time_limit_s:
+            return SearchStatus.TIME_LIMITED
+        return None
+
+    def consume(batch: Sequence[ScenarioResult], phase: str) -> SearchStatus | None:
+        nonlocal checked
+        if not batch:
+            current = elapsed()
+            stopped = stop_status(current)
+            emit(stopped.value.lower() if stopped else phase, current)
+            return stopped
+        for candidate in batch:
+            current = elapsed()
+            stopped = stop_status(current)
+            if stopped is not None:
+                emit(stopped.value.lower(), current)
+                return stopped
+            checked += 1
+            if candidate.status not in {"PASS", "PASS_WITH_CONDITIONS"}:
+                emit(phase, current)
+                continue
+            if not _passport_jibs_match(candidate, catalog, settings.jib_step_m):
+                emit(phase, current)
+                continue
+            if not _assignment_matches(search_project, candidate, settings.fixed_assignments):
+                emit(phase, current)
+                continue
+            verification = verify_candidate(search_project, candidate, operations, catalog)
+            if verification.release_allowed:
+                accepted.setdefault(_candidate_key(candidate), candidate)
+            emit(phase, current)
+        return None
+
+    global_batch = _run_optimizer_batch(
+        search_project, catalog.optimizer, max_variants=64, step_m=settings.grid_step_m,
+        candidate_points=None, passport_dimensions=passport_dimensions,
+        checkpoint=lambda: stop_status(elapsed()) is not None,
+    )
+    stopped = consume(global_batch, "global")
+    if stopped is not None:
+        return SearchOutcome(stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed())
+
+    points = _local_points(tuple(accepted.values()), settings.grid_step_m, settings.local_step_m)
+    if points:
+        local_batch = _run_optimizer_batch(
+            search_project, catalog.optimizer, max_variants=64, step_m=settings.local_step_m,
+            candidate_points=points, passport_dimensions=passport_dimensions,
+            checkpoint=lambda: stop_status(elapsed()) is not None,
+        )
+        stopped = consume(local_batch, "local")
+        if stopped is not None:
+            return SearchOutcome(stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed())
+    current = elapsed()
+    status = SearchStatus.COMPLETE if accepted else SearchStatus.NO_FEASIBLE
+    emit("complete", current)
+    return SearchOutcome(status, tuple(sorted(accepted.values(), key=_candidate_key)), checked, current)
 
 
 def expand_stage1_operations(project: ProjectInput) -> tuple[OperationRequest, ...]:
