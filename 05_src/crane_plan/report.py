@@ -120,6 +120,21 @@ def _sheet_frame(canvas, project: ProjectInput, sheet_title: str, sheet_number: 
     _project_stamp(canvas,project,sheet_title,sheet_number)
 
 
+def _calculation_sheet_footer(
+    canvas, sheet_title: str, sheet_number: int | str, total_sheets: int | str, *, draw_border: bool = True,
+):
+    """Minimal Stage 1 footer: no full-PPRk approval or authorship fields."""
+    if draw_border:
+        _sheet_border(canvas)
+    width, _ = canvas._pagesize
+    x, y, w, h = width - 123 * mm, 7 * mm, 116 * mm, 18 * mm
+    canvas.setStrokeColor(colors.black); canvas.setLineWidth(.45); canvas.rect(x, y, w, h, stroke=1, fill=0)
+    canvas.setFont(_font(), 7); canvas.setFillColor(colors.black)
+    canvas.drawString(x + 2 * mm, y + 11 * mm, "РАСЧЁТНЫЕ ЛИСТЫ STAGE 1")
+    canvas.drawString(x + 2 * mm, y + 4 * mm, sheet_title)
+    canvas.drawRightString(x + w - 2 * mm, y + 4 * mm, f"Лист {sheet_number} из {total_sheets}")
+
+
 def _page_frame(canvas, doc, project: ProjectInput):
     canvas.saveState(); _sheet_frame(canvas,project,"Пояснительная записка",str(doc.page)); canvas.restoreState()
 
@@ -259,10 +274,15 @@ def _plan_page(
     require_verified_danger_zone: bool = False,
     right_panel_width: float = 0.0,
     overlay_drawer: Callable | None = None,
+    variant_label: str | None = None,
+    variant_rank: int | None = None,
+    total_sheets: int | None = None,
+    draw_pprk_stamp: bool = True,
 ) -> None:
     font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     stage_suffix=f". {stage_label}" if stage_label else ""
-    identity = f"Лист {number}" if str(number).startswith("ГЧ-") else f"Вариант {number}"
+    identity = (f"Вариант {variant_label}; ранг {variant_rank}" if variant_label is not None
+                else (f"Лист {number}" if str(number).startswith("ГЧ-") else f"Вариант {number}"))
     canvas.drawString(22*mm,height-13*mm,f"СТРОЙГЕНПЛАН. {identity}: расположение башенных кранов{stage_suffix}")
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm-right_panel_width,height-68*mm; transform=None
     if draw_w <= 80*mm:
@@ -341,7 +361,11 @@ def _plan_page(
     if danger_offset is not None:
         canvas.drawString(22*mm,55.5*mm,f"Подтверждённый вылет опасной зоны от контура здания: {danger_offset:.2f} м.")
     canvas.drawRightString(width-7*mm,48.5*mm,"Эскиз спроецирован на загруженный план PDF")
-    _sheet_frame(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number)); canvas.restoreState(); canvas.showPage()
+    if draw_pprk_stamp:
+        _sheet_frame(canvas,project,"Стройгенплан. Расстановка башенных кранов",str(number))
+    else:
+        _calculation_sheet_footer(canvas,"Стройгенплан. Расстановка башенных кранов",number,total_sheets)
+    canvas.restoreState(); canvas.showPage()
 
 
 class _SectionRecorder:
@@ -501,13 +525,17 @@ def _joint_vertical_geometry(scenario):
     return separation, separation - joint.jib_structural_height_m
 
 
-def build_section_drawing(project, scenario, number, page_size, transform_contract, stage_label=""):
+def build_section_drawing(
+    project, scenario, number, page_size, transform_contract, stage_label="",
+    *, variant_label=None, variant_rank=None, total_sheets=None, draw_pprk_stamp=True,
+):
     canvas = _SectionRecorder(page_size)
     font = _font()
     width, height = page_size
     canvas.setFont(font,14); canvas.setFillColor(NAVY)
     stage_suffix=f". {stage_label}" if stage_label else ""
-    identity = f"Лист {number}" if str(number).startswith("ГЧ-") else f"Вариант {number}"
+    identity = (f"Вариант {variant_label}; ранг {variant_rank}" if variant_label is not None
+                else (f"Лист {number}" if str(number).startswith("ГЧ-") else f"Вариант {number}"))
     canvas.drawString(22*mm,height-13*mm,f"ВЫСОТНАЯ ПРИВЯЗКА. {identity}{stage_suffix}")
     calibrated = transform_contract.calibrated
     background_rect = background_image = None
@@ -605,18 +633,27 @@ def build_section_drawing(project, scenario, number, page_size, transform_contra
     note="Привязка выполнена по двум точкам PDF-разреза. Схема пристёжек предварительная; узлы и нагрузки - отдельный проект." if calibrated else "Разрез не откалиброван: показана расчётная схема без привязки к исходному PDF."
     passport_note = "Проверить по паспорту крана и проекту пристёжек"
     notes.extend(((colors.black, note), (colors.black, passport_note)))
-    _project_stamp(canvas,project,"Высотная привязка башенного крана",str(number))
+    if draw_pprk_stamp:
+        _project_stamp(canvas,project,"Высотная привязка башенного крана",str(number))
+    else:
+        _calculation_sheet_footer(canvas,"Высотная привязка башенного крана",number,total_sheets,draw_border=False)
     notes_fit = _section_notes(canvas, font, notes)
     _sheet_border(canvas)
     return SectionDrawing(page_size, tuple(canvas.commands), background_rect, background_image, table_clears_inset, notes_fit)
 
 
 def _section_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, number: int | str,
-                  draw_source: bool = True, stage_label: str = "", overlay_drawer: Callable | None = None) -> None:
+                  draw_source: bool = True, stage_label: str = "", overlay_drawer: Callable | None = None,
+                  variant_label: str | None = None, variant_rank: int | None = None,
+                  total_sheets: int | None = None, draw_pprk_stamp: bool = True) -> None:
     from .pprk_sheets import section_transform_contract
 
     transform = section_transform_contract(project, scenario, canvas._pagesize)
-    drawing = build_section_drawing(project, scenario, number, canvas._pagesize, transform, stage_label)
+    drawing = build_section_drawing(
+        project, scenario, number, canvas._pagesize, transform, stage_label,
+        variant_label=variant_label, variant_rank=variant_rank,
+        total_sheets=total_sheets, draw_pprk_stamp=draw_pprk_stamp,
+    )
     drawing.draw(canvas, draw_source=draw_source, overlay_drawer=overlay_drawer)
 
 
@@ -832,7 +869,12 @@ def _draw_joint_phase_panel(canvas, project: ProjectInput, scenario: ScenarioRes
         if hasattr(canvas,"setFillAlpha"): canvas.setFillAlpha(.25 if phase in (1,4) else .5)
         _draw_polygon(canvas,joint.overlap_polygon,transform,RED,colors.HexColor("#F8CECC"),.6); canvas.restoreState()
     higher=(joint.higher_crane_index-1) if joint else 1; lower=1-higher
-    active={1:lower,2:None,3:higher,4:None}[phase]
+    if phase_label:
+        mentioned = [index for index, placement in enumerate(placements)
+                     if f"К{index + 1}" in phase_label or placement.crane_id in phase_label]
+        active = mentioned[0] if len(mentioned) == 1 else None
+    else:
+        active={1:lower,2:None,3:higher,4:None}[phase]
     for index,p in enumerate(placements):
         center=transform((p.x,p.y)); edge=transform((p.x+(p.jib_length_m or p.max_radius_m),p.y)); radius=abs(edge[0]-center[0]); color=colors_by_crane[index]
         canvas.setStrokeColor(color if active==index else colors.grey); canvas.setLineWidth(2 if active==index else .6); canvas.setDash(3,2); canvas.circle(*center,radius,stroke=1,fill=0); canvas.setDash()
@@ -844,28 +886,61 @@ def _draw_joint_phase_panel(canvas, project: ProjectInput, scenario: ScenarioRes
 
 
 def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult, variant_number: int, sheet_number: int,
-                              overlay_drawer: Callable | None = None, verified_stage_labels: Sequence[str] | None = None):
+                              overlay_drawer: Callable | None = None, verified_stage_labels: Sequence[str] | None = None,
+                              variant_label: str | None = None, variant_rank: int | None = None,
+                              total_sheets: int | None = None, draw_pprk_stamp: bool = True):
     font=_font(); width,height=landscape(A3); joint=scenario.joint_plan; canvas.saveState(); canvas.setFillColor(NAVY); canvas.setFont(font,14)
     higher=joint.higher_crane_index; lower=2 if higher==1 else 1
-    canvas.drawString(22*mm,height-13*mm,f"ГРАФИК СОВМЕСТНОЙ РАБОТЫ К1 И К2. ВАРИАНТ {variant_number}")
+    displayed_variant = variant_label if variant_label is not None else variant_number
+    rank_suffix = f"; ранг {variant_rank}" if variant_rank is not None else ""
+    canvas.drawString(22*mm,height-13*mm,f"ГРАФИК СОВМЕСТНОЙ РАБОТЫ К1 И К2. ВАРИАНТ {displayed_variant}{rank_suffix}")
     stage_labels = tuple(verified_stage_labels or ())
     if stage_labels and len(stage_labels) != 4:
         raise ValueError("График совместной работы должен содержать четыре проверенные стадии")
     headers = [f"Этап {index}: {stage_labels[index - 1]}" if stage_labels else f"Этап {index}" for index in range(1, 5)]
     rows=[
-        ["Участник / система",*headers],
-        [f"Кран К{lower}",f"РАБОТА в секторе К{lower}","ВЫХОД из общей зоны","СТОП / блокировка","ОЖИДАНИЕ разрешения"],
-        [f"Кран К{higher}","ОЖИДАНИЕ вне общей зоны","ОЖИДАНИЕ подтверждения","РАБОТА в общей зоне","ВЫХОД из общей зоны"],
-        ["Ответственный специалист","Контролирует радиоканал","Подтверждает «зона свободна»",f"Разрешает работу К{higher}",f"Подтверждает и разрешает К{lower}"],
-        ["Координатная защита",f"Сектор К{lower} открыт","Оба входа заблокированы",f"Сектор К{higher} открыт","Оба входа заблокированы"],
+        ["Подтверждённые стадии и данные",*headers],
+        ["Стадия принятого варианта",*stage_labels],
     ]
-    style=ParagraphStyle("ScheduleCell",fontName=font,fontSize=6.7,leading=8,alignment=TA_CENTER)
+    style=ParagraphStyle("ScheduleCell",fontName=font,fontSize=7.2,leading=8.6,alignment=TA_CENTER)
     data=[[Paragraph(str(value),style) for value in row] for row in rows]
-    table=Table(data,colWidths=[55*mm,80*mm,80*mm,80*mm,80*mm],rowHeights=[10*mm,14*mm,14*mm,17*mm,14*mm])
-    table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),.55,colors.black),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("BACKGROUND",(0,0),(-1,0),colors.HexColor("#D9EAF7")),("BACKGROUND",(1,1),(1,1),colors.HexColor("#D9EAD3")),("BACKGROUND",(3,2),(3,2),colors.HexColor("#FCE5CD")),("BACKGROUND",(2,4),(2,4),colors.HexColor("#F4CCCC")),("BACKGROUND",(4,4),(4,4),colors.HexColor("#F4CCCC"))]))
-    table.wrapOn(canvas,375*mm,80*mm); table.drawOn(canvas,22*mm,height-92*mm)
-    canvas.setFillColor(colors.black); canvas.setFont(font,7); canvas.drawString(22*mm,height-97*mm,"t0");
-    for index,label in enumerate(("t1: команда на выход","t2: зона свободна",f"t3: К{higher} закончил","t4: новый цикл"),1): canvas.drawString((75+80*(index-1))*mm,height-97*mm,label)
+    table=Table(data,colWidths=[55*mm,80*mm,80*mm,80*mm,80*mm],rowHeights=[12*mm,14*mm])
+    table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),.55,colors.black),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("BACKGROUND",(0,0),(-1,0),colors.HexColor("#D9EAF7"))]))
+    table.wrapOn(canvas,375*mm,80*mm); table.drawOn(canvas,22*mm,height-112*mm)
+    summary_lines=[]
+    for index, placement in enumerate(scenario.placements[:2], 1):
+        summary_lines.append(
+            f"К{index}: {placement.crane_id}; {placement.model}; H={placement.accepted_crane_height_m:.1f} м; "
+            f"L={placement.jib_length_m:.1f} м; сектор {_sector_text(placement.allowed_sector_start_deg, placement.allowed_sector_end_deg)}"
+        )
+    routed_operations=set()
+    for route in scenario.routes:
+        routed_operations.add(route.operation_id)
+        accepted=[item for item in route.alternatives if item.accepted]
+        detail=", ".join(f"{item.kind}: зазор {item.min_clearance_m:.1f} м" for item in accepted) or "нет принятой альтернативы"
+        slot=scenario.operation_assignment_slots.get(route.operation_id)
+        assignment=f" -> К{slot}" if slot is not None else " -> назначение не задано"
+        summary_lines.append(f"{route.operation_id}{assignment}; маршрут/ограничение: {detail}")
+    for operation_id, slot in sorted(scenario.operation_assignment_slots.items()):
+        if operation_id not in routed_operations:
+            summary_lines.append(f"{operation_id} -> К{slot}; проверенный маршрут отсутствует")
+    summary_lines.extend((
+        "Правила совместной работы: " + "; ".join(joint.rules),
+        f"Защита башен: {joint.tower_protection_radius_m:.2f} м на кран; суммарно {joint.combined_tower_envelope_m:.2f} м",
+    ))
+    summary_style=ParagraphStyle("JointVerifiedSummary",fontName=font,fontSize=7.0,leading=8.0)
+    summary_paragraphs=[Paragraph(escape(line),summary_style) for line in summary_lines]
+    summary_width=375*mm
+    summary_heights=[item.wrap(summary_width,60*mm)[1] for item in summary_paragraphs]
+    summary_gap=.7*mm
+    summary_total=sum(summary_heights)+summary_gap*(len(summary_heights)-1)
+    if summary_total > 56*mm:
+        raise ValueError("Проверенные данные совместной работы не помещаются на расчётный лист")
+    summary_y=height-24*mm
+    for paragraph, paragraph_h in zip(summary_paragraphs,summary_heights):
+        summary_y-=paragraph_h
+        paragraph.drawOn(canvas,22*mm,summary_y)
+        summary_y-=summary_gap
     panel_y=87*mm; panel_w=91*mm; panel_h=93*mm
     for phase in range(1,5):
         phase_label = stage_labels[phase - 1] if stage_labels else None
@@ -874,15 +949,17 @@ def _joint_work_schedule_page(canvas: Canvas, project: ProjectInput, scenario: S
     separation, clearance = _joint_vertical_geometry(scenario)
     notes=[
         f"Высотное разделение: оси стрел {separation:.1f} м = конструктивная высота стрелы {joint.jib_structural_height_m:.1f} м + чистый зазор {clearance:.1f} м (не менее {joint.minimum_vertical_clearance_m:.1f} м).",
-        f"У каждой башни показан защитный габарит {joint.tower_protection_radius_m:.1f} м от оси; суммарно для пары 2+2 = {joint.combined_tower_envelope_m:.1f} м.",
-        "Переход между этапами выполняется только после голосового подтверждения ответственного специалиста; время этапов определяется фактическим производственным циклом.",
-        "График сформирован по принципу четырёх последовательных схем совместной работы из загруженного ППРк; уставки уточняются при наладке координатной защиты.",
+        f"Приоритет К{joint.priority_crane_index}; верхний кран К{joint.higher_crane_index}; рабочий горизонтальный зазор {joint.working_horizontal_clearance_m:.1f} м.",
     ]
     for index,note in enumerate(notes): canvas.drawString(22*mm,(76-index*6)*mm,"• "+note)
-    canvas.setFillColor(RED); canvas.drawString(22*mm,50*mm,"Одновременное нахождение двух перемещаемых грузов в общей зоне запрещено.")
+    canvas.setFillColor(RED); canvas.drawString(22*mm,50*mm,"Правила принятого варианта: "+"; ".join(joint.rules))
     if overlay_drawer is not None:
         overlay_drawer(canvas)
-    _sheet_frame(canvas,project,"График совместной работы К1 и К2",str(sheet_number)); canvas.restoreState(); canvas.showPage()
+    if draw_pprk_stamp:
+        _sheet_frame(canvas,project,"График совместной работы К1 и К2",str(sheet_number))
+    else:
+        _calculation_sheet_footer(canvas,"График совместной работы К1 и К2",sheet_number,total_sheets)
+    canvas.restoreState(); canvas.showPage()
 
 
 def _restamp_page_numbers(path: Path) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from html import escape
 from pathlib import Path
 from typing import Sequence
 
@@ -13,7 +15,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 
-from .calculation_models import RankedVariant
+from .calculation_models import RankedVariant, SearchOutcome, SearchStatus
 from .engine.service import ENGINE_VERSION
 from .engine.verification import VerificationCheck
 from .models import ProjectInput, SOZRRestrictionClass
@@ -28,20 +30,46 @@ from .report import (
 )
 
 
-def _search_status(variant: RankedVariant) -> str:
-    tokens = [
-        variant.candidate.status,
-        *variant.candidate.reasons,
-        *variant.candidate.warnings,
-        *variant.candidate.selection_audit,
-    ]
-    for status in ("TIME_LIMITED", "CANCELLED", "NO_FEASIBLE"):
-        if any(status in str(token) for token in tokens):
-            return status
-    return "COMPLETE"
+METADATA_FONT_SIZE = 7.0
+SOZR_TABLE_FONT_SIZE = 7.0
 
 
-def _metadata_lines(variant: RankedVariant, protocol: Sequence[VerificationCheck]) -> tuple[str, ...]:
+@dataclass(frozen=True)
+class Stage1ReportMetadata:
+    """Immutable workflow evidence printed on every Stage 1 sheet."""
+
+    search_status: SearchStatus
+    catalog_digest: str
+    catalog_version: str
+    algorithm_version: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.search_status, SearchStatus):
+            raise TypeError("search_status must be SearchStatus")
+        if len(self.catalog_digest) != 64 or any(char not in "0123456789abcdef" for char in self.catalog_digest.lower()):
+            raise ValueError("catalog_digest must be a complete SHA-256 digest")
+        if not self.catalog_version.strip() or not self.algorithm_version.strip():
+            raise ValueError("catalog and algorithm versions are required")
+
+    @classmethod
+    def from_search_outcome(
+        cls,
+        outcome: SearchOutcome,
+        *,
+        catalog_digest: str,
+        catalog_version: str,
+        algorithm_version: str,
+    ) -> "Stage1ReportMetadata":
+        if not isinstance(outcome, SearchOutcome):
+            raise TypeError("outcome must be SearchOutcome")
+        return cls(outcome.status, catalog_digest, catalog_version, algorithm_version)
+
+
+def _metadata_lines(
+    variant: RankedVariant,
+    protocol: Sequence[VerificationCheck],
+    metadata: Stage1ReportMetadata,
+) -> tuple[str, ...]:
     configurations = ", ".join(placement.crane_id for placement in variant.candidate.placements)
     passport_sources = []
     for check in protocol:
@@ -55,7 +83,7 @@ def _metadata_lines(variant: RankedVariant, protocol: Sequence[VerificationCheck
         for placement in variant.candidate.placements
         if placement.sozr_plan is not None
     })
-    algorithms = f"CranePlan Stage 1 / Engine {ENGINE_VERSION}"
+    algorithms = f"CranePlan Stage 1 {metadata.algorithm_version} / Engine {ENGINE_VERSION}"
     if sozr_versions:
         algorithms += " / " + ", ".join(sozr_versions)
     passed = sum(check.passed for check in protocol)
@@ -66,9 +94,10 @@ def _metadata_lines(variant: RankedVariant, protocol: Sequence[VerificationCheck
     return (
         f"Вариант: {variant.candidate_id}; ранг {variant.rank}",
         f"Конфигурации каталога: {configurations}",
+        f"Каталог: {metadata.catalog_version}; SHA-256 {metadata.catalog_digest}",
         *passport_lines,
         f"Алгоритм: {algorithms}",
-        f"Статус поиска: {_search_status(variant)}; Пройдено {passed} из {len(protocol)} проверок",
+        f"Статус поиска: {metadata.search_status.value}; Пройдено {passed} из {len(protocol)} проверок",
     )
 
 
@@ -76,16 +105,24 @@ def _draw_metadata(
     canvas: Canvas,
     variant: RankedVariant,
     protocol: Sequence[VerificationCheck],
+    metadata: Stage1ReportMetadata,
     *,
     section_position: bool = False,
     schedule_position: bool = False,
 ) -> None:
     font = _font()
     width, height = canvas._pagesize
-    lines = _metadata_lines(variant, protocol)
-    box_w, box_h = 154 * mm, (4.2 + 3.8 * len(lines)) * mm
+    lines = _metadata_lines(variant, protocol, metadata)
+    box_w = (158 if not section_position and not schedule_position else 190) * mm
+    paragraphs, heights, box_h = _metadata_layout(lines, font, box_w)
+    if schedule_position and box_h > 40 * mm:
+        raise ValueError("Блок метаданных не помещается на листе совместной работы")
+    if section_position and box_h > 80 * mm:
+        raise ValueError("Блок метаданных не помещается на листе разреза")
+    if not section_position and not schedule_position and box_h > height - 120 * mm:
+        raise ValueError("Блок метаданных не помещается на листе плана")
     if schedule_position:
-        x, y = 22 * mm, 20 * mm
+        x, y = 22 * mm, 7 * mm
     elif section_position:
         # The established section primitive reserves the upper-right corner
         # for its tie schedule and the lower-right corner for the title block.
@@ -93,16 +130,43 @@ def _draw_metadata(
         x, y = width - box_w - 25 * mm, height / 2 - box_h / 2
     else:
         x, y = width - box_w - 7 * mm, height - box_h - 5 * mm
+    if x < 20 * mm or y < 5 * mm or x + box_w > width - 5 * mm or y + box_h > height - 5 * mm + 1e-6:
+        raise ValueError("Блок метаданных выходит за границы расчётного листа")
     canvas.saveState()
     canvas.setFillColor(colors.white)
     canvas.setStrokeColor(colors.HexColor("#7F8C8D"))
     canvas.setLineWidth(0.35)
     canvas.rect(x, y, box_w, box_h, stroke=1, fill=1)
-    canvas.setFillColor(colors.black)
-    canvas.setFont(font, 5.0)
-    for index, line in enumerate(lines):
-        canvas.drawString(x + 2 * mm, y + box_h - (3.8 + index * 3.8) * mm, line)
+    cursor_y = y + box_h - 2 * mm
+    for paragraph, paragraph_h in zip(paragraphs, heights):
+        cursor_y -= paragraph_h
+        paragraph.drawOn(canvas, x + 2 * mm, cursor_y)
+        cursor_y -= 1.2 * mm
     canvas.restoreState()
+
+
+def _metadata_layout(lines: Sequence[str], font: str, box_w: float):
+    style = ParagraphStyle(
+        "Stage1Metadata",
+        fontName=font,
+        fontSize=METADATA_FONT_SIZE,
+        leading=8.5,
+        wordWrap="CJK",
+    )
+    paragraphs = [Paragraph(escape(line), style) for line in lines]
+    available_w = box_w - 4 * mm
+    heights = [paragraph.wrap(available_w, 100 * mm)[1] for paragraph in paragraphs]
+    box_h = 4 * mm + sum(heights) + (len(heights) - 1) * 1.2 * mm
+    return paragraphs, heights, box_h
+
+
+def _metadata_height(
+    variant: RankedVariant,
+    protocol: Sequence[VerificationCheck],
+    metadata: Stage1ReportMetadata,
+    box_w: float,
+) -> float:
+    return _metadata_layout(_metadata_lines(variant, protocol, metadata), _font(), box_w)[2]
 
 
 def _route_color(slot: int):
@@ -119,7 +183,7 @@ def _route_slot(variant: RankedVariant, operation_id: str) -> int:
     return 1
 
 
-def _plan_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck]):
+def _plan_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck], metadata: Stage1ReportMetadata):
     def draw(canvas: Canvas, transform, viewport) -> None:
         font = _font()
         width, height = canvas._pagesize
@@ -174,7 +238,12 @@ def _plan_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck])
         # Dedicated white side panel prevents the restriction table from
         # obscuring the plan geometry.
         panel_x, panel_y = width - 165 * mm, 62 * mm
-        panel_w, panel_h = 158 * mm, height - 102 * mm
+        panel_w = 158 * mm
+        metadata_h = _metadata_height(variant, protocol, metadata, 158 * mm)
+        panel_top = height - metadata_h - 10 * mm
+        panel_h = panel_top - panel_y
+        if panel_h < 45 * mm:
+            raise ValueError("Таблица СОЗР и метаданные не помещаются на расчётный лист")
         canvas.setFillColor(colors.white)
         canvas.setStrokeColor(colors.black)
         canvas.rect(panel_x, panel_y, panel_w, panel_h, stroke=1, fill=1)
@@ -186,7 +255,10 @@ def _plan_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck])
             [point.label, f"{point.x:.2f}", f"{point.y:.2f}", f"{point.radius_m:.2f}", f"{point.zone_height_m:.2f}", point.condition]
             for point in all_points
         ])
-        style = ParagraphStyle("Stage1SOZRCell", fontName=font, fontSize=5.2, leading=6.2)
+        style = ParagraphStyle(
+            "Stage1SOZRCell", fontName=font,
+            fontSize=SOZR_TABLE_FONT_SIZE, leading=8.4,
+        )
         table = Table(
             [[Paragraph(str(value), style) for value in row] for row in rows],
             colWidths=[18 * mm, 18 * mm, 18 * mm, 18 * mm, 18 * mm, 62 * mm],
@@ -202,29 +274,24 @@ def _plan_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck])
             raise ValueError("Таблица точек СОЗР не помещается на расчётный лист")
         table.drawOn(canvas, panel_x + 3 * mm, panel_y + panel_h - 11 * mm - table_h)
         canvas.setFillColor(RED)
-        canvas.setFont(font, 5.5)
+        canvas.setFont(font, 7)
         canvas.drawString(panel_x + 3 * mm, panel_y + 4 * mm, "Точки переносятся в координатную защиту только после наладки специалистом.")
         canvas.restoreState()
-        _draw_metadata(canvas, variant, protocol)
+        _draw_metadata(canvas, variant, protocol, metadata)
 
     return draw
 
 
-def _section_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck]):
+def _section_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck], metadata: Stage1ReportMetadata):
     def draw(canvas: Canvas) -> None:
-        _draw_metadata(canvas, variant, protocol, section_position=True)
+        _draw_metadata(canvas, variant, protocol, metadata, section_position=True)
 
     return draw
 
 
-def _schedule_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck]):
+def _schedule_overlay(variant: RankedVariant, protocol: Sequence[VerificationCheck], metadata: Stage1ReportMetadata):
     def draw(canvas: Canvas) -> None:
-        _draw_metadata(canvas, variant, protocol, schedule_position=True)
-        canvas.saveState()
-        canvas.setFillColor(colors.black)
-        canvas.setFont(_font(), 6)
-        canvas.drawString(22 * mm, canvas._pagesize[1] - 25 * mm, "Подтверждённые стадии включены в таблицу и схемы этапов")
-        canvas.restoreState()
+        _draw_metadata(canvas, variant, protocol, metadata, schedule_position=True)
 
     return draw
 
@@ -254,6 +321,8 @@ def generate_stage1_report(
     project: ProjectInput,
     variant: RankedVariant,
     protocol: Sequence[VerificationCheck],
+    *,
+    metadata: Stage1ReportMetadata,
 ) -> Path:
     """Generate the compact, calculation-only Stage 1 sheet set."""
 
@@ -273,7 +342,11 @@ def generate_stage1_report(
             variant.candidate,
             "1",
             right_panel_width=170 * mm,
-            overlay_drawer=_plan_overlay(variant, protocol),
+            overlay_drawer=_plan_overlay(variant, protocol, metadata),
+            variant_label=variant.candidate_id,
+            variant_rank=variant.rank,
+            total_sheets=2 if len(variant.candidate.placements) == 1 else 3,
+            draw_pprk_stamp=False,
         )
         canvas.setPageSize(landscape(A3))
         _section_page(
@@ -281,7 +354,11 @@ def generate_stage1_report(
             project,
             variant.candidate,
             "2",
-            overlay_drawer=_section_overlay(variant, protocol),
+            overlay_drawer=_section_overlay(variant, protocol, metadata),
+            variant_label=variant.candidate_id,
+            variant_rank=variant.rank,
+            total_sheets=2 if len(variant.candidate.placements) == 1 else 3,
+            draw_pprk_stamp=False,
         )
         if len(variant.candidate.placements) == 2:
             canvas.setPageSize(landscape(A3))
@@ -291,8 +368,12 @@ def generate_stage1_report(
                 variant.candidate,
                 variant.candidate_id,
                 3,
-                overlay_drawer=_schedule_overlay(variant, protocol),
+                overlay_drawer=_schedule_overlay(variant, protocol, metadata),
                 verified_stage_labels=variant.candidate.joint_plan.schedule_stages,
+                variant_label=variant.candidate_id,
+                variant_rank=variant.rank,
+                total_sheets=3,
+                draw_pprk_stamp=False,
             )
         canvas.save()
         expected = 2 if len(variant.candidate.placements) == 1 else 3

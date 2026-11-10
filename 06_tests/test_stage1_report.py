@@ -4,7 +4,13 @@ from dataclasses import replace
 
 from pypdf import PdfReader
 
-from crane_plan.calculation_models import RankedVariant, VariantMetrics
+from crane_plan.calculation_models import (
+    CalculationSettings,
+    RankedVariant,
+    SearchOutcome,
+    SearchStatus,
+    VariantMetrics,
+)
 from crane_plan.engine.verification import VerificationCheck
 from crane_plan.engine.domain import SourceKind, SourceLocator
 from crane_plan.models import (
@@ -140,6 +146,17 @@ def _protocol() -> tuple[VerificationCheck, ...]:
     )
 
 
+def _metadata(status: SearchStatus = SearchStatus.COMPLETE):
+    from crane_plan.stage1_report import Stage1ReportMetadata
+
+    return Stage1ReportMetadata(
+        search_status=status,
+        catalog_digest="c" * 64,
+        catalog_version="catalog-v3-test",
+        algorithm_version="stage1-test-9.9",
+    )
+
+
 def _text(path):
     reader = PdfReader(str(path))
     return reader, [page.extract_text() or "" for page in reader.pages]
@@ -148,7 +165,10 @@ def _text(path):
 def test_one_crane_report_has_exactly_plan_and_section_pages(tmp_path):
     from crane_plan.stage1_report import generate_stage1_report
 
-    output = generate_stage1_report(tmp_path / "one.pdf", _project(), _variant(two=False, time_limited=True), _protocol())
+    output = generate_stage1_report(
+        tmp_path / "one.pdf", _project(), _variant(two=False), _protocol(),
+        metadata=_metadata(SearchStatus.TIME_LIMITED),
+    )
     reader, pages = _text(output)
 
     assert len(reader.pages) == 2
@@ -163,7 +183,7 @@ def test_one_crane_report_has_exactly_plan_and_section_pages(tmp_path):
 def test_plan_contains_routes_sozr_labels_and_matching_restriction_table(tmp_path):
     from crane_plan.stage1_report import generate_stage1_report
 
-    output = generate_stage1_report(tmp_path / "plan.pdf", _project(), _variant(two=False), _protocol())
+    output = generate_stage1_report(tmp_path / "plan.pdf", _project(), _variant(two=False), _protocol(), metadata=_metadata())
     _, pages = _text(output)
     plan = pages[0]
 
@@ -178,7 +198,7 @@ def test_plan_contains_routes_sozr_labels_and_matching_restriction_table(tmp_pat
 def test_two_crane_report_has_section_separation_and_joint_schedule(tmp_path):
     from crane_plan.stage1_report import generate_stage1_report
 
-    output = generate_stage1_report(tmp_path / "two.pdf", _project(), _variant(two=True), _protocol())
+    output = generate_stage1_report(tmp_path / "two.pdf", _project(), _variant(two=True), _protocol(), metadata=_metadata())
     reader, pages = _text(output)
     all_text = "\n".join(pages)
 
@@ -187,7 +207,7 @@ def test_two_crane_report_has_section_separation_and_joint_schedule(tmp_path):
     assert "чистый зазор 1.0 м" in pages[1]
     assert "ГРАФИК СОВМЕСТНОЙ РАБОТЫ" in pages[2]
     assert "Высотное разделение" in pages[2]
-    assert "Одновременное нахождение двух перемещаемых грузов" in all_text
+    assert "Один груз в общей зоне" in all_text
     assert "Подтверждённые стадии" in pages[2]
     assert "ЭТАП 1" in pages[2] and "ЭТАП 4" in pages[2]
 
@@ -200,7 +220,7 @@ def test_report_rejects_unreleased_or_failed_variant_without_writing(tmp_path):
     blocked = replace(variant, candidate=replace(variant.candidate, stage1_release_verified=False))
 
     try:
-        generate_stage1_report(target, _project(), blocked, _protocol())
+        generate_stage1_report(target, _project(), blocked, _protocol(), metadata=_metadata())
     except ValueError as exc:
         assert "провер" in str(exc).lower() or "выпуск" in str(exc).lower()
     else:
@@ -214,7 +234,7 @@ def test_report_rejects_failed_protocol_or_missing_verified_routes(tmp_path):
     failed_target = tmp_path / "failed-check.pdf"
     failed_protocol = (replace(_protocol()[0], passed=False), *_protocol()[1:])
     try:
-        generate_stage1_report(failed_target, _project(), _variant(two=False), failed_protocol)
+        generate_stage1_report(failed_target, _project(), _variant(two=False), failed_protocol, metadata=_metadata())
     except ValueError as exc:
         assert "протокол" in str(exc).lower() or "провер" in str(exc).lower()
     else:
@@ -225,7 +245,7 @@ def test_report_rejects_failed_protocol_or_missing_verified_routes(tmp_path):
     variant = _variant(two=False)
     without_routes = replace(variant, candidate=replace(variant.candidate, routes=[]))
     try:
-        generate_stage1_report(route_target, _project(), without_routes, _protocol())
+        generate_stage1_report(route_target, _project(), without_routes, _protocol(), metadata=_metadata())
     except ValueError as exc:
         assert "маршрут" in str(exc).lower()
     else:
@@ -240,7 +260,7 @@ def test_joint_schedule_table_uses_verified_stage_labels(tmp_path):
     stages = ("К1: подъём", "Общая зона свободна", "К2: подъём", "Возврат допуска")
     joint = replace(variant.candidate.joint_plan, schedule_stages=list(stages))
     variant = replace(variant, candidate=replace(variant.candidate, joint_plan=joint))
-    output = generate_stage1_report(tmp_path / "stages.pdf", _project(), variant, _protocol())
+    output = generate_stage1_report(tmp_path / "stages.pdf", _project(), variant, _protocol(), metadata=_metadata())
     _, pages = _text(output)
 
     schedule = pages[2]
@@ -257,9 +277,161 @@ def test_metadata_preserves_every_full_passport_digest(tmp_path):
         replace(_protocol()[0], sources=(first, second)),
         _protocol()[1],
     )
-    output = generate_stage1_report(tmp_path / "digests.pdf", _project(), _variant(two=True), protocol)
+    output = generate_stage1_report(tmp_path / "digests.pdf", _project(), _variant(two=True), protocol, metadata=_metadata())
     _, pages = _text(output)
     text = "\n".join(pages)
 
     assert "a" * 64 in text
     assert "b" * 64 in text
+
+
+def test_real_time_limited_outcome_survives_ranking_into_typed_report_metadata(tmp_path):
+    from crane_plan.stage1_report import Stage1ReportMetadata, generate_stage1_report
+    from crane_plan.variant_ranking import rank_balanced
+
+    outcome = SearchOutcome(SearchStatus.TIME_LIMITED, (_variant(two=False).candidate,), 17, 12.5)
+    ranked = rank_balanced(_project(), outcome.candidates, CalculationSettings())
+    metadata = Stage1ReportMetadata.from_search_outcome(
+        outcome,
+        catalog_digest="d" * 64,
+        catalog_version="catalog-real-3.4",
+        algorithm_version="engine-real-7.2",
+    )
+    output = generate_stage1_report(
+        tmp_path / "outcome.pdf", _project(), ranked[0], _protocol(), metadata=metadata,
+    )
+    _, pages = _text(output)
+    text = "\n".join(pages)
+
+    assert "TIME_LIMITED" in text
+    assert "catalog-real-3.4" in text
+    assert "d" * 64 in text
+    assert "engine-real-7.2" in text
+
+
+def test_every_sheet_uses_selected_variant_identity_and_minimal_calculation_footer(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = replace(_variant(two=True), candidate_id="SELECTED-VARIANT-Z", rank=3)
+    output = generate_stage1_report(
+        tmp_path / "identity.pdf", _project(), variant, _protocol(), metadata=_metadata(),
+    )
+    _, pages = _text(output)
+
+    for sheet, text in enumerate(pages, 1):
+        assert "SELECTED-VARIANT-Z" in text
+        assert "Ранг 3" in text or "ранг 3" in text
+        assert f"Лист {sheet} из 3" in text
+        assert "Организация" not in text
+        assert "Разраб." not in text
+        assert "Пров." not in text
+        assert "Утв." not in text
+        assert "ППРк" not in text
+
+
+def test_joint_page_is_derived_from_selected_variant_not_default_script(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=True)
+    first = replace(
+        variant.candidate.placements[0], crane_id="CFG-ALPHA", model="MODEL ALPHA",
+        accepted_crane_height_m=74.4, jib_length_m=45.0,
+        allowed_sector_start_deg=11.0, allowed_sector_end_deg=123.0,
+    )
+    second = replace(
+        variant.candidate.placements[1], crane_id="CFG-BETA", model="MODEL BETA",
+        accepted_crane_height_m=79.4, jib_length_m=55.0,
+        allowed_sector_start_deg=201.0, allowed_sector_end_deg=319.0,
+    )
+    routes = [replace(variant.candidate.routes[0], operation_id="ROUTE-ALPHA"),
+              replace(variant.candidate.routes[1], operation_id="ROUTE-BETA")]
+    joint = replace(
+        variant.candidate.joint_plan,
+        rules=["RULE-SPECIAL-17", "RULE-SPECIAL-29"],
+        schedule_stages=["STAGE-A", "STAGE-B", "STAGE-C", "STAGE-D"],
+        tower_protection_radius_m=1.35,
+        combined_tower_envelope_m=2.70,
+    )
+    candidate = replace(
+        variant.candidate,
+        placements=[first, second], routes=routes, joint_plan=joint,
+        operation_assignment_slots={"ROUTE-ALPHA": 2, "ROUTE-BETA": 1},
+    )
+    variant = replace(variant, candidate=candidate)
+    output = generate_stage1_report(
+        tmp_path / "derived.pdf", _project(), variant, _protocol(), metadata=_metadata(),
+    )
+    _, pages = _text(output)
+    schedule = pages[2]
+
+    for token in (
+        "CFG-ALPHA", "MODEL ALPHA", "74.4", "45.0", "11", "123",
+        "CFG-BETA", "MODEL BETA", "79.4", "55.0", "201", "319",
+        "ROUTE-ALPHA -> К2", "ROUTE-BETA -> К1", "RULE-SPECIAL-17", "RULE-SPECIAL-29",
+        "STAGE-A", "STAGE-D", "1.35", "2.70",
+    ):
+        assert token in schedule
+    assert "ОЖИДАНИЕ вне общей зоны" not in schedule
+    assert "Сектор К1 открыт" not in schedule
+
+
+def test_stage1_table_and_metadata_fonts_meet_print_minimum():
+    from crane_plan.stage1_report import METADATA_FONT_SIZE, SOZR_TABLE_FONT_SIZE
+
+    assert METADATA_FONT_SIZE >= 7.0
+    assert SOZR_TABLE_FONT_SIZE >= 7.0
+
+
+def test_joint_page_preserves_all_assignments_and_routes_without_truncation(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=True)
+    template = variant.candidate.routes[0]
+    operation_ids = [f"OPERATION-{index:02d}-VERIFIED" for index in range(1, 13)]
+    routes = [replace(template, operation_id=operation_id) for operation_id in operation_ids]
+    assignments = {operation_id: 1 + index % 2 for index, operation_id in enumerate(operation_ids)}
+    candidate = replace(variant.candidate, routes=routes, operation_assignment_slots=assignments)
+    variant = replace(variant, candidate=candidate)
+
+    output = generate_stage1_report(
+        tmp_path / "many-routes.pdf", _project(), variant, _protocol(), metadata=_metadata(),
+    )
+    _, pages = _text(output)
+    schedule = pages[2]
+    for operation_id in operation_ids:
+        assert operation_id in schedule
+        assert f"{operation_id} -> К{assignments[operation_id]}" in schedule
+
+
+def test_metadata_fits_three_full_digests_and_fails_closed_when_geometry_is_impossible(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    sources = tuple(
+        SourceLocator(SourceKind.PASSPORT, f"PASSPORT-{index}", f"p. {index}", sha256=f"{index:x}" * 64)
+        for index in range(1, 4)
+    )
+    protocol = (replace(_protocol()[0], sources=sources), _protocol()[1])
+    output = generate_stage1_report(
+        tmp_path / "three-digests.pdf", _project(), _variant(two=True), protocol, metadata=_metadata(),
+    )
+    _, pages = _text(output)
+    text = "\n".join(pages)
+    for source in sources:
+        assert source.sha256 in text
+
+    excessive = tuple(
+        SourceLocator(SourceKind.PASSPORT, f"PASSPORT-{index}", f"p. {index}", sha256=f"{index % 16:x}" * 64)
+        for index in range(1, 21)
+    )
+    blocked = tmp_path / "too-many-digests.pdf"
+    try:
+        generate_stage1_report(
+            blocked, _project(), _variant(two=True),
+            (replace(_protocol()[0], sources=excessive), _protocol()[1]),
+            metadata=_metadata(),
+        )
+    except ValueError as exc:
+        assert "метадан" in str(exc).lower() or "помещ" in str(exc).lower()
+    else:
+        raise AssertionError("oversized metadata was silently rendered")
+    assert not blocked.exists()
