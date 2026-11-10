@@ -76,7 +76,7 @@ def _operation_id(request: OperationRequest) -> str:
     digest = hashlib.sha256(
         json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()[:16]
-    return f"OP-{digest.upper()}"
+    return f"OP-{request.request_id}-{digest.upper()}"
 
 
 def _overridden_load(template: LoadSpec, request: OperationRequest) -> LoadSpec:

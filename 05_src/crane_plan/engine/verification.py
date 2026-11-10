@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from math import atan2, cos, degrees, hypot, pi, sin
+from math import atan2, cos, degrees, hypot, isfinite, pi, sin
 from typing import Mapping
 
 from crane_plan.geometry import (
@@ -201,7 +201,8 @@ def verify_solution(
                     start_angle = degrees(atan2(start.y_m-center[1], start.x_m-center[0])) % 360.0
                     end_angle = degrees(atan2(end.y_m-center[1], end.x_m-center[0])) % 360.0
                     clockwise = ((start_angle-end_angle)%360.0) < ((end_angle-start_angle)%360.0)
-                    if end.movement == "slew" and sector_intersects_polygon_exact(
+                    boom_sweeps = end.movement == "slew" or abs((end_angle-start_angle+180) % 360-180) > EPS
+                    if boom_sweeps and sector_intersects_polygon_exact(
                         center, moving_config.jib_length_m, start_angle, end_angle, clockwise,
                         list(_circle_polygon((fixed.x_m, fixed.y_m), fixed_config.tower_width_m / 2)),
                     ):
@@ -210,7 +211,7 @@ def verify_solution(
                         moving.jib_bottom_m, moving_config.jib_structural_height_m, fixed.jib_bottom_m, fixed_config.jib_structural_height_m
                     ):
                         for fixed_start, fixed_end in fixed_segments:
-                            if end.movement == "slew" and sector_intersects_polygon_exact(
+                            if boom_sweeps and sector_intersects_polygon_exact(
                                 center, moving_config.jib_length_m, start_angle, end_angle, clockwise,
                                 list(_segment_buffer_polygon(fixed_start, fixed_end)),
                             ):
@@ -273,11 +274,39 @@ def verify_solution(
                         conflict=f"стрела {first.id}–стрела {second.id}"
                 if not conflict:
                     conflict = continuous_pair_conflict(first, second) or continuous_pair_conflict(second, first)
+                clearances = []
+                for moving, fixed, moving_config, fixed_config in ((first, second, first_config, second_config), (second, first, second_config, first_config)):
+                    center = (moving.x_m, moving.y_m)
+                    target = (fixed.x_m, fixed.y_m)
+                    for route in solution.operation_routes:
+                        if route.placement_id != moving.id:
+                            continue
+                        for start, end in zip(route.waypoints, route.waypoints[1:]):
+                            angles = [degrees(atan2(w.y_m-center[1], w.x_m-center[0])) % 360 for w in (start, end)]
+                            distances = []
+                            for angle in angles:
+                                tip = (center[0]+moving_config.jib_length_m*cos(angle*pi/180), center[1]+moving_config.jib_length_m*sin(angle*pi/180))
+                                distances.append(distance_point_to_segment(target, center, tip))
+                            if end.movement == "slew" or abs((angles[1]-angles[0]+180) % 360-180) > EPS:
+                                target_angle = degrees(atan2(target[1]-center[1], target[0]-center[0])) % 360
+                                clockwise = ((angles[0]-angles[1]) % 360) < ((angles[1]-angles[0]) % 360)
+                                span = ((angles[0]-angles[1]) % 360) if clockwise else ((angles[1]-angles[0]) % 360)
+                                offset = ((angles[0]-target_angle) % 360) if clockwise else ((target_angle-angles[0]) % 360)
+                                if offset <= span + EPS:
+                                    distances.append(max(0.0, hypot(target[0]-center[0], target[1]-center[1])-moving_config.jib_length_m))
+                            clearances.append((min(distances), fixed_config.tower_width_m / 2))
+                horizontal, tower_limit = min(clearances, key=lambda pair: pair[0]-pair[1]) if clearances else (float("inf"), 0.0)
+                vertical = (max(second.jib_bottom_m-(first.jib_bottom_m+first_config.jib_structural_height_m),
+                                first.jib_bottom_m-(second.jib_bottom_m+second_config.jib_structural_height_m))
+                            if first.jib_bottom_m is not None and second.jib_bottom_m is not None else None)
+                measured_pair = f"horizontal={horizontal:g}; vertical={vertical}; {conflict or 'clear'}"
+                pair_limit = (f"tower half-width={tower_limit:g}; jib heights={first_config.jib_structural_height_m:g}/"
+                              f"{second_config.jib_structural_height_m:g}; vertical clearance=1")
                 record(
                     "SECOND_CRANE_CONFLICT",
                     not conflict and not (first.id in missing_pair_routes or second.id in missing_pair_routes),
-                    conflict or ("route evidence required" if first.id in missing_pair_routes or second.id in missing_pair_routes else "clear"),
-                    "башня вне сектора стрелы; между стрелами не менее 1 м",
+                    measured_pair,
+                    pair_limit,
                     "",
                     None,
                     f"{first.id}/{second.id}",
@@ -351,6 +380,12 @@ def verify_solution(
             record("TIE_ACCEPTED_HEIGHT", height_valid, accepted_height, expected_height, "m", None, placement.id, tie_sources, review_required=not complete)
             schedule_ok &= height_valid
             verified_height = accepted_height if schedule_ok else config.max_free_standing_hook_height_m
+            jib_valid = ((placement.jib_bottom_m is None and len(placements) == 1 and not project.site.restricted_zones)
+                         or (placement.jib_bottom_m is not None and isfinite(placement.jib_bottom_m)
+                             and placement.jib_bottom_m >= 0
+                             and placement.jib_bottom_m + config.jib_structural_height_m <= verified_height + EPS))
+            record("JIB_ELEVATION_SUPPORTED", jib_valid, placement.jib_bottom_m,
+                   verified_height - config.jib_structural_height_m, "m", None, placement.id, config_sources)
             record(
                 "BASE_INSIDE_SITE",
                 point_in_polygon(point, list(project.site.boundary)),
@@ -441,7 +476,7 @@ def verify_solution(
                 )
                 try:
                     required_height_m = required_hook_height(
-                        operation.destination.z_m,
+                        max(operation.source.z_m, operation.destination.z_m),
                         operation.load.height_m,
                         operation.load.rigging_height_m,
                         people_may_be_below=False,
@@ -497,6 +532,10 @@ def verify_solution(
                     ) > endpoint_tolerance:
                         route_clear = False
                         measured = "route endpoints differ from operation"
+                    endpoint_load_height = operation.load.rigging_height_m + operation.load.height_m
+                    if first.hook_height_m + EPS < operation.source.z_m + endpoint_load_height or last.hook_height_m + EPS < operation.destination.z_m + endpoint_load_height:
+                        route_clear = False
+                        measured = "route hook heights do not serve endpoint elevations"
                     for waypoint in route.waypoints:
                         waypoint_radius = hypot(waypoint.x_m - point[0], waypoint.y_m - point[1])
                         if (
@@ -523,11 +562,11 @@ def verify_solution(
                             load_active = zone.kind in {
                                 RestrictedZoneTypeV3.LOAD_PROHIBITED,
                                 RestrictedZoneTypeV3.FULL_EXCLUSION,
-                            } or load_bottom + EPS < zone.height_m + project.route_settings.vertical_clearance_m
+                            } or load_bottom + EPS < zone.height_m + max(3.0, project.route_settings.vertical_clearance_m)
                             jib_active = zone.kind is RestrictedZoneTypeV3.FULL_EXCLUSION or (
                                 placement.jib_bottom_m is not None
                                 and placement.jib_bottom_m + EPS
-                                < zone.height_m + project.route_settings.vertical_clearance_m
+                                < zone.height_m + max(3.0, project.route_settings.vertical_clearance_m)
                             )
                             if end.movement == "slew":
                                 load_collision = load_active and arc_intersects_polygon_exact(
@@ -550,7 +589,15 @@ def verify_solution(
                                 load_collision = load_active and segment_intersects_polygon_exact(
                                     start_point, end_point, polygon
                                 )
-                                jib_collision = False
+                                start_radius = hypot(start.x_m - point[0], start.y_m - point[1])
+                                end_radius = hypot(end.x_m - point[0], end.y_m - point[1])
+                                heading = start_angle if start_radius > EPS else end_angle
+                                boom_end = (point[0] + config.jib_length_m * cos(heading*pi/180),
+                                            point[1] + config.jib_length_m * sin(heading*pi/180))
+                                jib_collision = jib_active and segment_intersects_polygon_exact(point, boom_end, polygon)
+                                if jib_active and start_radius > EPS and end_radius > EPS and abs((end_angle-start_angle+180) % 360-180) > EPS:
+                                    jib_collision = jib_collision or sector_intersects_polygon_exact(
+                                        point, config.jib_length_m, start_angle, end_angle, clockwise, polygon)
                             if load_collision or jib_collision:
                                 route_clear = False
                                 measured = f"conflict with zone {zone.id}"
@@ -667,7 +714,7 @@ def verify_solution(
                         )
 
     failed_route_cranes = {check.crane_id for check in checks
-                           if check.code == "ROUTE_EXACT_CLEAR" and not check.passed}
+                           if check.code in {"ROUTE_EXACT_CLEAR", "ROUTE_CLEAR", "DANGER_ROUTE_INSIDE_SITE", "DANGER_ZONE_INSIDE_SITE", "DANGER_ZONE_CONFLICT", "HEIGHT", "REACH", "CAPACITY_INSUFFICIENT", "NORMATIVE_INPUT_ERROR", "JIB_ELEVATION_SUPPORTED"} and not check.passed and not check.conditional}
     checks = [replace(check, passed=False, measured_value="route not independently verified", review_required=True)
               if check.code == "SECOND_CRANE_CONFLICT" and check.passed
               and failed_route_cranes.intersection((check.crane_id or "").split("/")) else check

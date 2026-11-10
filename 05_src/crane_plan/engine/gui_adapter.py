@@ -335,19 +335,16 @@ def adapt_scenario_v21(
         placement_id = work_to_placement.get(work_number - 1)
         if placement_id is None:
             continue
-        selected = next(
-            (
-                route
-                for route in scenario.routes
-                if route.operation_id == operation.id
-                or route.operation_id == request_legacy_ids.get(operation.id)
-                or (
-                    route.operation_id.startswith(f"WP{work_number}:")
-                    and route.operation_id.endswith(f"->work-{work_number}")
-                )
-            ),
-            None,
-        )
+        exact_ids = {operation.id, request_legacy_ids.get(operation.id)}
+        exact = [route for route in scenario.routes if route.operation_id in exact_ids]
+        generic = [route for route in scenario.routes
+                   if route.operation_id.startswith(f"WP{work_number}:")
+                   and route.operation_id.endswith(f"->work-{work_number}")]
+        candidates = exact if exact else generic
+        if len(candidates) > 1:
+            issues.append(AdapterIssue("AMBIGUOUS_OPERATION_ROUTE", f"Multiple routes for operation {operation.id}."))
+            continue
+        selected = candidates[0] if candidates else None
         if selected is None:
             continue
         if ":" in selected.operation_id and "->" in selected.operation_id:

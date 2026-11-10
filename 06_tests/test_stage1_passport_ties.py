@@ -5,6 +5,9 @@ from test_engine_integration import CATALOG, make_project, make_scenario
 from crane_plan.engine.catalog import validate_capacity_curve
 from crane_plan.engine.verification import verify_solution
 from crane_plan.engine.integration import verify_scenario_v21
+from crane_plan.engine.domain import SourceKind, SourceLocator
+
+NORM = SourceLocator(SourceKind.NORMATIVE, "rule", "clause", sha256="a" * 64)
 
 
 def test_passport_dimensions_are_loaded_and_missing_dimensions_block():
@@ -186,7 +189,7 @@ def test_stage1_recomputes_tie_geometry_and_blocks_mismatch():
     p.tie_in_levels_m = [38.4]
     p.tie_in_stage_sections = [2]
     optimizer = CraneConfiguration(p.crane_id, p.model, 1, 60, 6000, 44.4, ((60, 1350),), 'passport')
-    catalog = CatalogBundle((optimizer,), CATALOG, 'digest')
+    catalog = CatalogBundle((optimizer,), CATALOG, 'digest', (NORM,))
     result = verify_candidate(project, scenario, expand_stage1_operations(project), catalog)
     assert result.release_allowed, result.messages
     project.tie_length_m = 1
@@ -219,7 +222,7 @@ def test_tie_recomputation_blocker_is_in_protocol_verification():
     p.required_hook_height_m = 54.4; p.accepted_crane_height_m = 54.4
     p.tie_in_levels_m = [38.4]; p.tie_in_stage_sections = [2]
     optimizer = CraneConfiguration(p.crane_id, p.model, 1, 60, 6000, 44.4, ((60, 1350),), 'passport')
-    result = verify_candidate(project, scenario, expand_stage1_operations(project), CatalogBundle((optimizer,), CATALOG, 'digest'))
+    result = verify_candidate(project, scenario, expand_stage1_operations(project), CatalogBundle((optimizer,), CATALOG, 'digest', (NORM,)))
     check = next(c for c in result.protocol.verification.checks if c.code == 'TIE_PLAN_MISMATCH')
     assert not check.passed and check.sources
     assert result.engine_result.accepted_solution is None
@@ -235,7 +238,7 @@ def test_successful_tie_recomputation_is_recorded_in_protocol():
     p.required_hook_height_m = 54.4; p.accepted_crane_height_m = 54.4
     p.tie_in_levels_m = [38.4]; p.tie_in_stage_sections = [2]
     optimizer = CraneConfiguration(p.crane_id, p.model, 1, 60, 6000, 44.4, ((60, 1350),), 'passport')
-    result = verify_candidate(project, scenario, expand_stage1_operations(project), CatalogBundle((optimizer,), CATALOG, 'digest'))
+    result = verify_candidate(project, scenario, expand_stage1_operations(project), CatalogBundle((optimizer,), CATALOG, 'digest', (NORM,)))
     check = next(c for c in result.protocol.verification.checks if c.code == 'TIE_PLAN_VERIFIED')
     assert check.passed and check.measured_value is not None and check.limit is not None and check.sources
 
