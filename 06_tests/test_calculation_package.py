@@ -371,3 +371,30 @@ def test_loader_rejects_symlinked_sheet_artifact(tmp_path):
     with pytest.raises(ValueError, match="calculation package"):
         load_calculation_package(target)
 
+
+@pytest.mark.parametrize(
+    ("mutation", "match"),
+    [
+        ("check-measured-string", "measured"),
+        ("lift-counter-string", "total_active_lifts"),
+        ("impossible-accepted-height", "accepted_crane_height"),
+    ],
+)
+def test_build_rejects_non_numeric_evidence_and_impossible_tie_height(tmp_path, mutation, match):
+    snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
+    ranked = _ranked()
+    check = {"code": "CAPACITY", "status": "PASS", "measured": 3500.0, "limit": 6000.0}
+    if mutation == "check-measured-string":
+        check["measured"] = "nonsense"
+    elif mutation == "lift-counter-string":
+        ranked.candidate.total_active_lifts = "oops"
+    else:
+        ranked.candidate.placements[0].accepted_crane_height_m = 999.0
+    sheet = tmp_path / "plan.pdf"
+    sheet.write_bytes(b"plan")
+
+    with pytest.raises(ValueError, match=match):
+        build_calculation_package(
+            snapshot, (ranked,), "variant-a", (check,), {"plan": sheet}, "stage1-1.0"
+        )
+

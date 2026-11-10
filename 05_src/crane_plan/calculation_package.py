@@ -224,6 +224,111 @@ def _validate_snapshot(snapshot) -> None:
     _canonical_bytes(snapshot)
 
 
+def _require_optional_number(value, label: str, *, minimum: float | None = None) -> None:
+    if value is not None:
+        _require_number(value, label, minimum=minimum)
+
+
+def _validate_route_failure(failure, label: str) -> None:
+    failure = _require_mapping(failure, label)
+    _require_fields(failure, ("code", "message", "zone_id", "required_m", "actual_m"), label)
+    if failure["code"] not in {
+        "SOURCE_BLOCKED", "DESTINATION_BLOCKED", "HEIGHT_EXCEEDED", "CAPACITY_EXCEEDED",
+        "INNER_BYPASS_BLOCKED", "OUTER_BYPASS_BLOCKED", "SITE_BOUNDARY",
+        "SECOND_CRANE_CONFLICT", "NO_PATH", "EXACT_RECHECK_FAILED",
+    }:
+        raise ValueError(f"{label}.code is invalid")
+    for key in ("message", "zone_id"):
+        if not isinstance(failure[key], str):
+            raise ValueError(f"{label}.{key} must be a string")
+    _require_optional_number(failure["required_m"], f"{label}.required_m")
+    _require_optional_number(failure["actual_m"], f"{label}.actual_m")
+
+
+def _validate_route(route, label: str) -> None:
+    route = _require_mapping(route, label)
+    _require_fields(route, ("operation_id", "waypoints", "transport_hook_height_m", "alternatives", "input_sha256"), label)
+    if not isinstance(route["operation_id"], str) or not route["operation_id"].strip() or not _valid_sha(route["input_sha256"]):
+        raise ValueError(f"{label} identity is invalid")
+    _require_number(route["transport_hook_height_m"], f"{label}.transport_hook_height_m", minimum=0.0)
+    waypoints = _require_sequence(route["waypoints"], f"{label}.waypoints")
+    if len(waypoints) < 2:
+        raise ValueError(f"{label}.waypoints requires at least two points")
+    for index, waypoint in enumerate(waypoints):
+        waypoint = _require_mapping(waypoint, f"{label}.waypoints[{index}]")
+        _require_fields(waypoint, ("x", "y", "hook_height_m", "movement"), f"{label}.waypoints[{index}]")
+        for key in ("x", "y"):
+            _require_number(waypoint[key], f"{label}.waypoints[{index}].{key}")
+        _require_number(waypoint["hook_height_m"], f"{label}.waypoints[{index}].hook_height_m", minimum=0.0)
+        if not isinstance(waypoint["movement"], str) or not waypoint["movement"].strip():
+            raise ValueError(f"{label}.waypoints[{index}].movement is invalid")
+    alternatives = _require_sequence(route["alternatives"], f"{label}.alternatives")
+    for index, alternative in enumerate(alternatives):
+        alternative = _require_mapping(alternative, f"{label}.alternatives[{index}]")
+        _require_fields(alternative, ("kind", "accepted", "min_clearance_m", "path_length_m", "failures"), f"{label}.alternatives[{index}]")
+        if not isinstance(alternative["kind"], str) or not alternative["kind"].strip():
+            raise ValueError(f"{label}.alternatives[{index}].kind is invalid")
+        _require_bool(alternative["accepted"], f"{label}.alternatives[{index}].accepted")
+        _require_number(alternative["min_clearance_m"], f"{label}.alternatives[{index}].min_clearance_m")
+        _require_number(alternative["path_length_m"], f"{label}.alternatives[{index}].path_length_m", minimum=0.0)
+        failures = _require_sequence(alternative["failures"], f"{label}.alternatives[{index}].failures")
+        for failure_index, failure in enumerate(failures):
+            _validate_route_failure(failure, f"{label}.alternatives[{index}].failures[{failure_index}]")
+
+
+def _validate_sozr_plan(plan, label: str) -> None:
+    plan = _require_mapping(plan, label)
+    _require_fields(plan, ("crane_id", "technical_radius_m", "permanent_contours", "conditional_contours", "points", "critical_routes", "algorithm_version", "crane_x", "crane_y", "admissible_contours"), label)
+    if not isinstance(plan["crane_id"], str) or not plan["crane_id"].strip() or not isinstance(plan["algorithm_version"], str) or not plan["algorithm_version"].strip():
+        raise ValueError(f"{label} identity is invalid")
+    _require_number(plan["technical_radius_m"], f"{label}.technical_radius_m", positive=True)
+    _require_number(plan["crane_x"], f"{label}.crane_x")
+    _require_number(plan["crane_y"], f"{label}.crane_y")
+    for group_name in ("permanent_contours", "conditional_contours"):
+        contours = _require_sequence(plan[group_name], f"{label}.{group_name}")
+        for index, contour in enumerate(contours):
+            contour = _require_mapping(contour, f"{label}.{group_name}[{index}]")
+            _require_fields(contour, ("zone_id", "points", "restriction_class", "zone_height_m", "condition"), f"{label}.{group_name}[{index}]")
+            if not isinstance(contour["zone_id"], str) or contour["restriction_class"] not in {"PERMANENT", "CONDITIONAL"} or not isinstance(contour["condition"], str):
+                raise ValueError(f"{label}.{group_name}[{index}] values are invalid")
+            _require_polygon(contour["points"], f"{label}.{group_name}[{index}].points")
+            _require_number(contour["zone_height_m"], f"{label}.{group_name}[{index}].zone_height_m", minimum=0.0)
+    points = _require_sequence(plan["points"], f"{label}.points")
+    for index, point in enumerate(points):
+        point = _require_mapping(point, f"{label}.points[{index}]")
+        _require_fields(point, ("label", "x", "y", "bearing_deg", "radius_m", "restriction_class", "zone_id", "zone_height_m", "condition"), f"{label}.points[{index}]")
+        if not isinstance(point["label"], str) or not isinstance(point["zone_id"], str) or not isinstance(point["condition"], str) or point["restriction_class"] not in {"PERMANENT", "CONDITIONAL"}:
+            raise ValueError(f"{label}.points[{index}] values are invalid")
+        for key in ("x", "y"):
+            _require_number(point[key], f"{label}.points[{index}].{key}")
+        bearing = _require_number(point["bearing_deg"], f"{label}.points[{index}].bearing_deg", minimum=0.0)
+        if bearing > 360.0:
+            raise ValueError(f"{label}.points[{index}].bearing_deg exceeds 360")
+        _require_number(point["radius_m"], f"{label}.points[{index}].radius_m", minimum=0.0)
+        _require_number(point["zone_height_m"], f"{label}.points[{index}].zone_height_m", minimum=0.0)
+    routes = _require_sequence(plan["critical_routes"], f"{label}.critical_routes")
+    for index, route in enumerate(routes):
+        _validate_route(route, f"{label}.critical_routes[{index}]")
+    contours = _require_sequence(plan["admissible_contours"], f"{label}.admissible_contours")
+    for index, contour in enumerate(contours):
+        _require_polygon(contour, f"{label}.admissible_contours[{index}]")
+
+
+def _validate_joint_plan(plan, label: str, crane_count: int) -> None:
+    plan = _require_mapping(plan, label)
+    _require_fields(plan, ("axis_distance_m", "working_horizontal_clearance_m", "parking_horizontal_clearance_m", "vertical_separation_m", "higher_crane_index", "priority_crane_index", "overlap_exists", "overlap_area_m2", "overlap_polygon", "rules", "jib_structural_height_m", "tower_protection_radius_m", "combined_tower_envelope_m", "schedule_stages", "minimum_vertical_clearance_m"), label)
+    for key in ("axis_distance_m", "working_horizontal_clearance_m", "parking_horizontal_clearance_m", "vertical_separation_m", "overlap_area_m2", "jib_structural_height_m", "tower_protection_radius_m", "combined_tower_envelope_m", "minimum_vertical_clearance_m"):
+        _require_number(plan[key], f"{label}.{key}", minimum=0.0)
+    _require_int(plan["higher_crane_index"], f"{label}.higher_crane_index", minimum=0, maximum=crane_count - 1)
+    _require_int(plan["priority_crane_index"], f"{label}.priority_crane_index", minimum=0, maximum=crane_count - 1)
+    _require_bool(plan["overlap_exists"], f"{label}.overlap_exists")
+    _require_polygon(plan["overlap_polygon"], f"{label}.overlap_polygon", allow_empty=True)
+    for key in ("rules", "schedule_stages"):
+        values = _require_sequence(plan[key], f"{label}.{key}")
+        if any(not isinstance(value, str) for value in values):
+            raise ValueError(f"{label}.{key} must contain strings")
+
+
 def _validate_ranked_variants(ranked_variants) -> None:
     ranked_variants = _require_sequence(ranked_variants, "ranked_variants")
     if not ranked_variants:
@@ -234,7 +339,12 @@ def _validate_ranked_variants(ranked_variants) -> None:
         if not isinstance(item["candidate_id"], str) or not item["candidate_id"].strip():
             raise ValueError(f"ranked_variants[{index}].candidate_id is invalid")
         candidate = _require_mapping(item["candidate"], f"ranked_variants[{index}].candidate")
-        _require_fields(candidate, ("status", "placements", "reasons", "warnings", "operation_assignment_slots", "stage1_release_verified"), f"ranked_variants[{index}].candidate")
+        _require_fields(candidate, (
+            "status", "placements", "reasons", "warnings", "calendar_days", "score", "joint_plan",
+            "estimated_cost", "total_active_lifts", "accounted_lifts", "crane_work_hours",
+            "selection_audit", "routes", "route_failures", "operation_assignment_slots",
+            "capacity_reserve_ratio", "stage1_release_verified",
+        ), f"ranked_variants[{index}].candidate")
         _require_sequence(candidate["placements"], f"ranked_variants[{index}].candidate.placements")
         _require_sequence(candidate["reasons"], f"ranked_variants[{index}].candidate.reasons")
         _require_sequence(candidate["warnings"], f"ranked_variants[{index}].candidate.warnings")
@@ -250,6 +360,30 @@ def _validate_ranked_variants(ranked_variants) -> None:
             raise ValueError(f"ranked_variants[{index}].candidate.reasons must contain strings")
         if any(not isinstance(warning, str) for warning in candidate["warnings"]):
             raise ValueError(f"ranked_variants[{index}].candidate.warnings must contain strings")
+        _require_optional_number(candidate["calendar_days"], f"ranked_variants[{index}].candidate.calendar_days", minimum=0.0)
+        _require_optional_number(candidate["score"], f"ranked_variants[{index}].candidate.score")
+        _require_optional_number(candidate["estimated_cost"], f"ranked_variants[{index}].candidate.estimated_cost", minimum=0.0)
+        total_lifts = _require_int(candidate["total_active_lifts"], f"ranked_variants[{index}].candidate.total_active_lifts", minimum=0)
+        accounted_lifts = _require_int(candidate["accounted_lifts"], f"ranked_variants[{index}].candidate.accounted_lifts", minimum=0)
+        if accounted_lifts != total_lifts:
+            raise ValueError(f"ranked_variants[{index}].candidate lift counters are incomplete")
+        work_hours = _require_sequence(candidate["crane_work_hours"], f"ranked_variants[{index}].candidate.crane_work_hours")
+        if len(work_hours) != len(candidate["placements"]):
+            raise ValueError(f"ranked_variants[{index}].candidate.crane_work_hours count is inconsistent")
+        for crane_index, hours in enumerate(work_hours):
+            _require_number(hours, f"ranked_variants[{index}].candidate.crane_work_hours[{crane_index}]", minimum=0.0)
+        audit = _require_sequence(candidate["selection_audit"], f"ranked_variants[{index}].candidate.selection_audit")
+        if any(not isinstance(entry, str) for entry in audit):
+            raise ValueError(f"ranked_variants[{index}].candidate.selection_audit must contain strings")
+        routes = _require_sequence(candidate["routes"], f"ranked_variants[{index}].candidate.routes")
+        for route_index, route in enumerate(routes):
+            _validate_route(route, f"ranked_variants[{index}].candidate.routes[{route_index}]")
+        route_failures = _require_sequence(candidate["route_failures"], f"ranked_variants[{index}].candidate.route_failures")
+        if route_failures:
+            raise ValueError(f"ranked_variants[{index}].candidate cannot contain route failures")
+        _require_optional_number(candidate["capacity_reserve_ratio"], f"ranked_variants[{index}].candidate.capacity_reserve_ratio", minimum=0.0)
+        if candidate["joint_plan"] is not None:
+            _validate_joint_plan(candidate["joint_plan"], f"ranked_variants[{index}].candidate.joint_plan", len(candidate["placements"]))
         assignment_slots = candidate["operation_assignment_slots"]
         for operation_id, slot in assignment_slots.items():
             if not isinstance(operation_id, str) or not operation_id.strip():
@@ -265,7 +399,20 @@ def _validate_ranked_variants(ranked_variants) -> None:
             for key in ("x", "y"):
                 _require_number(placement[key], f"ranked_variants[{index}].candidate.placements[{placement_index}].{key}")
             _require_number(placement["jib_length_m"], f"ranked_variants[{index}].candidate.placements[{placement_index}].jib_length_m", positive=True)
-            _require_number(placement["accepted_crane_height_m"], f"ranked_variants[{index}].candidate.placements[{placement_index}].accepted_crane_height_m", positive=True)
+            accepted_height = _require_number(placement["accepted_crane_height_m"], f"ranked_variants[{index}].candidate.placements[{placement_index}].accepted_crane_height_m", positive=True)
+            free_height = _require_number(placement.get("max_free_standing_height_m"), f"ranked_variants[{index}].candidate.placements[{placement_index}].max_free_standing_height_m", positive=True)
+            _require_number(placement.get("max_radius_m"), f"ranked_variants[{index}].candidate.placements[{placement_index}].max_radius_m", positive=True)
+            _require_number(placement.get("required_hook_height_m"), f"ranked_variants[{index}].candidate.placements[{placement_index}].required_hook_height_m", positive=True)
+            for field_name in ("assigned_work_points", "assigned_contour_points", "assigned_logistics_zones"):
+                values = _require_sequence(placement.get(field_name), f"ranked_variants[{index}].candidate.placements[{placement_index}].{field_name}")
+                for value_index, value in enumerate(values):
+                    _require_int(value, f"ranked_variants[{index}].candidate.placements[{placement_index}].{field_name}[{value_index}]", minimum=0)
+            _require_optional_number(placement.get("jib_level_m"), f"ranked_variants[{index}].candidate.placements[{placement_index}].jib_level_m", minimum=0.0)
+            for field_name in ("allowed_sector_start_deg", "allowed_sector_end_deg", "tower_exclusion_start_deg", "tower_exclusion_end_deg"):
+                value = placement.get(field_name)
+                _require_optional_number(value, f"ranked_variants[{index}].candidate.placements[{placement_index}].{field_name}", minimum=0.0)
+                if value is not None and value > 360.0:
+                    raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}].{field_name} exceeds 360")
             levels = placement["tie_in_levels_m"]
             sections = placement["tie_in_stage_sections"]
             if len(levels) != len(sections):
@@ -282,6 +429,22 @@ def _validate_ranked_variants(ranked_variants) -> None:
             _require_int(total_sections, f"ranked_variants[{index}].candidate.placements[{placement_index}].total_additional_sections", minimum=0)
             if total_sections != sum(sections):
                 raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}] tie section total is inconsistent")
+            expected_height = free_height + 5.0 * total_sections
+            if abs(accepted_height - expected_height) > 1e-6:
+                raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}].accepted_crane_height_m is inconsistent with tie sections")
+            if levels:
+                if not (0.0 < levels[0] <= free_height - 6.0 + 1e-6):
+                    raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}] first tie level is invalid")
+                for tie_index in range(1, len(levels)):
+                    expected_level = levels[tie_index - 1] + 25.0
+                    if abs(levels[tie_index] - expected_level) > 1e-6:
+                        raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}] subsequent tie level is invalid")
+                    reached_limit = free_height + 5.0 * sum(sections[:tie_index]) - 6.0
+                    if levels[tie_index] > reached_limit + 1e-6:
+                        raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}] tie stage is unreachable")
+            elif total_sections:
+                raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}] sections require tie levels")
+            _require_number(placement.get("required_tie_length_m"), f"ranked_variants[{index}].candidate.placements[{placement_index}].required_tie_length_m", minimum=0.0)
             if "tie_geometry_ok" in placement:
                 _require_bool(placement["tie_geometry_ok"], f"ranked_variants[{index}].candidate.placements[{placement_index}].tie_geometry_ok")
             if "tie_nearest_floors" in placement:
@@ -290,6 +453,15 @@ def _validate_ranked_variants(ranked_variants) -> None:
                     raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}] tie floor count is inconsistent")
                 for floor_index, floor in enumerate(nearest_floors):
                     _require_int(floor, f"ranked_variants[{index}].candidate.placements[{placement_index}].tie_nearest_floors[{floor_index}]", minimum=1)
+            radial_limits = _require_sequence(placement.get("radial_limits_m"), f"ranked_variants[{index}].candidate.placements[{placement_index}].radial_limits_m")
+            for limit_index, limit in enumerate(radial_limits):
+                limit = _require_sequence(limit, f"ranked_variants[{index}].candidate.placements[{placement_index}].radial_limits_m[{limit_index}]")
+                if len(limit) != 2:
+                    raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}].radial_limits_m[{limit_index}] requires two values")
+                _require_number(limit[0], f"ranked_variants[{index}].candidate.placements[{placement_index}].radial_limits_m[{limit_index}][0]", minimum=0.0)
+                _require_number(limit[1], f"ranked_variants[{index}].candidate.placements[{placement_index}].radial_limits_m[{limit_index}][1]", minimum=0.0)
+            if placement.get("sozr_plan") is not None:
+                _validate_sozr_plan(placement["sozr_plan"], f"ranked_variants[{index}].candidate.placements[{placement_index}].sozr_plan")
         metrics = _require_mapping(item["metrics"], f"ranked_variants[{index}].metrics")
         _require_fields(metrics, ("priority", "weights", "raw", "normalized", "weighted", "total_score", "commercial_cost_available", "cost_basis", "cost_note"), f"ranked_variants[{index}].metrics")
         _require_sequence(metrics["weights"], f"ranked_variants[{index}].metrics.weights")
@@ -298,13 +470,17 @@ def _validate_ranked_variants(ranked_variants) -> None:
             raise ValueError(f"ranked_variants[{index}].metrics.weights must contain three values")
         for weight_index, weight in enumerate(weights):
             _require_number(weight, f"ranked_variants[{index}].metrics.weights[{weight_index}]", minimum=0.0)
+        if abs(sum(weights) - 1.0) > 1e-9:
+            raise ValueError(f"ranked_variants[{index}].metrics.weights must sum to one")
         for key in ("raw", "normalized", "weighted"):
             metric_values = _require_mapping(metrics[key], f"ranked_variants[{index}].metrics.{key}")
             for metric_name, metric_value in metric_values.items():
                 if not isinstance(metric_name, str):
                     raise ValueError(f"ranked_variants[{index}].metrics.{key} keys must be strings")
                 _require_number(metric_value, f"ranked_variants[{index}].metrics.{key}.{metric_name}")
-        _require_number(metrics["total_score"], f"ranked_variants[{index}].metrics.total_score")
+        total_score = _require_number(metrics["total_score"], f"ranked_variants[{index}].metrics.total_score")
+        if abs(total_score - sum(metrics["weighted"].values())) > 1e-9:
+            raise ValueError(f"ranked_variants[{index}].metrics.total_score is inconsistent")
         _require_bool(metrics["commercial_cost_available"], f"ranked_variants[{index}].metrics.commercial_cost_available")
         if metrics["priority"] not in {"balanced", "speed", "cost"} or metrics["cost_basis"] not in {"commercial_cost", "organizational_complexity"} or not isinstance(metrics["cost_note"], str):
             raise ValueError(f"ranked_variants[{index}].metrics enum/status values are invalid")
@@ -330,8 +506,21 @@ def _validate_checks(checks) -> None:
         }:
             raise ValueError(f"checks[{index}].status is invalid")
         for key in ("measured", "measured_value", "limit"):
-            if key in check and check[key] is not None and type(check[key]) in (int, float):
+            if key in check and check[key] is not None:
                 _require_number(check[key], f"checks[{index}].{key}")
+        for key in ("units", "operation_id", "crane_id"):
+            if key in check and check[key] is not None and not isinstance(check[key], str):
+                raise ValueError(f"checks[{index}].{key} must be a string or null")
+        for key in ("conditional", "review_required"):
+            if key in check:
+                _require_bool(check[key], f"checks[{index}].{key}")
+        if "sources" in check:
+            sources = _require_sequence(check["sources"], f"checks[{index}].sources")
+            for source_index, source in enumerate(sources):
+                source = _require_mapping(source, f"checks[{index}].sources[{source_index}]")
+                _require_fields(source, ("kind", "document_id", "locator", "sha256"), f"checks[{index}].sources[{source_index}]")
+                if any(not isinstance(source[key], str) or not source[key].strip() for key in ("kind", "document_id", "locator")) or not _valid_sha(source["sha256"]):
+                    raise ValueError(f"checks[{index}].sources[{source_index}] is invalid")
     _canonical_bytes(checks)
 
 
@@ -666,6 +855,8 @@ def _integrity_errors(
         if package.canonical_sha256 != _sha256_bytes(_canonical_bytes(block)):
             errors.append("canonical digest mismatch")
         ids = [str(item["candidate_id"]) for item in package.ranked_variants]
+        if len(set(ids)) != len(ids):
+            errors.append("duplicate ranked variant IDs")
         if ids.count(package.selected_id) != 1:
             errors.append("selected variant mismatch")
         roles = [sheet.logical_role for sheet in package.sheets]
