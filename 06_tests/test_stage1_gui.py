@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+from concurrent.futures import Future, ThreadPoolExecutor
+from copy import deepcopy
+from pathlib import Path
+import queue
+import threading
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from crane_plan.app import CranePlanApp
+from crane_plan.calculation_models import SearchProgress
+from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint
+from crane_plan.stage1_workflow import Stage2Gate
+
+
+class Var:
+    def __init__(self, value=None):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class Widget:
+    def __init__(self):
+        self.options = {}
+
+    def configure(self, **options):
+        self.options.update(options)
+
+
+class Text:
+    def __init__(self):
+        self.value = ""
+
+    def delete(self, *_args):
+        self.value = ""
+
+    def insert(self, _where, value):
+        self.value += str(value)
+
+
+class InlineExecutor:
+    def submit(self, function):
+        future = Future()
+        try:
+            future.set_result(function())
+        except Exception as exc:  # pragma: no cover - asserted through UI callback
+            future.set_exception(exc)
+        return future
+
+
+def project() -> ProjectInput:
+    return ProjectInput(
+        "", "", 2026, "", "", -3.0, 30.0,
+        SiteInput(
+            boundary=[(-20, -20), (40, -20), (40, 40), (-20, 40)],
+            building=[(0, 0), (20, 0), (20, 15), (0, 15)],
+            unloading_zone=[(-15, -5), (-10, -5), (-10, 0), (-15, 0)],
+        ),
+        [
+            Load("A", 1000, 100, 1, 1, 1, active=True),
+            Load("B", 2000, 100, 1, 1, 1, active=True),
+        ],
+        [WorkPoint(10, 7, 25, 0, "WP", critical_load_indices=[0, 1])],
+    )
+
+
+def app_shell() -> CranePlanApp:
+    app = object.__new__(CranePlanApp)
+    app._stage1_revision = 0
+    app._stage1_cancel_event = None
+    app._stage1_progress_checked = 0
+    app._calculation_executor = InlineExecutor()
+    app.after = lambda _delay, callback, *args: callback(*args)
+    app.stage1_progress_var = Var("")
+    app.stage1_progress_bar = Widget()
+    app.stage1_cancel_button = Widget()
+    app.stage1_calculate_button = Widget()
+    app.calculation_state_var = Var("")
+    app.status = Var("")
+    app.results = Text()
+    app._stage1_run = None
+    app._stage1_project_dir = None
+    return app
+
+
+def test_stage1_status_variables_do_not_trigger_recalculation_traces():
+    app = object.__new__(CranePlanApp)
+    app.status = Var()
+    app.release_variant_var = Var()
+    app.report_selection_var = Var()
+    app.report_path_var = Var()
+    app.calculation_state_var = Var()
+    app.release_status_var = Var()
+    app.stage1_progress_var = Var()
+    app.stage2_gate_var = Var()
+
+    excluded = app._recalculation_excluded_variables()
+    assert app.stage1_progress_var in excluded
+    assert app.stage2_gate_var in excluded
+
+
+def run_result(*, variants=(), summary=(), diagnostics=(), reason=""):
+    return SimpleNamespace(
+        variants=tuple(variants), issue_summary=tuple(summary), diagnostics=tuple(diagnostics),
+        issues=(), no_result_reason=reason, warning_codes={}, search=SimpleNamespace(status=SimpleNamespace(value="COMPLETE")),
+    )
+
+
+def variant(identity="v1", cranes=1, score=0.25):
+    placements = [SimpleNamespace(configuration_id=f"CFG-{n+1}", model=f"Crane {n+1}") for n in range(cranes)]
+    metrics = SimpleNamespace(
+        total_score=score,
+        weighted={"duration": 0.1, "cost_or_complexity": 0.08, "technical_route": 0.07},
+        raw={"duration_days": 12.0},
+        cost_note="Стоимость не рассчитана",
+    )
+    return SimpleNamespace(candidate_id=identity, candidate=SimpleNamespace(placements=placements), metrics=metrics, rank=1,
+                           selection_explanation="Отличающийся вариант")
+
+
+def test_explicit_calculate_uses_stage1_service_without_pprk_completeness_and_preserves_multiloads():
+    app = app_shell()
+    source = project()
+    app._project = lambda **_kwargs: source
+    app._stage1_catalog = lambda: "catalog"
+    app._stage1_settings = lambda: "settings"
+    rendered = []
+    app._render_stage1_results = rendered.append
+    seen = []
+
+    def calculate(frozen, catalog, settings, **callbacks):
+        seen.append((frozen, catalog, settings, callbacks))
+        frozen.loads[0].name = "worker mutation"
+        return run_result()
+
+    with patch("crane_plan.app.run_stage1", side_effect=calculate):
+        app._run_stage1_calculation()
+
+    assert source.loads[0].name == "A"
+    assert seen[0][0].work_points[0].assigned_load_indices() == (0, 1)
+    assert rendered and app._stage1_run is rendered[0]
+
+
+def test_worker_progress_is_marshaled_monotonically_and_cancel_sets_token():
+    app = app_shell()
+    app._stage1_revision = 3
+    app._on_stage1_progress(3, SearchProgress("global", 10, 2, 1.0))
+    app._on_stage1_progress(3, SearchProgress("global", 4, 1, 2.0))
+    assert "10" in app.stage1_progress_var.get()
+    assert app.stage1_progress_bar.options["value"] == 10
+
+    app._stage1_cancel_event = threading.Event()
+    app._cancel_stage1_calculation()
+    assert app._stage1_cancel_event.is_set()
+    assert "отмен" in app.stage1_progress_var.get().lower()
+
+
+def test_worker_never_updates_tk_state_before_main_thread_poll():
+    app = app_shell()
+    app._calculation_executor = ThreadPoolExecutor(max_workers=1)
+    app._project = lambda **_kwargs: project()
+    app._stage1_catalog = lambda: "catalog"
+    app._stage1_settings = lambda: "settings"
+    callbacks = []
+    app.after = lambda delay, callback, *args: callbacks.append((delay, callback, args))
+    app._finish_stage1_calculation = lambda *_args: None
+    worker_threads = []
+
+    def calculate(_project, _catalog, _settings, **options):
+        worker_threads.append(threading.get_ident())
+        options["progress"](SearchProgress("worker-phase", 7, 1, 0.2))
+        return run_result()
+
+    try:
+        with patch("crane_plan.app.run_stage1", side_effect=calculate):
+            app._run_stage1_calculation()
+            app._stage1_future.result(timeout=5)
+        assert worker_threads == [worker_threads[0]]
+        assert worker_threads[0] != threading.get_ident()
+        assert "worker-phase" not in app.stage1_progress_var.get()
+        _delay, callback, args = callbacks[0]
+        callback(*args)
+        assert "worker-phase" in app.stage1_progress_var.get()
+    finally:
+        app._calculation_executor.shutdown(wait=True, cancel_futures=True)
+
+
+def test_late_result_from_previous_revision_is_ignored():
+    app = app_shell()
+    app._stage1_revision = 8
+    old = run_result(variants=(variant(),))
+    future = Future()
+    future.set_result(old)
+    rendered = []
+    app._render_stage1_results = rendered.append
+    app._finish_stage1_calculation(7, future)
+    assert not rendered
+    assert app._stage1_run is None
+
+
+def test_stale_poll_does_not_consume_current_revision_events():
+    app = app_shell()
+    app._stage1_revision = 8
+    current_events = queue.SimpleQueue()
+    current_events.put(("progress", SearchProgress("current", 5, 1, 0.1)))
+    app._stage1_event_queue = current_events
+    app._poll_stage1_worker(7)
+    kind, progress = current_events.get_nowait()
+    assert kind == "progress"
+    assert progress.phase == "current"
+
+
+def test_result_cards_are_bounded_and_show_score_components_and_page_count():
+    rows = CranePlanApp._stage1_result_cards(run_result(variants=tuple(variant(f"v{n}", 2 if n == 2 else 1, n / 10) for n in range(1, 6))))
+    assert len(rows) == 3
+    assert rows[1]["page_count"] == 3
+    assert rows[0]["page_count"] == 2
+    assert "duration" in rows[0]["score_components"]
+    assert rows[0]["variant_id"] == "v1"
+
+
+def test_concise_dialog_is_at_most_five_lines_while_full_diagnostics_remain_in_panel():
+    diagnostics = tuple(SimpleNamespace(code=f"E{n}", message=f"full reason {n}") for n in range(8))
+    run = run_result(summary=tuple(f"summary {n}" for n in range(8)), diagnostics=diagnostics, reason="none")
+    app = app_shell()
+    app._render_stage1_results(run)
+    title, message = CranePlanApp._stage1_problem_dialog(run)
+    assert title
+    assert len([line for line in message.splitlines() if line.strip().startswith("•")]) <= 5
+    assert "full reason 7" in app.results.value
+
+
+def test_stage2_gate_widget_is_visible_locked_then_unlocks_with_exact_reason():
+    app = app_shell()
+    app.stage2_gate_var = Var()
+    app.stage2_preview_button = Widget()
+    app.stage2_save_button = Widget()
+    app._set_stage2_gate(Stage2Gate(False, "STALE", "Повторите расчёт"))
+    assert "STALE" in app.stage2_gate_var.get()
+    assert app.stage2_preview_button.options["state"] == "disabled"
+    app._set_stage2_gate(Stage2Gate(True, "CURRENT", "Доступен"))
+    assert app.stage2_preview_button.options["state"] == "normal"
+    assert app.stage2_save_button.options["state"] == "normal"
+
+
+def test_refresh_gate_passes_current_ui_project_so_engineering_edits_relock_but_author_edit_does_not():
+    app = app_shell()
+    app._stage1_run = SimpleNamespace(settings="settings", catalog_digest="digest", algorithm_version="algo")
+    app._stage1_project_dir = Path("project")
+    current = project()
+    app._project = lambda **_kwargs: current
+    app.stage2_gate_var = Var()
+    app.stage2_preview_button = Widget()
+    app.stage2_save_button = Widget()
+    seen = []
+
+    with patch("crane_plan.app.stage2_gate", side_effect=lambda *args: seen.append(args) or Stage2Gate(False, "STALE", "changed")):
+        app._refresh_stage2_gate()
+    assert seen[0][1] is current
+    assert app.stage2_preview_button.options["state"] == "disabled"
+
+
+def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
+    app = app_shell()
+    item = variant("selected")
+    app._stage1_run = run_result(variants=(item,))
+    app._stage1_run.warning_codes = {"selected": ()}
+    app._stage1_accept_paths = lambda _variant_id: (tmp_path / "report.pdf", tmp_path / "project")
+    app._refresh_stage2_gate = lambda: setattr(app, "refreshed", True)
+    app._render_stage1_results = lambda _run: None
+    app._open_stage1_report = lambda _path: None
+    with patch("crane_plan.app.accept_stage1_variant", return_value="package") as accept:
+        app._accept_stage1_variant("selected")
+    assert accept.call_args.args[:2] == (app._stage1_run, "selected")
+    assert app.refreshed
+
+
+def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
+    app = app_shell()
+    item = variant("selected")
+    app._stage1_run = run_result(variants=(item,))
+    app._stage1_run.warning_codes = {"selected": ("WARN-A", "WARN-B")}
+    app._stage1_accept_paths = lambda _variant_id: (tmp_path / "report.pdf", tmp_path / "project")
+    app._refresh_stage2_gate = lambda: None
+    with (
+        patch("crane_plan.app.simpledialog.askstring", side_effect=["Инженер", "Проверено"]),
+        patch("crane_plan.app.accept_stage1_variant", return_value="package") as accept,
+    ):
+        app._accept_stage1_variant("selected")
+    acknowledgement = accept.call_args.kwargs["warning_ack"]
+    assert acknowledgement.user_name == "Инженер"
+    assert acknowledgement.comment == "Проверено"
+    assert acknowledgement.warning_codes == ("WARN-A", "WARN-B")
+
+
+def test_stage1_public_handlers_exist():
+    for name in (
+        "_run_stage1_calculation", "_cancel_stage1_calculation", "_render_stage1_results",
+        "_accept_stage1_variant", "_refresh_stage2_gate",
+    ):
+        assert callable(getattr(CranePlanApp, name))

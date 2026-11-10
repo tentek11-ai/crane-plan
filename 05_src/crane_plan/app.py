@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import hashlib
 import math
+import queue
+import threading
 import tkinter as tk
+from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -26,6 +29,7 @@ from .engine import (
     save_protocol_atomic,
     verify_scenarios_v21,
 )
+from .engine.domain import SourceKind, SourceLocator
 from .library import load_library, open_local_path, resolve_local_file
 from .models import Load, ProjectInput, RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint
 from .optimizer import optimize
@@ -45,6 +49,14 @@ from .runtime_paths import writable_temp_root
 from .sozr_canvas import build_sozr_canvas_primitives, draw_sozr_canvas
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
 from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
+from .calculation_models import CatalogBundle, CalculationSettings, SearchProgress
+from .stage1_workflow import (
+    ALGORITHM_VERSION as STAGE1_ALGORITHM_VERSION,
+    WarningAcknowledgement,
+    accept_stage1_variant,
+    run_stage1,
+    stage2_gate,
+)
 
 
 APP_VERSION = "3.0.2"
@@ -182,6 +194,13 @@ class CranePlanApp(tk.Tk):
         self.scenario_verifications = []
         self.selected_release_index: int | None = None
         self.calculation_input_snapshot: str | None = None
+        self._stage1_run = None
+        self._stage1_revision = 0
+        self._stage1_cancel_event = None
+        self._stage1_event_queue = None
+        self._stage1_future = None
+        self._stage1_progress_checked = 0
+        self._stage1_project_dir: Path | None = None
         self.loads_verified = tk.BooleanVar(value=False)
         self.warning_acceptances = []
         self.release_variant_var = tk.StringVar(value="")
@@ -192,6 +211,7 @@ class CranePlanApp(tk.Tk):
         self._build_ui()
         self._configure_text_editing()
         self._configure_recalculation()
+        self._refresh_stage2_gate()
 
     def _default_loads(self) -> list[Load]:
         data = json.loads(self.loads_path.read_text(encoding="utf-8"))
@@ -979,12 +999,21 @@ class CranePlanApp(tk.Tk):
 
     def _build_calculation_tab(self):
         frame = self.tabs["5. Расчёт"]
+        stage = ttk.LabelFrame(frame, text="ЭТАП 1 — РАСЧЁТ И ВЫБОР РАССТАНОВКИ")
+        stage.pack(fill="x", padx=10, pady=(10, 2))
+        ttk.Label(
+            stage,
+            text=("План и разрез → инженерная проверка → до трёх вариантов → "
+                  "2/3 расчётных листа. Паспорт ППРк на этом этапе не требуется."),
+            wraplength=1050,
+        ).pack(anchor="w", padx=8, pady=6)
         options = ttk.LabelFrame(frame, text="Настройки")
-        options.pack(fill="x", padx=10, pady=10)
-        self.priority = tk.StringVar(value="cost")
+        options.pack(fill="x", padx=10, pady=4)
+        self.priority = tk.StringVar(value="balanced")
         ttk.Label(options, text="Что важнее?").grid(row=0, column=0, padx=5, pady=5)
-        ttk.Radiobutton(options, text="Минимум кранов / стоимость при наличии КП", variable=self.priority, value="cost").grid(row=0, column=1, sticky="w")
-        ttk.Radiobutton(options, text="Скорость (показывать два крана)", variable=self.priority, value="speed").grid(row=0, column=2, sticky="w")
+        ttk.Radiobutton(options, text="Баланс", variable=self.priority, value="balanced").grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(options, text="Стоимость / сложность", variable=self.priority, value="cost").grid(row=0, column=2, sticky="w")
+        ttk.Radiobutton(options, text="Скорость", variable=self.priority, value="speed").grid(row=0, column=3, sticky="w")
         self.hours = self._field(options, 1, "Рабочих часов в сутки", "24", 10)
         self.utilization = self._field(options, 2, "Коэффициент использования", "0.7", 10)
         self.min_distance = self._field(options, 3, "Минимум от здания, м", "1", 10)
@@ -995,11 +1024,26 @@ class CranePlanApp(tk.Tk):
         self.commercial_offer = tk.BooleanVar(value=False)
         ttk.Checkbutton(options, text="Есть коммерческое предложение", variable=self.commercial_offer).grid(row=7,column=1,columnspan=2,sticky="w",pady=4)
         self.daily_cost = self._field(options, 8, "Стоимость одного крана в сутки, руб.", "0", 14)
+        self.stage1_time_limit = tk.StringVar(value="120")
+        ttk.Label(options, text="Лимит расчёта, с").grid(row=9, column=0, padx=5, pady=5, sticky="e")
+        ttk.Entry(options, textvariable=self.stage1_time_limit, width=10).grid(row=9, column=1, sticky="w")
         calculation_bar=ttk.Frame(frame); calculation_bar.pack(fill="x",padx=10,pady=8)
-        ttk.Button(calculation_bar, text="ПЕРЕСЧИТАТЬ СЕЙЧАС", command=self.run_calculation, style="Accent.TButton").pack(side="left")
+        self.stage1_calculate_button = ttk.Button(
+            calculation_bar, text="РАССЧИТАТЬ ВАРИАНТЫ", command=self._run_stage1_calculation,
+            style="Accent.TButton",
+        )
+        self.stage1_calculate_button.pack(side="left")
+        self.stage1_cancel_button = ttk.Button(
+            calculation_bar, text="Отменить", command=self._cancel_stage1_calculation, state="disabled",
+        )
+        self.stage1_cancel_button.pack(side="left", padx=6)
         self.calculation_state_var=tk.StringVar(value="Нет актуального расчёта")
         ttk.Label(calculation_bar,textvariable=self.calculation_state_var).pack(side="left",padx=12)
         ttk.Button(calculation_bar,text="Игнорировать предупреждение",command=self.accept_selected_warning).pack(side="right")
+        self.stage1_progress_var = tk.StringVar(value="Расчёт не запущен")
+        ttk.Label(frame, textvariable=self.stage1_progress_var).pack(anchor="w", padx=12)
+        self.stage1_progress_bar = ttk.Progressbar(frame, mode="determinate", maximum=100)
+        self.stage1_progress_bar.pack(fill="x", padx=10, pady=(2, 5))
         release_bar = ttk.Frame(frame)
         release_bar.pack(fill="x", padx=10, pady=(0, 4))
         ttk.Label(release_bar, text="Вариант для выпуска:").pack(side="left")
@@ -1012,11 +1056,17 @@ class CranePlanApp(tk.Tk):
         )
         self.release_variant_combo.pack(side="left", padx=8)
         self.release_variant_combo.bind("<<ComboboxSelected>>", self._on_release_variant_selected)
+        self.stage1_cards_frame = ttk.Frame(frame)
+        self.stage1_cards_frame.pack(fill="x", padx=10, pady=4)
         self.results = tk.Text(frame, height=24, wrap="word", bg=UI["field"], fg=UI["text"], insertbackground=UI["text"], selectbackground=UI["selection"], relief="flat", padx=10, pady=8)
         self.results.pack(fill="both", expand=True, padx=10, pady=8)
 
     def _build_report_tab(self):
         frame = self.tabs["6. Отчёт"]
+        gate_panel = ttk.LabelFrame(frame, text="ЭТАП 2 — ПАСПОРТ ПРОЕКТА И ПОЛНЫЙ ППРк")
+        gate_panel.pack(fill="x", padx=6, pady=5)
+        self.stage2_gate_var = tk.StringVar(value="MISSING — примите вариант этапа 1")
+        ttk.Label(gate_panel, textvariable=self.stage2_gate_var, wraplength=1050).pack(anchor="w", padx=8, pady=6)
         self.release_config = PPRKReleaseConfig()
         self.preview_fingerprint = None
         self._release_refresh_job = None
@@ -1025,8 +1075,10 @@ class CranePlanApp(tk.Tk):
         self.report_path_var = tk.StringVar()
         buttons = ttk.Frame(frame)
         buttons.pack(fill="x", padx=6, pady=4)
-        ttk.Button(buttons, text="Предпросмотр", command=self.preview_report_pages).pack(side="left")
-        ttk.Button(buttons, text="Сохранить проект и PDF", command=self.save_and_report).pack(side="left", padx=4)
+        self.stage2_preview_button = ttk.Button(buttons, text="Предпросмотр", command=self.preview_report_pages, state="disabled")
+        self.stage2_preview_button.pack(side="left")
+        self.stage2_save_button = ttk.Button(buttons, text="Сохранить проект и PDF", command=self.save_and_report, state="disabled")
+        self.stage2_save_button.pack(side="left", padx=4)
         ttk.Label(frame, textvariable=self.report_selection_var).pack(anchor="w", padx=8)
         ttk.Style(self).map("Release.TCombobox", fieldbackground=[("readonly", UI["field"])], foreground=[("readonly", UI["text"])])
         self.release_tabs = ttk.Notebook(frame)
@@ -2017,6 +2069,287 @@ class CranePlanApp(tk.Tk):
         self.loads_verified.set(False)
         self._reset_calculation_results()
 
+    def _stage1_catalog(self) -> CatalogBundle:
+        """Load the exact offline catalog and normative evidence used by Stage 1."""
+        optimizer = tuple(load_catalog(self.catalog_path, self.user_catalog_path))
+        verified = tuple(load_catalog_v3(self.catalog_v3_path))
+        rules_path = self.resource_root / "02_processed_data/regulations/fnp_461_rules.json"
+        parts = [self.catalog_path.read_bytes(), self.catalog_v3_path.read_bytes(), rules_path.read_bytes()]
+        if self.user_catalog_path.is_file():
+            parts.append(self.user_catalog_path.read_bytes())
+        digest = hashlib.sha256(b"\0".join(parts)).hexdigest()
+        rule_digest = hashlib.sha256(rules_path.read_bytes()).hexdigest()
+        normative = SourceLocator(
+            SourceKind.NORMATIVE,
+            "Приказ Ростехнадзора от 26.11.2020 № 461",
+            "пункты 156, 164; приложение № 2, пункт 1, таблица 1",
+            note="Локальная проверенная запись правил Stage 1",
+            sha256=rule_digest,
+        )
+        return CatalogBundle(optimizer, verified, digest, (normative,))
+
+    def _stage1_settings(self) -> CalculationSettings:
+        limit = float(self.stage1_time_limit.get()) if "stage1_time_limit" in self.__dict__ else 120.0
+        if not math.isfinite(limit) or limit <= 0:
+            raise ValueError("Лимит расчёта должен быть положительным числом секунд")
+        priority = self.priority.get() if "priority" in self.__dict__ else "balanced"
+        if priority not in {"balanced", "speed", "cost"}:
+            priority = "balanced"
+        return CalculationSettings(time_limit_s=limit, priority=priority)
+
+    def _run_stage1_calculation(self) -> None:
+        """Start the public Stage 1 service without invoking PPRk completeness."""
+        try:
+            project = deepcopy(self._project(require_geometry=False))
+            catalog = self._stage1_catalog()
+            settings = self._stage1_settings()
+        except (ValueError, OSError) as exc:
+            if "tk" in self.__dict__:
+                messagebox.showwarning("Расчёт не запущен", str(exc))
+            self.status.set(f"Расчёт не запущен: {exc}")
+            return
+
+        if self._stage1_cancel_event is not None:
+            self._stage1_cancel_event.set()
+        self._stage1_revision += 1
+        revision = self._stage1_revision
+        cancellation = threading.Event()
+        events: queue.SimpleQueue = queue.SimpleQueue()
+        self._stage1_cancel_event = cancellation
+        self._stage1_event_queue = events
+        self._stage1_progress_checked = 0
+        self.stage1_progress_bar.configure(value=0, maximum=100)
+        self.stage1_progress_var.set("Запуск инженерной проверки…")
+        self.calculation_state_var.set("Выполняется расчёт этапа 1…")
+        self.stage1_calculate_button.configure(state="disabled")
+        self.stage1_cancel_button.configure(state="normal")
+
+        def worker():
+            return run_stage1(
+                project,
+                catalog,
+                settings,
+                progress=lambda item: events.put(("progress", item)),
+                cancelled=cancellation.is_set,
+            )
+
+        self._stage1_future = self._calculation_executor.submit(worker)
+        self._stage1_future.add_done_callback(lambda future: events.put(("done", future)))
+        self.after(0, self._poll_stage1_worker, revision)
+
+    def _poll_stage1_worker(self, revision: int) -> None:
+        if revision != self._stage1_revision:
+            return
+        events = self._stage1_event_queue
+        if events is None:
+            return
+        completed = False
+        while True:
+            try:
+                kind, payload = events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                self._on_stage1_progress(revision, payload)
+            else:
+                completed = True
+                self._finish_stage1_calculation(revision, payload)
+        if not completed and revision == self._stage1_revision:
+            self.after(50, self._poll_stage1_worker, revision)
+
+    def _on_stage1_progress(self, revision: int, progress: SearchProgress) -> None:
+        if revision != self._stage1_revision:
+            return
+        checked = max(self._stage1_progress_checked, int(progress.checked))
+        self._stage1_progress_checked = checked
+        self.stage1_progress_bar.configure(value=checked, maximum=max(100, checked + 1))
+        self.stage1_progress_var.set(
+            f"{progress.phase}: проверено {checked}, допустимо {progress.feasible}, "
+            f"{progress.elapsed_s:.1f} с"
+        )
+
+    def _cancel_stage1_calculation(self) -> None:
+        if self._stage1_cancel_event is not None:
+            self._stage1_cancel_event.set()
+        self.stage1_progress_var.set("Отмена запрошена — сохраняются только уже проверенные варианты")
+        self.stage1_cancel_button.configure(state="disabled")
+
+    def _finish_stage1_calculation(self, revision: int, future) -> None:
+        if revision != self._stage1_revision:
+            return
+        self.stage1_calculate_button.configure(state="normal")
+        self.stage1_cancel_button.configure(state="disabled")
+        try:
+            run = future.result()
+        except Exception as exc:
+            self.stage1_progress_var.set("Расчёт завершён с ошибкой")
+            self.calculation_state_var.set("Расчёт этапа 1 не выполнен")
+            self.results.delete("1.0", "end")
+            self.results.insert("end", f"Расчёт не выполнен: {exc}")
+            if "tk" in self.__dict__:
+                messagebox.showerror("Расчёт не выполнен", str(exc))
+            return
+        self._stage1_run = run
+        self._render_stage1_results(run)
+        status = run.search.status.value if run.search is not None else "BLOCKED"
+        self.stage1_progress_var.set(f"Расчёт завершён: {status}")
+        self.calculation_state_var.set("Расчёт этапа 1 завершён")
+        self._refresh_stage2_gate()
+        if not run.variants and "tk" in self.__dict__:
+            title, text = self._stage1_problem_dialog(run)
+            messagebox.showwarning(title, text)
+
+    @staticmethod
+    def _stage1_result_cards(run) -> tuple[dict[str, object], ...]:
+        cards = []
+        for item in tuple(run.variants)[:3]:
+            cranes = len(item.candidate.placements)
+            cards.append({
+                "variant_id": item.candidate_id,
+                "rank": item.rank,
+                "crane_count": cranes,
+                "configurations": tuple(p.configuration_id for p in item.candidate.placements),
+                "score": item.metrics.total_score,
+                "score_components": dict(item.metrics.weighted),
+                "page_count": 3 if cranes == 2 else 2,
+                "explanation": item.selection_explanation,
+                "cost_note": item.metrics.cost_note,
+            })
+        return tuple(cards)
+
+    @staticmethod
+    def _stage1_problem_dialog(run) -> tuple[str, str]:
+        summary = list(run.issue_summary[:5])
+        if not summary and run.no_result_reason:
+            summary = [run.no_result_reason]
+        lines = [f"Обнаружено проблем: {len(run.diagnostics or run.issues)}."]
+        lines.extend(f"• {item}" for item in summary[:5])
+        lines.append("Полный список находится на вкладке «5. Расчёт».")
+        return "Расчётный вариант не найден", "\n".join(lines)
+
+    def _render_stage1_results(self, run) -> None:
+        self.results.delete("1.0", "end")
+        if run.no_result_reason:
+            self.results.insert("end", run.no_result_reason + "\n\n")
+        if run.issue_summary:
+            self.results.insert("end", "КРАТКОЕ РЕЗЮМЕ\n")
+            for item in run.issue_summary[:5]:
+                self.results.insert("end", f"  • {item}\n")
+            self.results.insert("end", "\n")
+        if run.diagnostics or run.issues:
+            self.results.insert("end", "ПОЛНЫЙ ЖУРНАЛ ПРОВЕРКИ\n")
+            for issue in tuple(run.diagnostics or run.issues):
+                self.results.insert("end", f"  • [{issue.code}] {issue.message}\n")
+            self.results.insert("end", "\n")
+
+        cards = self._stage1_result_cards(run)
+        if "stage1_cards_frame" in self.__dict__:
+            for child in self.stage1_cards_frame.winfo_children():
+                child.destroy()
+            for column, card in enumerate(cards):
+                panel = ttk.LabelFrame(
+                    self.stage1_cards_frame,
+                    text=f"Вариант {card['rank']} — {card['crane_count']} кран(а)",
+                )
+                panel.grid(row=0, column=column, sticky="nsew", padx=3)
+                self.stage1_cards_frame.columnconfigure(column, weight=1)
+                configs = ", ".join(card["configurations"])
+                components = "; ".join(f"{key}={value:.3f}" for key, value in card["score_components"].items())
+                ttk.Label(
+                    panel,
+                    text=(f"{configs}\nИтог: {card['score']:.3f}\n{components}\n"
+                          f"{card['page_count']} расчётных листа\n{card['cost_note']}"),
+                    justify="left",
+                ).pack(anchor="w", padx=6, pady=4)
+                ttk.Button(
+                    panel,
+                    text=f"Принять и открыть {card['page_count']} листа",
+                    command=lambda identity=card["variant_id"]: self._accept_stage1_variant(identity),
+                ).pack(anchor="w", padx=6, pady=(0, 6))
+        for card in cards:
+            self.results.insert(
+                "end",
+                f"ВАРИАНТ {card['rank']} [{card['variant_id']}]: "
+                f"{card['crane_count']} кран(а), балл {card['score']:.3f}, "
+                f"листов {card['page_count']}. {card['explanation']}\n",
+            )
+
+    def _stage1_accept_paths(self, variant_id: str) -> tuple[Path, Path]:
+        project = self._stage1_run.current_project
+        folder = create_project_folder(self.project_root, project)
+        report = folder / "reports" / f"Расчётные_листы_{variant_id[:12]}.pdf"
+        return report, folder
+
+    @staticmethod
+    def _open_stage1_report(path: Path) -> None:
+        open_local_path(path)
+
+    def _accept_stage1_variant(self, variant_id: str) -> None:
+        if self._stage1_run is None:
+            raise ValueError("Сначала выполните расчёт этапа 1")
+        codes = tuple(self._stage1_run.warning_codes.get(variant_id, ()))
+        acknowledgement = None
+        if codes:
+            user = simpledialog.askstring("Подтверждение предупреждений", "Пользователь:", parent=self)
+            comment = simpledialog.askstring(
+                "Подтверждение предупреждений",
+                "Комментарий по принятым условиям:\n" + "\n".join(codes),
+                parent=self,
+            )
+            if user is None or comment is None:
+                return
+            acknowledgement = WarningAcknowledgement(user, comment, codes)
+        report_path, project_dir = self._stage1_accept_paths(variant_id)
+        try:
+            accept_stage1_variant(
+                self._stage1_run, variant_id, report_path, project_dir,
+                warning_ack=acknowledgement,
+            )
+        except (ValueError, OSError) as exc:
+            if "tk" in self.__dict__:
+                messagebox.showerror("Вариант не принят", str(exc))
+                return
+            raise
+        self._stage1_project_dir = project_dir
+        self._refresh_stage2_gate()
+        self.status.set("Вариант этапа 1 принят. Этап 2 разблокирован.")
+        if "tk" in self.__dict__:
+            self._open_stage1_report(report_path)
+
+    def _set_stage2_gate(self, gate) -> None:
+        self.stage2_gate_var.set(f"{gate.status} — {gate.reason}")
+        state = "normal" if gate.unlocked else "disabled"
+        self.stage2_preview_button.configure(state=state)
+        self.stage2_save_button.configure(state=state)
+
+    def _refresh_stage2_gate(self) -> None:
+        if "stage2_gate_var" not in self.__dict__:
+            return
+        if self._stage1_run is None or self._stage1_project_dir is None:
+            from .stage1_workflow import Stage2Gate
+            self._set_stage2_gate(Stage2Gate(False, "MISSING", "Примите вариант этапа 1."))
+            return
+        try:
+            project = self._project(require_geometry=False)
+            gate = stage2_gate(
+                self._stage1_project_dir,
+                project,
+                self._stage1_run.settings,
+                self._stage1_run.catalog_digest,
+                self._stage1_run.algorithm_version,
+            )
+        except (ValueError, OSError) as exc:
+            from .stage1_workflow import Stage2Gate
+            gate = Stage2Gate(False, "CORRUPT", f"Не удалось проверить пакет: {exc}")
+        self._set_stage2_gate(gate)
+
+    def _recalculation_excluded_variables(self) -> tuple[tk.Variable, ...]:
+        return (
+            self.status, self.release_variant_var, self.report_selection_var,
+            self.report_path_var, self.calculation_state_var, self.release_status_var,
+            self.stage1_progress_var, self.stage2_gate_var,
+        )
+
     def _configure_recalculation(self) -> None:
         self._calculation_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="crane-plan-calculation")
         self.recalculation=RecalculationCoordinator(
@@ -2028,10 +2361,7 @@ class CranePlanApp(tk.Tk):
             on_state=self._show_calculation_state,
             on_result=self._apply_automatic_calculation,
         )
-        excluded={
-            id(self.status),id(self.release_variant_var),id(self.report_selection_var),
-            id(self.report_path_var),id(self.calculation_state_var),id(self.release_status_var),
-        }
+        excluded={id(value) for value in self._recalculation_excluded_variables()}
         self._recalculation_traces=[]
         seen=set()
         for value in self.__dict__.values():
@@ -2044,6 +2374,8 @@ class CranePlanApp(tk.Tk):
         self._invalidate_release()
         if "recalculation" in self.__dict__:
             self.recalculation.mark_changed()
+        if "stage2_gate_var" in self.__dict__:
+            self.after_idle(self._refresh_stage2_gate)
 
     def _show_calculation_state(self,state: CalculationState) -> None:
         labels={
