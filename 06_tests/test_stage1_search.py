@@ -12,6 +12,7 @@ from crane_plan.models import CraneConfiguration, Load, Placement, ProjectInput,
 from crane_plan.optimizer import optimize
 from crane_plan.stage1_search import SearchStatus, search_candidates
 import crane_plan.stage1_search as search_module
+import crane_plan.optimizer as optimizer_module
 
 
 SOURCE = SourceLocator(SourceKind.PASSPORT, "TEST-PASSPORT", "p. 1", sha256="a" * 64)
@@ -180,6 +181,43 @@ def test_real_optimizer_reports_active_progress_and_honours_cancel_before_return
     assert events
     assert events[0].phase == "global-placement"
     assert events[0].checked > 0
+
+
+def test_cancelled_search_does_not_run_exhaustive_no_solution_diagnostics(monkeypatch):
+    monkeypatch.setattr(
+        optimizer_module, "diagnose_no_solution",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("diagnostics ran after cancellation")),
+    )
+    events = []
+    result = search_candidates(
+        project(), bundle(), CalculationSettings(grid_step_m=2.0),
+        progress=events.append, cancelled=lambda: bool(events),
+    )
+    assert result.status is SearchStatus.CANCELLED
+
+
+def test_timed_out_search_does_not_run_exhaustive_no_solution_diagnostics(monkeypatch):
+    monkeypatch.setattr(
+        optimizer_module, "diagnose_no_solution",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("diagnostics ran after timeout")),
+    )
+    ticks = iter((0.0, 0.0, 2.0, 2.0, 2.0, 2.0))
+    monkeypatch.setattr(search_module, "monotonic", lambda: next(ticks, 2.0))
+    result = search_candidates(project(), bundle(), CalculationSettings(grid_step_m=2.0, time_limit_s=1.0))
+    assert result.status is SearchStatus.TIME_LIMITED
+
+
+def test_exhausted_search_still_runs_no_solution_diagnostics(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        optimizer_module, "diagnose_no_solution",
+        lambda *args, **kwargs: calls.append(True) or ["ordinary diagnostic"],
+    )
+    impossible = replace(bundle().optimizer[0], jib_length_m=1, capacity_curve=((0, 6000), (1, 3000)))
+    result = optimize(project(), [impossible], max_variants=3, step_m=5)
+    assert calls == [True]
+    assert result[0].status == "BLOCKED"
+    assert result[0].reasons == ["ordinary diagnostic"]
 
 
 @pytest.mark.parametrize("mode, expected", [("cancel", SearchStatus.CANCELLED), ("timeout", SearchStatus.TIME_LIMITED)])

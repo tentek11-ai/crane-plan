@@ -780,11 +780,18 @@ def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration
 def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_variants: int = 3, step_m: float = 2.0,
              *, candidate_points=None, passport_dimensions=None, checkpoint=None, progress=None) -> list[ScenarioResult]:
     evaluated = 0
+    interrupted = False
     def notify(phase: str) -> None:
         nonlocal evaluated
         evaluated += 1
         if progress is not None:
             progress(phase, evaluated)
+    def is_stopped() -> bool:
+        nonlocal interrupted
+        if checkpoint is not None and checkpoint():
+            interrupted = True
+            return True
+        return False
     geometry_issues=validate_polygon(project.site.boundary,"Граница площадки")+validate_polygon(project.site.building,"Контур здания")
     for zone in project.site.restricted_zones: geometry_issues+=validate_zone(zone)
     if geometry_issues:
@@ -815,7 +822,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
     ec_b_configs=[config for config in configs if "EC-B" in config.model]
     if ec_b_configs:
         configs=ec_b_configs
-    candidates = _candidate_placements(project, configs, step_m, candidate_points, passport_dimensions, checkpoint,
+    candidates = _candidate_placements(project, configs, step_m, candidate_points, passport_dimensions, is_stopped,
                                        lambda: notify("placement"))
     candidate_models={placement.crane_id for placement,_,_,_ in candidates}
     all_points = set(range(len(project.work_points)))
@@ -827,7 +834,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
     route_diagnostics: list[RouteFailure] = []
 
     for placement, warnings, contour_covered, logistics_covered in _compress_candidates(candidates):
-        if checkpoint is not None and checkpoint():
+        if is_stopped():
             break
         if set(placement.assigned_work_points) == all_points and contour_covered == all_contour and _logistics_reach_sufficient(logistics_covered, project):
             configuration = configs_by_id[placement.crane_id]
@@ -880,7 +887,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         pair_limit = 5_000_000
         for (a, wa, ca, la), (b, wb, cb, lb) in combinations(best_candidates, 2):
             notify("pair")
-            if checkpoint is not None and checkpoint():
+            if is_stopped():
                 break
             pair_checks += 1
             if pair_checks > pair_limit:
@@ -985,6 +992,8 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 if set(covered) == all_points and contour_covered == all_contour and _logistics_reach_sufficient(logistics_covered, project):
                     scenario.warnings.append("130 EC-B 8 также подходит в этой позиции и может быть принят как резервная 8-тонная модель")
     if not unique:
+        if interrupted:
+            return []
         if route_diagnostics:
             unique_failures = list({(item.code, item.message, item.zone_id): item for item in route_diagnostics}.values())
             return [ScenarioResult(
