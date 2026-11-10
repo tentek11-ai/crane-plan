@@ -1,0 +1,86 @@
+{
+  "fixture_schema": 1,
+  "fixture_id": "aprobation-reference-001",
+  "title": "Обезличенный апробационный случай монолитного здания",
+  "provenance": {
+    "basis": "Инженерная структура загруженного пользователем проекта-аналога по Труженникову переулку",
+    "transformation": "Контуры, координаты, числа подъёмов и идентификаторы нормализованы для воспроизводимого теста; это не копия проектного решения",
+    "excluded": [
+      "исходный PDF и его изображения",
+      "адрес объекта",
+      "заказчик, подрядчик и проектная организация",
+      "ФИО, подписи, согласования и штампы",
+      "шифры и реквизиты исходного проекта"
+    ]
+  },
+  "project": {
+    "name": "REFERENCE-ANON-001",
+    "city": "РФ",
+    "year": 2026,
+    "pit_bottom_m": -3.5,
+    "parapet_m": 61.0,
+    "floors": 20,
+    "hours_per_day": 24.0,
+    "utilization": 0.7,
+    "plan_m_per_pixel": 0.1,
+    "section_m_per_pixel": 0.1,
+    "site_boundary": [[0.0, 0.0], [96.0, 0.0], [96.0, 78.0], [0.0, 78.0]],
+    "building_contour": [[24.0, 20.0], [72.0, 20.0], [72.0, 52.0], [24.0, 52.0]],
+    "unloading_zone": [[5.0, 8.0], [18.0, 8.0], [18.0, 20.0], [5.0, 20.0]],
+    "section_building_contour": [[0.0, -3.5], [0.0, 61.0], [48.0, 61.0], [48.0, -3.5]],
+    "tie_ins_possible": true,
+    "tie_length_m": 12.0,
+    "tie_angle_deg": 60.0,
+    "loads": [
+      {
+        "id": "LOAD-CONCRETE-BUCKET",
+        "name": "Бадья с бетонной смесью",
+        "load_kg": 2800.0,
+        "rigging_kg": 150.0,
+        "dimensions_m": [2.2, 1.8, 2.4],
+        "lifts": 180,
+        "rigging_height_m": 1.5
+      },
+      {
+        "id": "LOAD-FORMWORK-PANEL",
+        "name": "Пакет щитов опалубки",
+        "load_kg": 1200.0,
+        "rigging_kg": 100.0,
+        "dimensions_m": [3.3, 1.2, 1.5],
+        "lifts": 120,
+        "rigging_height_m": 1.5
+      },
+      {
+        "id": "LOAD-AAC-PALLET",
+        "name": "Поддон газобетонных блоков",
+        "load_kg": 1100.0,
+        "rigging_kg": 80.0,
+        "dimensions_m": [1.2, 1.0, 1.6],
+        "lifts": 90,
+        "rigging_height_m": 1.5
+      }
+    ],
+    "work_points": [
+      {"id": "WP-ROOF-A", "point_m": [30.0, 27.0], "level_m": 61.0, "critical_load_indices": [0, 1]},
+      {"id": "WP-ROOF-B", "point_m": [66.0, 45.0], "level_m": 61.0, "critical_load_indices": [0, 2]},
+      {"id": "WP-FACADE", "point_m": [48.0, 20.0], "level_m": 54.0, "critical_load_indices": [2]}
+    ]
+  },
+  "expected": {
+    "active_operation_count": 5,
+    "deterministic": true,
+    "allowed_crane_counts": [1, 2],
+    "accepted_report_pages": [2, 3],
+    "comparison_fields": [
+      "crane_count",
+      "configuration_id",
+      "axis_coordinates_m",
+      "jib_length_m",
+      "accepted_height_m",
+      "tie_levels_m",
+      "duration_days",
+      "technical_reserve",
+      "route_restrictions"
+    ]
+  }
+}
