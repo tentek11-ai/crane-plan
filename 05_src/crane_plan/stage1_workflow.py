@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
+import hashlib
 from pathlib import Path
 import shutil
 from types import MappingProxyType
@@ -21,7 +22,13 @@ from .calculation_models import (
     SearchProgress,
     Stage1Issue,
 )
-from .calculation_package import build_calculation_package, canonical_input_snapshot, package_status
+from .calculation_package import (
+    build_calculation_package,
+    canonical_input_snapshot,
+    canonical_ranked_variant_snapshot,
+    package_status,
+    ranked_variant_fingerprint,
+)
 from .engine.service import ENGINE_VERSION
 from .engine.verification import VerificationCheck
 from .models import ProjectInput
@@ -58,6 +65,9 @@ class CalculationRun:
     variants: tuple[RankedVariant, ...]
     protocols: Mapping[str, tuple[VerificationCheck, ...]]
     warning_codes: Mapping[str, tuple[str, ...]]
+    variant_snapshots: Mapping[str, bytes]
+    variant_fingerprints: Mapping[str, str]
+    diagnostics: tuple[Stage1Issue, ...]
     no_result_reason: str
     metadata: Stage1ReportMetadata | None
 
@@ -97,11 +107,19 @@ def _verification_checks(project, candidate, catalog) -> tuple[VerificationCheck
     return tuple(report.checks) if report is not None else ()
 
 
-def _warning_codes(checks: tuple[VerificationCheck, ...]) -> tuple[str, ...]:
-    return tuple(sorted({
+def _warning_codes(candidate, checks: tuple[VerificationCheck, ...]) -> tuple[str, ...]:
+    codes = {
         check.code for check in checks
         if check.passed and (check.conditional or check.review_required)
-    }))
+    }
+    normalized_warnings = [" ".join(str(warning).split()) for warning in candidate.warnings]
+    for normalized in normalized_warnings:
+        if normalized:
+            digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16].upper()
+            codes.add(f"CANDIDATE_WARNING_{digest}")
+    if candidate.status == "PASS_WITH_CONDITIONS" and not any(normalized_warnings):
+        codes.add("CANDIDATE_PASS_WITH_CONDITIONS")
+    return tuple(sorted(codes))
 
 
 def _no_result_reason(search: SearchOutcome | None, count: int, issue_count: int = 0) -> str:
@@ -137,6 +155,7 @@ def run_stage1(
             frozen_project, project, settings, catalog.digest, catalog_version, ALGORITHM_VERSION,
             {}, issues, _issue_summary(issues), None, (), (),
             MappingProxyType({}), MappingProxyType({}),
+            MappingProxyType({}), MappingProxyType({}), (),
             _no_result_reason(None, 0, len(issues)), None,
         )
 
@@ -151,7 +170,18 @@ def run_stage1(
     for item in ranked:
         protocols[item.candidate_id] = _verification_checks(frozen_project, item.candidate, catalog)
     variants = select_diverse(ranked, limit=3, min_axis_shift_m=5.0, require_two_crane=True)
-    warnings = {item.candidate_id: _warning_codes(protocols.get(item.candidate_id, ())) for item in variants}
+    warnings = {
+        item.candidate_id: _warning_codes(item.candidate, protocols.get(item.candidate_id, ()))
+        for item in variants
+    }
+    snapshots = {
+        item.candidate_id: canonical_ranked_variant_snapshot(item)
+        for item in variants
+    }
+    fingerprints = {
+        item.candidate_id: ranked_variant_fingerprint(item)
+        for item in variants
+    }
     metadata = Stage1ReportMetadata.from_search_outcome(
         outcome,
         catalog_digest=catalog.digest,
@@ -159,11 +189,15 @@ def run_stage1(
         algorithm_version=ALGORITHM_VERSION,
     )
     result_explanation = _no_result_reason(outcome, len(variants))
-    result_summary = (result_explanation,) if not variants and result_explanation else ()
+    diagnostics = tuple(outcome.issues)
+    result_summary = _issue_summary(diagnostics) if not variants and diagnostics else (
+        (result_explanation,) if not variants and result_explanation else ()
+    )
     return CalculationRun(
         frozen_project, project, settings, catalog.digest, catalog_version, ALGORITHM_VERSION,
         snapshot, (), result_summary, outcome, ranked, variants,
         MappingProxyType(protocols), MappingProxyType(warnings),
+        MappingProxyType(snapshots), MappingProxyType(fingerprints), diagnostics,
         result_explanation, metadata,
     )
 
@@ -233,6 +267,48 @@ def _validate_acknowledgement(
     }
 
 
+def _safe_report_target(report_path: Path, project_dir: Path) -> Path:
+    target = Path(report_path)
+    calculation_root = (Path(project_dir) / "calculation").resolve(strict=False)
+    resolved = target.resolve(strict=False)
+    if resolved == calculation_root or resolved.is_relative_to(calculation_root):
+        raise ValueError("report_path cannot target the protected calculation store")
+    return target
+
+
+def _publish_report(staged_report: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    try:
+        shutil.copy2(staged_report, temporary)
+        temporary.replace(target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _publish_calculation_tree(staged_project: Path, project_dir: Path):
+    staged = staged_project / "calculation"
+    destination = project_dir / "calculation"
+    backup = project_dir / f".calculation-backup-{uuid4().hex}"
+    had_previous = destination.exists()
+    if had_previous:
+        destination.replace(backup)
+    try:
+        staged.replace(destination)
+        result = load_project_calculation_package(project_dir)
+    except Exception:
+        if destination.exists():
+            shutil.rmtree(destination, ignore_errors=True)
+        if backup.exists():
+            backup.replace(destination)
+        raise
+    else:
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        return result
+
+
 def accept_stage1_variant(
     run: CalculationRun,
     variant_id: str,
@@ -246,6 +322,15 @@ def accept_stage1_variant(
     if len(matches) != 1:
         raise ValueError("Выбранный вариант отсутствует в текущем расчёте")
     selected = matches[0]
+    expected_snapshot = run.variant_snapshots.get(variant_id)
+    expected_fingerprint = run.variant_fingerprints.get(variant_id)
+    if (
+        expected_snapshot is None
+        or expected_fingerprint is None
+        or canonical_ranked_variant_snapshot(selected) != expected_snapshot
+        or ranked_variant_fingerprint(selected) != expected_fingerprint
+    ):
+        raise ValueError("Выбранный вариант изменён после расчёта")
     if not selected.candidate.stage1_release_verified:
         raise ValueError("Вариант не прошёл независимую проверку")
     checks = tuple(run.protocols.get(variant_id, ()))
@@ -262,25 +347,42 @@ def accept_stage1_variant(
         raise ValueError("Метаданные расчётного запуска отсутствуют")
 
     project_dir = Path(project_dir)
-    report_path = Path(report_path)
+    report_path = _safe_report_target(Path(report_path), project_dir)
     project_dir.mkdir(parents=True, exist_ok=True)
-    staging = project_dir / "calculation" / f".stage1-{uuid4().hex}"
+    transaction = project_dir / f".stage1-{uuid4().hex}"
+    staged_project = transaction / "project"
     try:
+        transaction.mkdir(parents=False, exist_ok=False)
+        calculation_root = project_dir / "calculation"
+        if calculation_root.exists():
+            shutil.copytree(calculation_root, staged_project / "calculation")
+        else:
+            staged_project.mkdir(parents=True)
+        staged_report = transaction / "full-report.pdf"
         generated = generate_stage1_report(
-            report_path, run.project, selected, checks, metadata=run.metadata,
+            staged_report, run.project, selected, checks, metadata=run.metadata,
         )
+        generated_path = Path(generated)
+        if (
+            generated_path.is_symlink()
+            or not staged_report.is_file()
+            or generated_path.resolve(strict=False) != staged_report.resolve(strict=False)
+        ):
+            raise ValueError("Report renderer escaped the Stage 1 transaction")
         expected_pages = 3 if len(selected.candidate.placements) == 2 else 2
-        sheet_files = _split_report(Path(generated), staging, expected_pages)
+        sheet_files = _split_report(staged_report, transaction / "sheets", expected_pages)
         package = build_calculation_package(
             run.input_snapshot, run.variants, variant_id,
             tuple(_check_snapshot(check) for check in checks),
             sheet_files, run.algorithm_version,
         )
         package = replace(package, envelope=envelope)
-        save_project_calculation_package(project_dir, package)
-        return load_project_calculation_package(project_dir)
+        save_project_calculation_package(staged_project, package)
+        load_project_calculation_package(staged_project)
+        _publish_report(staged_report, report_path)
+        return _publish_calculation_tree(staged_project, project_dir)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(transaction, ignore_errors=True)
 
 
 def stage2_gate(

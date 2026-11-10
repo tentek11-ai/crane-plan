@@ -6,7 +6,7 @@ from math import isfinite
 import re
 from time import monotonic
 
-from .calculation_models import CatalogBundle, CalculationSettings, SearchOutcome, SearchProgress, SearchStatus
+from .calculation_models import CatalogBundle, CalculationSettings, SearchOutcome, SearchProgress, SearchStatus, Stage1Issue
 from .engine.domain import LiftEndpoint, SourceKind, SourceLocator
 from .engine.integration import IntegrationStatus, ScenarioVerificationV21, verify_scenario_v21
 from .engine.operations import OperationRequest
@@ -71,6 +71,31 @@ def _local_points(candidates: Sequence[ScenarioResult], grid_step: float, local_
     return tuple(sorted(points))
 
 
+def _diagnostic_code(message: str) -> str:
+    normalized = message.casefold()
+    categories = (
+        ("SEARCH_REACH", ("reach", "jib", "вылет", "стрел")),
+        ("SEARCH_CAPACITY", ("capacity", "грузопод", "масса", "weight")),
+        ("SEARCH_HEIGHT", ("height", "высот")),
+        ("SEARCH_ROUTE", ("route", "маршрут", "пронос")),
+        ("SEARCH_GEOMETRY", ("geometry", "геометр", "boundary", "границ", "контур")),
+        ("SEARCH_ASSIGNMENT", ("assignment", "назначен", "распредел")),
+    )
+    for code, tokens in categories:
+        if any(token in normalized for token in tokens):
+            return code
+    return "SEARCH_REJECTED"
+
+
+def _candidate_diagnostics(candidate: ScenarioResult, object_ref: str, extra=()) -> tuple[Stage1Issue, ...]:
+    messages = [str(value) for value in candidate.reasons if str(value).strip()]
+    messages.extend(str(item.message) for item in candidate.route_failures if str(item.message).strip())
+    messages.extend(str(value) for value in extra if str(value).strip())
+    if not messages:
+        messages.append(f"Candidate rejected with status {candidate.status}")
+    return tuple(Stage1Issue(_diagnostic_code(message), message, object_ref) for message in messages)
+
+
 def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: CalculationSettings,
                       *, progress: Callable[[SearchProgress], None] | None = None,
                       cancelled: Callable[[], bool] | None = None) -> SearchOutcome:
@@ -84,6 +109,7 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
     start = monotonic()
     checked = 0
     accepted: dict[tuple, ScenarioResult] = {}
+    diagnostics: list[Stage1Issue] = []
     search_project = replace(project, priority=settings.priority)
     operations = expand_stage1_operations(search_project)
     passport_dimensions = {
@@ -119,14 +145,22 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
                 emit(stopped.value.lower(), current)
                 return stopped
             checked += 1
+            object_ref = f"candidate[{checked}]"
             if candidate.status not in {"PASS", "PASS_WITH_CONDITIONS"}:
+                diagnostics.extend(_candidate_diagnostics(candidate, object_ref))
                 emit(phase, current)
                 continue
             if not _passport_jibs_match(candidate, catalog, settings.jib_step_m):
+                diagnostics.append(Stage1Issue(
+                    "SEARCH_GEOMETRY", "Jib length is outside the verified passport series", object_ref,
+                ))
                 emit(phase, current)
                 continue
             candidate = _with_fixed_assignments(search_project, candidate, settings.fixed_assignments)
             if candidate is None:
+                diagnostics.append(Stage1Issue(
+                    "SEARCH_ASSIGNMENT", "Fixed operation assignment is not feasible", object_ref,
+                ))
                 emit(phase, current)
                 continue
             candidate = recalculate_operation_metrics(
@@ -136,6 +170,10 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
             if verification.release_allowed:
                 candidate = replace(candidate, stage1_release_verified=True)
                 accepted.setdefault(_candidate_key(candidate), candidate)
+            else:
+                diagnostics.extend(_candidate_diagnostics(
+                    candidate, object_ref, getattr(verification, "messages", ()),
+                ))
             emit(phase, current)
         return None
 
@@ -152,7 +190,10 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
     )
     stopped = consume(global_batch, "global")
     if stopped is not None:
-        return SearchOutcome(stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed())
+        return SearchOutcome(
+            stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed(),
+            tuple(dict.fromkeys(diagnostics)),
+        )
 
     points = _local_points(tuple(accepted.values()), settings.grid_step_m, settings.local_step_m)
     if points:
@@ -169,11 +210,17 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
         )
         stopped = consume(local_batch, "local")
         if stopped is not None:
-            return SearchOutcome(stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed())
+            return SearchOutcome(
+                stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed(),
+                tuple(dict.fromkeys(diagnostics)),
+            )
     current = elapsed()
     status = SearchStatus.COMPLETE if accepted else SearchStatus.NO_FEASIBLE
     emit("complete", current)
-    return SearchOutcome(status, tuple(sorted(accepted.values(), key=_candidate_key)), checked, current)
+    return SearchOutcome(
+        status, tuple(sorted(accepted.values(), key=_candidate_key)), checked, current,
+        tuple(dict.fromkeys(diagnostics)),
+    )
 
 
 def expand_stage1_operations(project: ProjectInput) -> tuple[OperationRequest, ...]:

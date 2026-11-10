@@ -20,6 +20,7 @@ from crane_plan.engine.catalog import CapacityPoint, CraneConfigurationV3
 from crane_plan.engine.domain import SourceKind, SourceLocator
 from crane_plan.engine.verification import VerificationCheck, VerificationReport, VerificationStatus
 from crane_plan.models import CraneConfiguration, Load, Placement, ProjectInput, ScenarioResult, SiteInput, WorkPoint
+from crane_plan.models import JointCranePlan, LiftRoute, RouteWaypoint
 
 
 PASSPORT = SourceLocator(SourceKind.PASSPORT, "passport-130", "p. 2", sha256="a" * 64)
@@ -61,10 +62,23 @@ def _candidate(*, warning: bool = False) -> ScenarioResult:
         jib_length_m=50.0, max_free_standing_height_m=44.4, accepted_crane_height_m=44.4,
     )
     return ScenarioResult(
-        "PASS", [placement], ["WARN-EXPERT"] if warning else [], [],
+        "PASS", [placement], [], ["WARN-EXPERT"] if warning else [],
         total_active_lifts=20, accounted_lifts=20, crane_work_hours=[10.0],
         capacity_reserve_ratio=0.2, stage1_release_verified=True,
     )
+
+
+def _evidence_candidate() -> ScenarioResult:
+    candidate = _candidate()
+    candidate.placements[0].tie_in_levels_m = [38.4]
+    candidate.routes = [LiftRoute(
+        "OP-W1-L1",
+        (RouteWaypoint(-12.0, -2.0, 35.0, "lift"), RouteWaypoint(10.0, 7.5, 35.0, "lower")),
+        35.0, (), "d" * 64,
+    )]
+    candidate.operation_assignment_slots = {"OP-W1-L1": 1}
+    candidate.joint_plan = JointCranePlan(25.0, 4.0, 4.0, 3.0, 1, 0, True, 10.0, rules=["priority K1"])
+    return candidate
 
 
 def _ranked(candidate: ScenarioResult | None = None, identity: str = "variant-a") -> RankedVariant:
@@ -176,13 +190,26 @@ def test_zero_and_short_result_sets_have_user_visible_explanation(monkeypatch):
     import crane_plan.stage1_workflow as workflow
     from crane_plan.stage1_workflow import run_stage1
 
-    outcome = SearchOutcome(SearchStatus.NO_FEASIBLE, (), 91, 3.5)
+    diagnostics = tuple(
+        Stage1Issue(code, message, f"candidate[{index}]")
+        for index, (code, message) in enumerate((
+            ("SEARCH_REACH", "insufficient reach"),
+            ("SEARCH_CAPACITY", "insufficient capacity"),
+            ("SEARCH_HEIGHT", "insufficient height"),
+            ("SEARCH_ROUTE", "unsafe route"),
+            ("SEARCH_GEOMETRY", "invalid geometry"),
+            ("SEARCH_ASSIGNMENT", "invalid assignment"),
+        ))
+    )
+    outcome = SearchOutcome(SearchStatus.NO_FEASIBLE, (), 91, 3.5, diagnostics)
     monkeypatch.setattr(workflow, "search_candidates", lambda *a, **k: outcome)
     run = run_stage1(_project(), _catalog(), CalculationSettings())
     assert not run.variants
     assert "не найден" in run.no_result_reason.lower()
     assert "91" in run.no_result_reason
-    assert run.issue_summary == (run.no_result_reason,)
+    assert run.diagnostics == diagnostics
+    assert len(run.issue_summary) == 5
+    assert any("SEARCH_REACH" in item for item in run.issue_summary)
 
     _patch_success(monkeypatch)
     monkeypatch.setattr(workflow, "select_diverse", lambda ranked, **kwargs: tuple(ranked[:1]))
@@ -221,7 +248,7 @@ def test_acceptance_rejects_foreign_or_unverified_variant(monkeypatch, tmp_path)
         accept_stage1_variant(run, "foreign", tmp_path / "report.pdf", tmp_path)
 
     rejected = replace(run.variants[0], candidate=replace(run.variants[0].candidate, stage1_release_verified=False))
-    with pytest.raises(ValueError, match="провер"):
+    with pytest.raises(ValueError, match="измен|провер"):
         accept_stage1_variant(replace(run, variants=(rejected,)), rejected.candidate_id, tmp_path / "report.pdf", tmp_path)
 
     run.project.work_points[0].x += 1.0
@@ -259,10 +286,13 @@ def test_critical_failure_cannot_be_overridden_and_warning_ack_is_exact(monkeypa
     warning_checks = _checks(warning=True)
     _patch_success(monkeypatch, candidates=(_candidate(warning=True),), checks=warning_checks)
     run = run_stage1(_project(), _catalog(), CalculationSettings())
+    exact_codes = run.warning_codes[run.variants[0].candidate_id]
+    assert "WARN-EXPERT" in exact_codes
+    assert any(code.startswith("CANDIDATE_WARNING_") for code in exact_codes)
     for ack in (
         None,
-        WarningAcknowledgement("", "accepted", ("WARN-EXPERT",)),
-        WarningAcknowledgement("Engineer", "", ("WARN-EXPERT",)),
+        WarningAcknowledgement("", "accepted", exact_codes),
+        WarningAcknowledgement("Engineer", "", exact_codes),
         WarningAcknowledgement("Engineer", "accepted", ("OTHER",)),
     ):
         with pytest.raises(ValueError, match="предупреж"):
@@ -276,11 +306,13 @@ def test_acceptance_persists_ack_report_hashes_and_unlocks_only_current(monkeypa
     _patch_success(monkeypatch, status=SearchStatus.TIME_LIMITED, candidates=(_candidate(warning=True),), checks=_checks(warning=True))
     run = run_stage1(_project(), _catalog(), CalculationSettings())
     monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
-    ack = WarningAcknowledgement("Engineer", "checked route", ("WARN-EXPERT",))
+    warning_codes = run.warning_codes[run.variants[0].candidate_id]
+    ack = WarningAcknowledgement("Engineer", "checked route", warning_codes)
     package = accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "report.pdf", tmp_path, ack)
 
     assert package.envelope["warning_user"] == "Engineer"
     assert package.envelope["warning_comment"] == "checked route"
+    assert package.envelope["warning_codes"] == ",".join(warning_codes)
     assert package.sheets and all(sheet.sha256 and sheet.size_bytes > 0 for sheet in package.sheets)
     assert _fake_report.metadata.search_status is SearchStatus.TIME_LIMITED
     assert _fake_report.metadata.catalog_digest == run.catalog_digest
@@ -329,3 +361,169 @@ def test_two_crane_acceptance_requires_joint_work_sheet(monkeypatch, tmp_path):
 
     with pytest.raises(ValueError, match="три листа"):
         accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "pair.pdf", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ("x", "y", "jib", "height_tie", "route", "assignment", "joint_plan", "warnings", "status", "metrics"),
+)
+def test_acceptance_rejects_any_mutation_of_displayed_candidate(monkeypatch, tmp_path, mutation):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    _patch_success(monkeypatch, candidates=(_evidence_candidate(),))
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    selected = run.variants[0].candidate
+    if mutation == "x":
+        selected.placements[0].x += 0.25
+    elif mutation == "y":
+        selected.placements[0].y += 0.25
+    elif mutation == "jib":
+        selected.placements[0].jib_length_m -= 5.0
+    elif mutation == "height_tie":
+        selected.placements[0].accepted_crane_height_m += 5.0
+        selected.placements[0].tie_in_levels_m.append(43.4)
+    elif mutation == "route":
+        selected.routes[0] = replace(selected.routes[0], transport_hook_height_m=36.0)
+    elif mutation == "assignment":
+        selected.operation_assignment_slots["OP-W1-L1"] = 2
+    elif mutation == "joint_plan":
+        selected.joint_plan.rules.append("mutated")
+    elif mutation == "warnings":
+        selected.warnings.append("new condition")
+    elif mutation == "status":
+        selected.status = "PASS_WITH_CONDITIONS"
+    elif mutation == "metrics":
+        run.variants[0].metrics.raw["duration_days"] += 1.0
+
+    monkeypatch.setattr(
+        workflow, "generate_stage1_report",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("report must not start")),
+    )
+    with pytest.raises(ValueError, match="вариант.*измен",):
+        accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / f"{mutation}.pdf", tmp_path)
+
+
+def test_pass_with_conditions_without_warning_text_requires_status_ack(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import WarningAcknowledgement, accept_stage1_variant, run_stage1
+
+    conditional = replace(_candidate(), status="PASS_WITH_CONDITIONS", warnings=[])
+    _patch_success(monkeypatch, candidates=(conditional,))
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    codes = run.warning_codes[run.variants[0].candidate_id]
+    assert codes == ("CANDIDATE_PASS_WITH_CONDITIONS",)
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    with pytest.raises(ValueError, match="предупреж"):
+        accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "conditional.pdf", tmp_path)
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "conditional.pdf", tmp_path,
+        WarningAcknowledgement("Engineer", "condition reviewed", codes),
+    )
+    assert package.envelope["warning_codes"] == "CANDIDATE_PASS_WITH_CONDITIONS"
+
+
+def test_pass_with_conditions_with_blank_warning_requires_status_ack(monkeypatch):
+    from crane_plan.stage1_workflow import run_stage1
+
+    conditional = replace(_candidate(), status="PASS_WITH_CONDITIONS", warnings=["   "])
+    _patch_success(monkeypatch, candidates=(conditional,))
+
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+
+    assert run.warning_codes[run.variants[0].candidate_id] == ("CANDIDATE_PASS_WITH_CONDITIONS",)
+
+
+def _calculation_tree_bytes(project_dir: Path) -> dict[str, bytes]:
+    root = project_dir / "calculation"
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*") if path.is_file()
+    }
+
+
+def test_report_path_cannot_target_existing_accepted_artifact(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1, stage2_gate
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    package = accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "safe.pdf", tmp_path)
+    before = _calculation_tree_bytes(tmp_path)
+    artifact = Path(package.sheets[0].path)
+    monkeypatch.setattr(
+        workflow, "generate_stage1_report",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must reject before render")),
+    )
+
+    with pytest.raises(ValueError, match="calculation"):
+        accept_stage1_variant(run, run.variants[0].candidate_id, artifact, tmp_path)
+
+    assert _calculation_tree_bytes(tmp_path) == before
+    assert stage2_gate(tmp_path, _project(), CalculationSettings(), "c" * 64, run.algorithm_version).unlocked
+
+
+def test_report_path_traversal_and_symlink_cannot_reach_calculation_store(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    package = accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "safe.pdf", tmp_path)
+    artifact = Path(package.sheets[0].path)
+    traversal = tmp_path / "calculation" / ".." / "calculation" / artifact.name
+    with pytest.raises(ValueError, match="calculation"):
+        accept_stage1_variant(run, run.variants[0].candidate_id, traversal, tmp_path)
+
+    alias = tmp_path / "calculation-link"
+    try:
+        alias.symlink_to(tmp_path / "calculation", target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks require Windows developer mode or elevation")
+    with pytest.raises(ValueError, match="calculation"):
+        accept_stage1_variant(run, run.variants[0].candidate_id, alias / artifact.name, tmp_path)
+
+
+def test_renderer_cannot_redirect_transaction_to_external_pdf(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1, stage2_gate
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "first.pdf", tmp_path)
+    before = _calculation_tree_bytes(tmp_path)
+    external = tmp_path / "external.pdf"
+    _fake_report(external, metadata=run.metadata)
+    monkeypatch.setattr(workflow, "generate_stage1_report", lambda *a, **k: external)
+
+    with pytest.raises(ValueError, match="transaction"):
+        accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "second.pdf", tmp_path)
+
+    assert _calculation_tree_bytes(tmp_path) == before
+    assert stage2_gate(tmp_path, _project(), CalculationSettings(), "c" * 64, run.algorithm_version).unlocked
+
+
+def test_mid_transaction_package_failure_preserves_current_tree(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1, stage2_gate
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "first.pdf", tmp_path)
+    before = _calculation_tree_bytes(tmp_path)
+    real_save = workflow.save_project_calculation_package
+
+    def save_then_fail(folder, package):
+        real_save(folder, package)
+        raise RuntimeError("simulated publish failure")
+
+    monkeypatch.setattr(workflow, "save_project_calculation_package", save_then_fail)
+    with pytest.raises(RuntimeError, match="simulated"):
+        accept_stage1_variant(run, run.variants[0].candidate_id, tmp_path / "second.pdf", tmp_path)
+
+    assert _calculation_tree_bytes(tmp_path) == before
+    assert stage2_gate(tmp_path, _project(), CalculationSettings(), "c" * 64, run.algorithm_version).unlocked

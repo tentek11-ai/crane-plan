@@ -701,6 +701,16 @@ def _ranked_snapshot(item: RankedVariant) -> dict[str, object]:
     })
 
 
+def canonical_ranked_variant_snapshot(item: RankedVariant) -> bytes:
+    """Return immutable canonical evidence for every acceptance-relevant field."""
+    return _canonical_bytes(_ranked_snapshot(item))
+
+
+def ranked_variant_fingerprint(item: RankedVariant) -> str:
+    """Return the SHA-256 identity of a complete ranked Stage 1 variant."""
+    return _sha256_bytes(canonical_ranked_variant_snapshot(item))
+
+
 def _sheet_items(sheet_files) -> list[tuple[str, Path]]:
     if isinstance(sheet_files, Mapping):
         result = [(str(role), Path(path)) for role, path in sheet_files.items()]

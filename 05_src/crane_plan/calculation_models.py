@@ -61,6 +61,7 @@ class SearchOutcome:
     candidates: tuple[ScenarioResult, ...]
     checked: int
     elapsed_s: float
+    issues: tuple[Stage1Issue, ...] = ()
 
 
 @dataclass(frozen=True)

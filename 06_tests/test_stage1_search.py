@@ -255,6 +255,30 @@ def test_exhausted_search_still_runs_no_solution_diagnostics(monkeypatch):
     assert result[0].reasons == ["ordinary diagnostic"]
 
 
+def test_search_preserves_structured_rejection_diagnostics(monkeypatch):
+    blocked = scenario(0)
+    blocked.status = "BLOCKED"
+    blocked.reasons = [
+        "required reach exceeds jib",
+        "capacity is insufficient",
+        "height is insufficient",
+        "route crosses exclusion zone",
+        "geometry is outside boundary",
+    ]
+    monkeypatch.setattr(
+        search_module, "_run_optimizer_batch",
+        lambda *args, **kwargs: [blocked],
+    )
+
+    result = search_candidates(project(), bundle(), CalculationSettings())
+
+    assert result.status is SearchStatus.NO_FEASIBLE
+    assert [issue.code for issue in result.issues] == [
+        "SEARCH_REACH", "SEARCH_CAPACITY", "SEARCH_HEIGHT", "SEARCH_ROUTE", "SEARCH_GEOMETRY",
+    ]
+    assert [issue.message for issue in result.issues] == blocked.reasons
+
+
 @pytest.mark.parametrize("mode, expected", [("cancel", SearchStatus.CANCELLED), ("timeout", SearchStatus.TIME_LIMITED)])
 def test_cancel_and_timeout_keep_only_already_verified_candidates(monkeypatch, mode, expected):
     install_batches(monkeypatch, ((scenario(0), scenario(1)), (scenario(0.75),)))
