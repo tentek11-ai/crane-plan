@@ -75,6 +75,7 @@ class WorkPointDialogTests(unittest.TestCase):
 
         self.assertEqual(len(app.work_points), 1)
         self.assertEqual(app.work_points[0].level_m, 37.5)
+        self.assertIn(values[0], app.status.get())
 
     def test_delivery_point_dialog_lists_only_active_loads_and_preserves_catalogue_index(self):
         """Catches inactive rows being selectable and saved as a delivery-point load."""
@@ -109,13 +110,21 @@ class WorkPointDialogTests(unittest.TestCase):
         self.assertEqual(app.work_points[0].load_index, 1)
 
     def test_load_tab_exposes_direct_include_and_exclude_buttons(self):
-        button_labels = {
-            child.cget("text")
+        buttons = {
+            child.cget("text"): child
             for child in descendants(self.app.tabs["4. Грузы"])
             if child.winfo_class() == "TButton"
         }
-        self.assertIn("Включить выбранные в проект", button_labels)
-        self.assertIn("Исключить выбранные из проекта", button_labels)
+        self.assertIn("Включить выбранные в проект", buttons)
+        self.assertIn("Исключить выбранные из проекта", buttons)
+        self.assertIs(
+            buttons["Включить выбранные в проект"].master,
+            buttons["Исключить выбранные из проекта"].master,
+        )
+        self.assertIsNot(
+            buttons["Включить выбранные в проект"].master,
+            buttons["Удалить выбранный груз"].master,
+        )
 
     def test_selected_loads_can_be_included_without_changing_other_columns(self):
         app = self.app
@@ -154,6 +163,22 @@ class WorkPointDialogTests(unittest.TestCase):
             [app.load_tree.item(row, "values")[7] for row in rows],
             ["нет", "нет"],
         )
+
+    def test_repeated_activation_is_a_noop_with_truthful_status(self):
+        app = self.app
+        row = app.load_tree.get_children()[0]
+        values = list(app.load_tree.item(row, "values"))
+        values[7] = "да"
+        app.load_tree.item(row, values=values)
+        before = tuple(app.load_tree.item(row, "values"))
+        app.load_tree.selection_set(row)
+
+        with patch.object(app, "_invalidate_load_confirmation") as invalidate:
+            app.set_selected_loads_active(True)
+
+        invalidate.assert_not_called()
+        self.assertEqual(tuple(app.load_tree.item(row, "values")), before)
+        self.assertIn("уже соответствует", app.status.get())
 
     def test_load_activation_without_selection_warns_and_changes_nothing(self):
         app = self.app

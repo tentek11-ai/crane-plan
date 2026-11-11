@@ -991,20 +991,23 @@ class CranePlanApp(tk.Tk):
         self.load_tree.pack(fill="both", expand=True, padx=10, pady=5)
         for load in self.loads:
             self.load_tree.insert("", "end", values=_load_editor_values(load))
-        buttons = ttk.Frame(frame); buttons.pack(fill="x", padx=10, pady=5)
+        activation_buttons = ttk.Frame(frame)
+        activation_buttons.pack(fill="x", padx=10, pady=(5, 2))
         ttk.Button(
-            buttons,
+            activation_buttons,
             text="Включить выбранные в проект",
             command=lambda: self.set_selected_loads_active(True),
         ).pack(side="left")
         ttk.Button(
-            buttons,
+            activation_buttons,
             text="Исключить выбранные из проекта",
             command=lambda: self.set_selected_loads_active(False),
         ).pack(side="left", padx=6)
-        ttk.Button(buttons, text="Редактировать выбранный", command=self.edit_load).pack(side="left")
-        ttk.Button(buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
-        ttk.Button(buttons, text="Удалить выбранный груз", command=self.delete_load).pack(side="left", padx=6)
+        edit_buttons = ttk.Frame(frame)
+        edit_buttons.pack(fill="x", padx=10, pady=(2, 5))
+        ttk.Button(edit_buttons, text="Редактировать выбранный", command=self.edit_load).pack(side="left")
+        ttk.Button(edit_buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
+        ttk.Button(edit_buttons, text="Удалить выбранный груз", command=self.delete_load).pack(side="left", padx=6)
         ttk.Checkbutton(
             frame,
             text="Массы грузов и оснастки сверены с проектными документами",
@@ -2761,11 +2764,12 @@ class CranePlanApp(tk.Tk):
                 if selected is None:
                     raise ValueError("Выберите груз")
                 load_index=selected[0]
+                load_name=selected[1].name
                 self.work_points.append(WorkPoint(world[0],world[1],level,load_index,f"Точка подачи {len(self.work_points)+1}",special_var.get()))
                 self._mark_calculation_changed()
                 x,y=canvas_point; self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup")
                 self.canvas.create_text(x+7,y-7,text=str(len(self.work_points)),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
-                dialog.destroy(); self.status.set(f"Добавлена точка подачи для груза «{loads[load_index].name}».")
+                dialog.destroy(); self.status.set(f"Добавлена точка подачи для груза «{load_name}».")
             except Exception as exc: messagebox.showerror("Ошибка точки подачи",str(exc),parent=dialog)
         ttk.Button(dialog,text="Добавить",command=apply).grid(row=3,column=0,columnspan=2,pady=8)
 
