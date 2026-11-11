@@ -8,7 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import atan2, cos, degrees, hypot, isfinite, pi, sin
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
+
+if TYPE_CHECKING:
+    from crane_plan.service_region import ServiceRegionProof
 
 from crane_plan.geometry import (
     circle_inside_polygon,
@@ -70,6 +73,27 @@ class VerificationCheck:
 class VerificationReport:
     status: VerificationStatus
     checks: tuple[VerificationCheck, ...]
+
+
+def continuous_service_region_check(proof: "ServiceRegionProof") -> VerificationCheck:
+    """Translate the Stage 1 continuous-region proof into the common protocol."""
+    reason = (
+        proof.uncovered_witnesses[0].reason
+        if proof.uncovered_witnesses
+        else "connected from unloading"
+    )
+    return VerificationCheck(
+        code="CONTINUOUS_SERVICE_REGION",
+        passed=proof.covered,
+        measured_value=reason,
+        limit="whole building area connected to unloading",
+        units="",
+        operation_id=None,
+        crane_id=None,
+        sources=(),
+        conditional=False,
+        review_required=proof.covered and proof.preliminary,
+    )
 
 
 def _circle_polygon(center, radius: float, sides: int = 48):
