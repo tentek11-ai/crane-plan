@@ -70,7 +70,7 @@ class RestrictedZoneModelTests(unittest.TestCase):
         project = models.ProjectInput(
             "Дом", "Москва", 2026, "", "", 0, 30, site, [], []
         )
-        self.assertEqual(project.schema_version, 4)
+        self.assertEqual(project.schema_version, 5)
         self.assertEqual(project.route_angle_step_deg, 1.0)
         self.assertEqual(project.route_radius_step_m, 0.5)
         self.assertEqual(project.vertical_clearance_m, 3.0)
@@ -117,7 +117,7 @@ class RestrictedZoneModelTests(unittest.TestCase):
             payload = json.loads(path.read_text(encoding="utf-8"))
             loaded = load_project(path)
 
-        self.assertEqual(payload["schema_version"], 4)
+        self.assertEqual(payload["schema_version"], 5)
         self.assertEqual(payload["site"]["restricted_zones"][0]["kind"], "HEIGHT_OBSTACLE")
         self.assertIsInstance(loaded.site.restricted_zones[0], models.RestrictedZone)
         self.assertEqual(loaded.site.restricted_zones[0].height_m, 18.0)
@@ -154,7 +154,7 @@ class RestrictedZoneModelTests(unittest.TestCase):
 
         migrated = loaded.site.restricted_zones[0]
         self.assertEqual(before, after)
-        self.assertEqual(loaded.schema_version, 4)
+        self.assertEqual(loaded.schema_version, 5)
         self.assertEqual(migrated.kind, models.RestrictedZoneKind.FULL_EXCLUSION)
         self.assertEqual(migrated.height_m, 0.0)
         self.assertFalse(migrated.verified)

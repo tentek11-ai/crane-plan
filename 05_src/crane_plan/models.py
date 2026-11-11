@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+import math
 from typing import Any
 
 from .pprk_models import PPRKReleaseConfig
@@ -26,6 +27,102 @@ class RestrictedZoneKind(str, Enum):
     LOAD_PROHIBITED = "LOAD_PROHIBITED"
     HEIGHT_OBSTACLE = "HEIGHT_OBSTACLE"
     FULL_EXCLUSION = "FULL_EXCLUSION"
+
+
+class WorkflowStage(str, Enum):
+    ARRANGEMENT = "ARRANGEMENT"
+    PPRK = "PPRK"
+
+
+class CalculationInputMode(str, Enum):
+    STANDARD_AREA = "STANDARD_AREA"
+    EXPLICIT_OPERATIONS = "EXPLICIT_OPERATIONS"
+
+
+@dataclass
+class StandardAreaLoadCase:
+    enabled: bool = True
+    load_kg: float = 1600.0
+    rigging_kg: float = 200.0
+    clearance_m: float = 2.3
+    element_height_m: float = 3.0
+    rigging_height_m: float = 1.5
+    version: str = "MONOLITHIC-1800-V1"
+
+    def __post_init__(self) -> None:
+        values = (
+            self.load_kg,
+            self.rigging_kg,
+            self.clearance_m,
+            self.element_height_m,
+            self.rigging_height_m,
+        )
+        if any(not math.isfinite(value) or value < 0 for value in values):
+            raise ValueError(
+                "Параметры стандартного расчётного случая должны быть "
+                "конечными неотрицательными числами"
+            )
+
+    @property
+    def total_kg(self) -> float:
+        return self.load_kg + self.rigging_kg
+
+    @property
+    def hook_allowance_m(self) -> float:
+        return self.clearance_m + self.element_height_m + self.rigging_height_m
+
+
+@dataclass(frozen=True)
+class AreaCoverageRequirement:
+    id: str
+    polygon: tuple[Point, ...]
+    level_m: float
+    total_kg: float
+    source_version: str
+
+    def __post_init__(self) -> None:
+        normalized = tuple((float(x), float(y)) for x, y in self.polygon)
+        if len(normalized) > 1 and normalized[0] == normalized[-1]:
+            normalized = normalized[:-1]
+        object.__setattr__(self, "polygon", normalized)
+        if len(normalized) < 3 or len(set(normalized)) < 3:
+            raise ValueError("Контур покрытия должен содержать не менее трёх уникальных точек")
+        if any(not math.isfinite(value) for point in normalized for value in point):
+            raise ValueError("Координаты контура покрытия должны быть конечными")
+        twice_area = sum(
+            x1 * y2 - x2 * y1
+            for (x1, y1), (x2, y2) in zip(normalized, normalized[1:] + normalized[:1])
+        )
+        if math.isclose(twice_area, 0.0, abs_tol=1e-9):
+            raise ValueError("Контур покрытия должен иметь ненулевую площадь")
+        edge_count = len(normalized)
+        for first in range(edge_count):
+            a1 = normalized[first]
+            a2 = normalized[(first + 1) % edge_count]
+            for second in range(first + 1, edge_count):
+                if second in {first, (first + 1) % edge_count}:
+                    continue
+                if first == 0 and second == edge_count - 1:
+                    continue
+                b1 = normalized[second]
+                b2 = normalized[(second + 1) % edge_count]
+                if _segments_intersect(a1, a2, b1, b2):
+                    raise ValueError("Контур покрытия не должен самопересекаться")
+        if not math.isfinite(self.level_m):
+            raise ValueError("Высотная отметка покрытия должна быть конечной")
+        if not math.isfinite(self.total_kg) or self.total_kg < 0:
+            raise ValueError("Масса расчётного случая должна быть конечной и неотрицательной")
+
+
+def _segments_intersect(a1: Point, a2: Point, b1: Point, b2: Point) -> bool:
+    def orientation(p: Point, q: Point, r: Point) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    ab1 = orientation(a1, a2, b1)
+    ab2 = orientation(a1, a2, b2)
+    ba1 = orientation(b1, b2, a1)
+    ba2 = orientation(b1, b2, a2)
+    return ab1 * ab2 <= 0.0 and ba1 * ba2 <= 0.0
 
 
 @dataclass
@@ -188,7 +285,7 @@ class ProjectInput:
     project_stage: str = "ППРк"
     checked_by: str = ""
     approved_by: str = ""
-    schema_version: int = 4
+    schema_version: int = 5
     restricted_zones_confirmed: bool = False
     loads_verified: bool = False
     route_angle_step_deg: float = 1.0
@@ -196,6 +293,16 @@ class ProjectInput:
     vertical_clearance_m: float = 3.0
     warning_acceptances: list[WarningAcceptance] = field(default_factory=list)
     pprk_release: PPRKReleaseConfig = field(default_factory=PPRKReleaseConfig)
+    workflow_stage: WorkflowStage = WorkflowStage.ARRANGEMENT
+    calculation_input_mode: CalculationInputMode = CalculationInputMode.STANDARD_AREA
+    standard_area_case: StandardAreaLoadCase = field(default_factory=StandardAreaLoadCase)
+    accepted_stage1_sha256: str = ""
+
+    def __post_init__(self) -> None:
+        self.workflow_stage = WorkflowStage(self.workflow_stage)
+        self.calculation_input_mode = CalculationInputMode(self.calculation_input_mode)
+        if not isinstance(self.standard_area_case, StandardAreaLoadCase):
+            self.standard_area_case = StandardAreaLoadCase(**self.standard_area_case)
 
     def to_dict(self) -> dict[str, Any]:
         result = _plain_value(asdict(self))

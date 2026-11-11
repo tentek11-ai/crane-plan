@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from crane_plan.app import CranePlanApp
-from crane_plan.models import Load, WorkPoint
+from crane_plan.models import CalculationInputMode, Load, WorkflowStage, WorkPoint
 from crane_plan.project_io import load_project, save_project
 
 
@@ -103,9 +103,45 @@ def test_loading_legacy_project_preserves_assignments_and_every_activity_value(
     assert restored.work_points[0].critical_load_indices == []
     assert restored.work_points[0].special_roof_load is True
     assert [load.active for load in restored.loads] == [True, False, True, False, True]
+    assert restored.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
+    assert restored.standard_area_case.enabled is False
+    assert restored.workflow_stage is WorkflowStage.ARRANGEMENT
     saved_path = save_project(tmp_path / "resaved", restored)
     resaved = json.loads(saved_path.read_text(encoding="utf-8"))
+    assert resaved["schema_version"] == 5
     assert [load["active"] for load in resaved["loads"]] == [True, False, True, False, True]
+
+
+def test_schema5_round_trip_preserves_minimal_workflow_state(tmp_path, legacy_payload):
+    legacy_payload.update(
+        {
+            "schema_version": 5,
+            "workflow_stage": "PPRK",
+            "calculation_input_mode": "STANDARD_AREA",
+            "standard_area_case": {
+                "enabled": True,
+                "load_kg": 1600.0,
+                "rigging_kg": 200.0,
+                "clearance_m": 2.3,
+                "element_height_m": 3.0,
+                "rigging_height_m": 1.5,
+                "version": "MONOLITHIC-1800-V1",
+            },
+            "accepted_stage1_sha256": "a" * 64,
+        }
+    )
+    source = tmp_path / "project.json"
+    source.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    restored = load_project(source)
+    saved_path = save_project(tmp_path / "resaved", restored)
+    reloaded = load_project(saved_path)
+
+    assert reloaded.workflow_stage is WorkflowStage.PPRK
+    assert reloaded.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+    assert reloaded.standard_area_case.total_kg == 1800.0
+    assert reloaded.standard_area_case.hook_allowance_m == 6.8
+    assert reloaded.accepted_stage1_sha256 == "a" * 64
 
 
 def test_critical_loads_round_trip_without_erasing_legacy_fields(tmp_path, legacy_payload):

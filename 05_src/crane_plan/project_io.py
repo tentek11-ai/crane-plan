@@ -13,12 +13,15 @@ from uuid import uuid4
 from .calculation_models import CalculationPackage
 from .calculation_package import load_calculation_package, save_calculation_package
 from .models import (
+    CalculationInputMode,
     Load,
     ProjectInput,
     RestrictedZone,
     RestrictedZoneKind,
     SiteInput,
+    StandardAreaLoadCase,
     WarningAcceptance,
+    WorkflowStage,
     WorkPoint,
 )
 from .pprk_models import PPRKReleaseConfig
@@ -51,7 +54,7 @@ def save_project(
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     payload = project.to_dict()
-    payload["schema_version"] = 4
+    payload["schema_version"] = 5
     payload["saved_at"] = datetime.now().isoformat(timespec="seconds")
     payload["scenarios"] = scenarios or []
     payload["selected_scenario_index"] = selected_scenario_index
@@ -96,7 +99,7 @@ def load_project(path: str | Path) -> ProjectInput:
         raise ValueError("project.json превышает допустимый размер 20 МБ")
     data = json.loads(source.read_text(encoding="utf-8"))
     source_schema_version = data.get("schema_version")
-    if source_schema_version not in (None, 1, 2, 3, 4):
+    if source_schema_version not in (None, 1, 2, 3, 4, 5):
         raise ValueError(f"Неподдерживаемая версия проекта: {data.get('schema_version')}")
     for key in ("site", "loads", "work_points"):
         if key not in data:
@@ -146,7 +149,22 @@ def load_project(path: str | Path) -> ProjectInput:
         point_fields = dict(item)
         point_fields.setdefault("critical_load_indices", [])
         fields["work_points"].append(WorkPoint(**point_fields))
-    fields["schema_version"] = 4
+    fields["schema_version"] = 5
+    if source_schema_version in (None, 1, 2, 3, 4):
+        fields["workflow_stage"] = WorkflowStage.ARRANGEMENT
+        fields["calculation_input_mode"] = CalculationInputMode.EXPLICIT_OPERATIONS
+        fields["standard_area_case"] = StandardAreaLoadCase(enabled=False)
+        fields["accepted_stage1_sha256"] = ""
+    else:
+        fields["workflow_stage"] = WorkflowStage(
+            data.get("workflow_stage", WorkflowStage.ARRANGEMENT)
+        )
+        fields["calculation_input_mode"] = CalculationInputMode(
+            data.get("calculation_input_mode", CalculationInputMode.STANDARD_AREA)
+        )
+        fields["standard_area_case"] = StandardAreaLoadCase(
+            **data.get("standard_area_case", {})
+        )
     fields["pprk_release"] = PPRKReleaseConfig.from_dict(data.get("pprk_release", {}))
     fields["warning_acceptances"] = [
         WarningAcceptance(**item) for item in data.get("warning_acceptances", [])
