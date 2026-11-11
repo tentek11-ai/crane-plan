@@ -5,12 +5,14 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import platform
 import sys
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
+from reportlab.pdfgen import canvas
 
 from .calculation_models import CalculationSettings, CatalogBundle, SearchStatus
 from .calculation_package import ranked_variant_fingerprint
@@ -30,6 +32,34 @@ PAYLOAD_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_PATH = PAYLOAD_ROOT / "02_processed_data/cranes/crane_configurations_v3.json"
 MANUFACTURER_PATH = PAYLOAD_ROOT / "library/cranes/brochures/Liebherr_130_EC-B_6_technical_data.pdf"
 NORMATIVE_PATH = PAYLOAD_ROOT / "library/regulations/documents/ФНП_ПС_Приказ_Ростехнадзора_461_ред_2024.pdf"
+SYNTHETIC_JOINT_DISCLAIMER = (
+    "SYNTHETIC_JOINT_ONLY",
+    "NOT FOR ENGINEERING USE",
+    "NOT MANUFACTURER-CONFIRMED",
+)
+
+
+def _mark_synthetic_joint_report(path: Path) -> None:
+    """Put an explicit, extractable non-engineering banner on every PDF page."""
+    writer = PdfWriter(clone_from=str(path))
+    for page in writer.pages:
+        width = float(page.mediabox.width)
+        height = float(page.mediabox.height)
+        overlay_bytes = BytesIO()
+        overlay = canvas.Canvas(overlay_bytes, pagesize=(width, height))
+        overlay.setFillColorRGB(1.0, 1.0, 1.0)
+        overlay.rect(0, height - 54, width, 54, fill=1, stroke=0)
+        overlay.setFillColorRGB(0.75, 0.0, 0.0)
+        overlay.setFont("Helvetica-Bold", 12)
+        for offset, line in enumerate(SYNTHETIC_JOINT_DISCLAIMER):
+            overlay.drawCentredString(width / 2, height - 16 - offset * 16, line)
+        overlay.save()
+        overlay_bytes.seek(0)
+        page.merge_page(PdfReader(overlay_bytes).pages[0])
+    marked = path.with_suffix(".marked.tmp.pdf")
+    with marked.open("wb") as stream:
+        writer.write(stream)
+    marked.replace(path)
 
 
 def _load(name: str, mass: float, lifts: int, height: float = 1.0) -> Load:
@@ -226,6 +256,7 @@ def run_headless_smoke(output: Path) -> dict:
         joint, joint_selected.candidate_id, joint_report,
         project_dir=output, current_project=joint_project, current_settings=joint_settings,
     )
+    _mark_synthetic_joint_report(joint_report)
 
     impossible_project = deepcopy(project)
     for load in impossible_project.loads:

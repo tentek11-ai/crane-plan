@@ -35,6 +35,39 @@ class PortableReleaseBuilderTests(unittest.TestCase):
                 violations.append(f"{relative}: named author field")
         self.assertEqual(violations, [])
 
+    def test_reference_payload_has_no_object_identity_address_or_source_pdf_names(self):
+        inspected = [
+            *sorted((ROOT / "02_processed_data/pprk").rglob("*")),
+            ROOT / "02_processed_data/loads/standard_monolithic_loads.json",
+            ROOT / "06_tests/fixtures/aprobation/README.md",
+        ]
+        combined = "\n".join(
+            path.read_text(encoding="utf-8") for path in inspected if path.is_file()
+        )
+        # Split literals keep the regression blocklist itself from becoming a
+        # privacy hit in first-party tracked-text scans.
+        known_object_tokens = (
+            "Нап" + "рудная", "Боб" + "руйская", "Пар" + "ковая",
+            "Слав" + "янская", "Знам" + "енский", "Люб" + "ерцы",
+            "Нова" + "торов", "Под" + "ольск", "Кун" + "цево",
+            "Нижего" + "родская",
+        )
+        violations = [token for token in known_object_tokens if token.casefold() in combined.casefold()]
+        self.assertEqual(violations, [], f"identifying object tokens remain: {violations}")
+        self.assertIsNone(re.search(r"(?i)(?:^|[; ,])(?:г\.|ул\.|д\.|вл\.|стр\.|пер\.|пл\.)\s*\w", combined))
+        self.assertIsNone(re.search(r"(?i)\b(?:москва|московская область|район|проспект|переулок)\b", combined))
+        self.assertIsNone(re.search(r"(?i)[^\s,;]+\.pdf\b", combined))
+        self.assertIsNone(re.search(r"\b\d{2}\.\d{2}-\d{2}/\d{2}\.\d{3}\.ППРк\b", combined))
+        self.assertNotIn("REFERENCE-ANON-001", combined)
+
+    def test_ci_runs_one_partitioned_suite_with_realistic_timeout(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        timeout = re.search(r"(?m)^\s*timeout-minutes:\s*(\d+)\s*$", workflow)
+        self.assertIsNotNone(timeout)
+        self.assertGreaterEqual(int(timeout.group(1)), 30)
+        self.assertIn("tools/run_partitioned_tests.py", workflow)
+        self.assertNotIn("unittest discover", workflow)
+
     def test_never_archives_library_missing_a_clip_excluded_by_copy_filter(self):
         from crane_plan.pprk_assets import validate_asset_library
         for ignored in ['__pycache__', '.pytest_cache']:

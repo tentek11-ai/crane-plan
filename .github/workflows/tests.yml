@@ -11,7 +11,7 @@ jobs:
   test:
     name: Python 3.12 / Windows
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
 
     env:
       PYTHONUTF8: "1"
@@ -37,8 +37,5 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q 05_src 06_tests
 
-      - name: Run calculation engine tests
-        run: python -m unittest discover -s 06_tests -p "test_engine_*.py" -v
-
-      - name: Run full test suite
-        run: python -m unittest discover -s 06_tests -v
+      - name: Run complete isolated test manifest
+        run: python tools/run_partitioned_tests.py --logs ci-test-partitions --timeout 900 --workers 3

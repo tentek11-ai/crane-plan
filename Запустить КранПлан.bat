@@ -1,28 +1,30 @@
 @echo off
 chcp 65001 >nul
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions DisableDelayedExpansion
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONIOENCODING=utf-8"
 set "APP_ROOT=%~dp0"
 if exist "%APP_ROOT%runtime\python.exe" goto portable
 set "PYTHONPATH=%APP_ROOT%05_src"
-if exist "%APP_ROOT%.venv\Scripts\python.exe" (
-  "%APP_ROOT%.venv\Scripts\python.exe" "%APP_ROOT%05_src\main.py" %*
-  set "CP_EXIT_CODE=!ERRORLEVEL!"
-  goto done
-)
+if exist "%APP_ROOT%.venv\Scripts\python.exe" goto local_venv
 where py >nul 2>&1
-if not errorlevel 1 (
-  py -3.12 "%APP_ROOT%05_src\main.py" %*
-  set "CP_EXIT_CODE=!ERRORLEVEL!"
-  goto done
-)
+if not errorlevel 1 goto system_py
 where python >nul 2>&1
 if errorlevel 1 (
   echo Python runtime not found. Use the portable build or install Python 3.12.
   exit /b 1
 )
 python "%APP_ROOT%05_src\main.py" %*
+set "CP_EXIT_CODE=%ERRORLEVEL%"
+goto done
+
+:system_py
+py -3.12 "%APP_ROOT%05_src\main.py" %*
+set "CP_EXIT_CODE=%ERRORLEVEL%"
+goto done
+
+:local_venv
+"%APP_ROOT%.venv\Scripts\python.exe" "%APP_ROOT%05_src\main.py" %*
 set "CP_EXIT_CODE=%ERRORLEVEL%"
 goto done
 
@@ -86,30 +88,31 @@ goto done
 :portable_short_or_junction
 set "CP_TARGET=%APP_ROOT:~0,-1%"
 for %%I in ("%APP_ROOT%.") do set "CP_SHORT=%%~sI"
-if /I not "!CP_SHORT!"=="!CP_TARGET!" if exist "!CP_SHORT!\runtime\python.exe" goto short_ready
+if /I not "%CP_SHORT%"=="%CP_TARGET%" if exist "%CP_SHORT%\runtime\python.exe" goto short_ready
 set "CP_LINK_BASE=%USERPROFILE%\.craneplan-launch"
-if not exist "!CP_LINK_BASE!\." mkdir "!CP_LINK_BASE!" >nul 2>&1
-if not exist "!CP_LINK_BASE!\." goto portable_direct
-for /L %%N in (1,1,20) do (
-  set "CP_LINK=!CP_LINK_BASE!\run-!RANDOM!-!RANDOM!"
-  if not exist "!CP_LINK!" (
-    mklink /J "!CP_LINK!" "!CP_TARGET!" >nul 2>&1
-    if not errorlevel 1 goto junction_ready
-  )
-)
+if not exist "%CP_LINK_BASE%\." mkdir "%CP_LINK_BASE%" >nul 2>&1
+if not exist "%CP_LINK_BASE%\." goto portable_direct
+for /L %%N in (1,1,20) do call :try_junction
 goto portable_direct
 
+:try_junction
+set "CP_LINK=%CP_LINK_BASE%\run-%RANDOM%-%RANDOM%"
+if exist "%CP_LINK%" exit /b 0
+mklink /J "%CP_LINK%" "%CP_TARGET%" >nul 2>&1
+if not errorlevel 1 goto junction_ready
+exit /b 0
+
 :short_ready
-set "PYTHONPATH=!CP_SHORT!\app\05_src"
-"!CP_SHORT!\runtime\python.exe" "!CP_SHORT!\app\05_src\main.py" %*
-set "CP_EXIT_CODE=!ERRORLEVEL!"
+set "PYTHONPATH=%CP_SHORT%\app\05_src"
+"%CP_SHORT%\runtime\python.exe" "%CP_SHORT%\app\05_src\main.py" %*
+set "CP_EXIT_CODE=%ERRORLEVEL%"
 goto done
 
 :junction_ready
-set "PYTHONPATH=!CP_LINK!\app\05_src"
-"!CP_LINK!\runtime\python.exe" "!CP_LINK!\app\05_src\main.py" %*
-set "CP_EXIT_CODE=!ERRORLEVEL!"
-rmdir "!CP_LINK!" >nul 2>&1
+set "PYTHONPATH=%CP_LINK%\app\05_src"
+"%CP_LINK%\runtime\python.exe" "%CP_LINK%\app\05_src\main.py" %*
+set "CP_EXIT_CODE=%ERRORLEVEL%"
+rmdir "%CP_LINK%" >nul 2>&1
 goto done
 
 :portable_direct

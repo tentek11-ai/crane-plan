@@ -33,7 +33,16 @@ def test_production_headless_smoke_uses_real_engine_and_writes_reproducible_evid
     assert result["two_crane"]["crane_count"] == 2
     assert result["two_crane"]["scenario_classification"] == "SYNTHETIC_JOINT_ONLY"
     assert result["two_crane"]["engineering_use"] is False
-    assert len(PdfReader(result["two_crane"]["report_path"]).pages) == 3
+    joint_pages = PdfReader(result["two_crane"]["report_path"]).pages
+    assert len(joint_pages) == 3
+    required_disclaimer = {
+        "SYNTHETIC_JOINT_ONLY",
+        "NOT FOR ENGINEERING USE",
+        "NOT MANUFACTURER-CONFIRMED",
+    }
+    for page_number, page in enumerate(joint_pages, start=1):
+        text = page.extract_text() or ""
+        assert required_disclaimer <= set(text.splitlines()), (page_number, text)
     assert result["impossible"]["search_status"] == "NO_FEASIBLE"
     assert result["impossible"]["diagnostic_count"] > 0
     assert result["deadline"]["search_status"] == "TIME_LIMITED"
@@ -127,11 +136,11 @@ def test_portable_launcher_forwards_arguments_and_python_exit_code():
         launcher = root / 'Запустить КранПлан.bat'
         shutil.copy2(ROOT / launcher.name, launcher)
         result_path = tmp_path / 'аргументы result.txt'
-        command = f'""{launcher}" "{result_path}" --headless-smoke "value with spaces""'
+        command = f'""{launcher}" "{result_path}" --headless-smoke "value with spaces" "literal!value""'
         result = subprocess.run(f'cmd.exe /d /s /c {command}', cwd=tmp_path,
                                 capture_output=True, timeout=30)
         assert result.returncode == 23, (result.stdout, result.stderr)
-        assert result_path.read_text(encoding='utf-8') == '--headless-smoke|value with spaces'
+        assert result_path.read_text(encoding='utf-8') == '--headless-smoke|value with spaces|literal!value'
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows BAT launcher')
