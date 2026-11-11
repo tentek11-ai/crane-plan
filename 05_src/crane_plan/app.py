@@ -61,7 +61,7 @@ from .stage1_workflow import (
 )
 
 
-APP_VERSION = "3.1.2"
+APP_VERSION = "3.1.3"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -1471,6 +1471,9 @@ class CranePlanApp(tk.Tk):
         return px*self.image_scale,py*self.image_scale
 
     def _redraw_loaded_markup(self):
+        for px,py in self.calibration_points:
+            x,y=px*self.image_scale,py*self.image_scale
+            self.canvas.create_oval(x-4,y-4,x+4,y+4,fill="#ff8800",tags="markup")
         if not self.origin_px or not self.m_per_pixel: return
         self.contour_pixels={"site":[],"building":[],"restricted":[],"unloading":[],"storage":[]}
         def draw_polygon(points,color,tag):

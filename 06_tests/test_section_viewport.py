@@ -48,6 +48,9 @@ class FakeCanvas:
     def create_image(self, *_args, **_kwargs):
         return 1
 
+    def tag_raise(self, *_args):
+        return None
+
     def delete(self, *_args):
         return None
 
@@ -197,6 +200,33 @@ class SectionViewportTests(unittest.TestCase):
         self.assertEqual(app.section_image_scale, 2.0)
         self.assertEqual(app.section_image.size, (200, 200))
         self.assertEqual(app.section_canvas.config["scrollregion"], (0, 0, 200, 200))
+
+
+class PlanViewportTests(unittest.TestCase):
+    def test_redraw_restores_plan_calibration_markers_after_canvas_is_cleared(self):
+        """Catches plan zoom/background redraws visually losing scale points."""
+        app = CranePlanApp.__new__(CranePlanApp)
+        app.canvas = FakeCanvas()
+        app.image_scale = 2.0
+        app.origin_px = (10.0, 10.0)
+        app.m_per_pixel = 0.5
+        app.calibration_points = [(10.0, 10.0), (40.0, 50.0)]
+        app.site_points = []
+        app.building_points = []
+        app.unloading_points = []
+        app.restricted_zones = []
+        app.storage_zones = []
+        app.work_points = []
+        app.scenarios = []
+        app.scenario_verifications = []
+        app.selected_release_index = None
+
+        app._redraw_loaded_markup()
+
+        self.assertEqual(
+            app.canvas.ovals,
+            [(16.0, 16.0, 24.0, 24.0), (76.0, 96.0, 84.0, 104.0)],
+        )
 
 
 if __name__ == "__main__":
