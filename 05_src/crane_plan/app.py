@@ -992,6 +992,16 @@ class CranePlanApp(tk.Tk):
         for load in self.loads:
             self.load_tree.insert("", "end", values=_load_editor_values(load))
         buttons = ttk.Frame(frame); buttons.pack(fill="x", padx=10, pady=5)
+        ttk.Button(
+            buttons,
+            text="Включить выбранные в проект",
+            command=lambda: self.set_selected_loads_active(True),
+        ).pack(side="left")
+        ttk.Button(
+            buttons,
+            text="Исключить выбранные из проекта",
+            command=lambda: self.set_selected_loads_active(False),
+        ).pack(side="left", padx=6)
         ttk.Button(buttons, text="Редактировать выбранный", command=self.edit_load).pack(side="left")
         ttk.Button(buttons, text="Добавить нестандартный груз", command=lambda: self.edit_load(new=True)).pack(side="left", padx=6)
         ttk.Button(buttons, text="Удалить выбранный груз", command=self.delete_load).pack(side="left", padx=6)
@@ -2062,6 +2072,30 @@ class CranePlanApp(tk.Tk):
             except Exception as exc: messagebox.showerror("Груз не сохранён",str(exc),parent=dialog)
         ttk.Button(dialog,text="Сохранить",command=apply).grid(row=14,column=0,columnspan=2,pady=8)
 
+    def set_selected_loads_active(self, active: bool) -> None:
+        selected = self.load_tree.selection()
+        if not selected:
+            messagebox.showwarning(
+                "Груз не выбран",
+                "Выберите в таблице один или несколько грузов.",
+            )
+            return
+        desired = "да" if active else "нет"
+        changed = 0
+        for item in selected:
+            values = list(self.load_tree.item(item, "values"))
+            if len(values) <= 7 or str(values[7]).lower() == desired:
+                continue
+            values[7] = desired
+            self.load_tree.item(item, values=values)
+            changed += 1
+        if changed:
+            self._invalidate_load_confirmation()
+            action = "Включено в проект" if active else "Исключено из проекта"
+            self.status.set(f"{action}: {changed}.")
+        else:
+            self.status.set("Состояние выбранных грузов уже соответствует команде.")
+
     def delete_load(self):
         selected=self.load_tree.selection()
         if not selected:
@@ -2694,8 +2728,8 @@ class CranePlanApp(tk.Tk):
         if not active_loads:
             messagebox.showwarning(
                 "Нет активных грузов",
-                "На вкладке «4. Грузы» включите минимум один груз в проект, "
-                "затем добавьте точку подачи.",
+                "На вкладке «4. Грузы» выберите минимум один груз и нажмите "
+                "«Включить выбранные в проект», затем добавьте точку подачи.",
             )
             return
         dialog=tk.Toplevel(self); dialog.title("Точка подачи груза"); dialog.configure(bg=UI["panel"]); dialog.transient(self); dialog.grab_set()

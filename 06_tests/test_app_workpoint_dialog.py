@@ -108,6 +108,77 @@ class WorkPointDialogTests(unittest.TestCase):
         self.assertEqual(len(app.work_points), 1)
         self.assertEqual(app.work_points[0].load_index, 1)
 
+    def test_load_tab_exposes_direct_include_and_exclude_buttons(self):
+        button_labels = {
+            child.cget("text")
+            for child in descendants(self.app.tabs["4. Грузы"])
+            if child.winfo_class() == "TButton"
+        }
+        self.assertIn("Включить выбранные в проект", button_labels)
+        self.assertIn("Исключить выбранные из проекта", button_labels)
+
+    def test_selected_loads_can_be_included_without_changing_other_columns(self):
+        app = self.app
+        rows = app.load_tree.get_children()[:2]
+        first = list(app.load_tree.item(rows[0], "values"))
+        first[7] = "да"
+        app.load_tree.item(rows[0], values=first)
+        before = {row: tuple(app.load_tree.item(row, "values")) for row in rows}
+        app.load_tree.selection_set(*rows)
+
+        with patch.object(app, "_invalidate_load_confirmation") as invalidate:
+            app.set_selected_loads_active(True)
+
+        invalidate.assert_called_once_with()
+        for row in rows:
+            after = tuple(app.load_tree.item(row, "values"))
+            self.assertEqual(after[7], "да")
+            self.assertEqual(after[:7], before[row][:7])
+            self.assertEqual(after[8:], before[row][8:])
+        self.assertIn("1", app.status.get())
+
+    def test_selected_loads_can_be_excluded_as_a_group(self):
+        app = self.app
+        rows = app.load_tree.get_children()[:2]
+        for row in rows:
+            values = list(app.load_tree.item(row, "values"))
+            values[7] = "да"
+            app.load_tree.item(row, values=values)
+        app.load_tree.selection_set(*rows)
+
+        with patch.object(app, "_invalidate_load_confirmation") as invalidate:
+            app.set_selected_loads_active(False)
+
+        invalidate.assert_called_once_with()
+        self.assertEqual(
+            [app.load_tree.item(row, "values")[7] for row in rows],
+            ["нет", "нет"],
+        )
+
+    def test_load_activation_without_selection_warns_and_changes_nothing(self):
+        app = self.app
+        app.load_tree.selection_remove(*app.load_tree.selection())
+        before = {
+            row: tuple(app.load_tree.item(row, "values"))
+            for row in app.load_tree.get_children()
+        }
+
+        with (
+            patch("crane_plan.app.messagebox.showwarning") as warning,
+            patch.object(app, "_invalidate_load_confirmation") as invalidate,
+        ):
+            app.set_selected_loads_active(True)
+
+        warning.assert_called_once()
+        invalidate.assert_not_called()
+        self.assertEqual(
+            {
+                row: tuple(app.load_tree.item(row, "values"))
+                for row in app.load_tree.get_children()
+            },
+            before,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
