@@ -87,7 +87,7 @@ git commit -m "feat: add direct load activation controls"
 
 **Interfaces:**
 - Consumes: результат Task 1 и `tools/build_portable_release.py`.
-- Produces: `CranePlan_Portable_3.1.2`, ZIP и видимую папку `C:\Users\Владимир\Documents\Codex\CranePlan_3.1.2_ГОТОВАЯ_ПРОГРАММА`.
+- Produces: `CranePlan_Portable_3.1.2`, ZIP и видимую папку `CranePlan_3.1.2_ГОТОВАЯ_ПРОГРАММА` в каталоге документов пользователя.
 
 - [ ] **Step 1: Обновить версию до 3.1.2**
 
