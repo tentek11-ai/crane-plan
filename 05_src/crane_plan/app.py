@@ -2795,7 +2795,6 @@ class CranePlanApp(tk.Tk):
         if len(self.building_points)<3 or "building" not in self.closed_contours: blockers.append("Нарисуйте и замкните контур строящегося здания.")
         if self.current_zone_points: blockers.append("Завершите или отмените незамкнутую запретную зону.")
         if self.current_storage_points: blockers.append("Завершите или отмените незамкнутую зону складирования.")
-        if not self.work_points: blockers.append("Укажите минимум одну точку подачи груза — место на здании, куда кран должен доставлять материалы.")
         blockers += validate_polygon(self.site_points,"Граница площадки") if self.site_points else []
         blockers += validate_polygon(self.building_points,"Контур здания") if self.building_points else []
         for zone in self.restricted_zones: blockers += validate_zone(zone)
@@ -2807,9 +2806,7 @@ class CranePlanApp(tk.Tk):
                 if not point_in_polygon(wp.point,self.building_points): blockers.append(f"{wp.name}: точка подачи должна находиться внутри или на контуре здания.")
         try:
             loads=self._collect_loads()
-            if not loads: blockers.append("Добавьте минимум один груз.")
-            elif not any(load.active for load in loads): blockers.append("Отметьте минимум один груз как используемый в проекте.")
-            for load in loads:
+            for load in (item for item in loads if item.active):
                 if not load.name.strip() or load.load_kg<=0 or load.rigging_kg<0 or min(load.length_m,load.width_m,load.height_m)<=0 or load.lifts<=0:
                     blockers.append(f"Исправьте параметры груза «{load.name or 'без названия'}»: масса, габариты и количество подъёмов должны быть положительными.")
             for wp in self.work_points:
@@ -2827,7 +2824,7 @@ class CranePlanApp(tk.Tk):
                 if wp.level_m>height+.5 and not wp.special_roof_load: blockers.append(f"{wp.name}: отметка {wp.level_m:g} м выше парапета {height:g} м. Исправьте её или отметьте специальный подъём.")
             if self.section_building_points:
                 section_height=section_contour_height(self.section_building_points)
-                if abs(section_height-height)>.5: blockers.append(f"Высота по контуру разреза {section_height:.2f} м не совпадает с ручной высотой {height:.2f} м (допуск 0,5 м).")
+                if abs(section_height-height)>.5: reminders.append(f"Высота по контуру разреза {section_height:.2f} м отличается от опорной высоты {height:.2f} м. В расчёте используется опорная высота; проверьте графический контур.")
         except ValueError: blockers.append("Заполните отметки низа котлована и верха парапета числами.")
         try:
             year=int(self.year.get())
@@ -2875,7 +2872,6 @@ class CranePlanApp(tk.Tk):
 
     def _project(self, *, require_geometry=True):
         if require_geometry and (len(self.site_points)<3 or len(self.building_points)<3): raise ValueError("Нужно нанести границу площадки и контур здания минимум по трём точкам")
-        if require_geometry and not self.work_points: raise ValueError("Нужно нанести точки подачи грузов на здание")
         loads=self._collect_loads()
         for number, wp in enumerate(self.work_points, 1):
             if type(wp.load_index) is not int or not 0 <= wp.load_index < len(loads):

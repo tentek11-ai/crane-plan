@@ -6,17 +6,25 @@ from math import isfinite
 import re
 from time import monotonic
 
+from .area_coverage import verify_capacity_coverage
 from .calculation_models import CatalogBundle, CalculationSettings, SearchOutcome, SearchProgress, SearchStatus, Stage1Issue
 from .engine.domain import LiftEndpoint, SourceKind, SourceLocator
 from .engine.integration import IntegrationStatus, ScenarioVerificationV21, verify_scenario_v21
 from .engine.operations import OperationRequest
 from .engine.protocol import build_protocol
-from .engine.verification import VerificationCheck, VerificationReport, VerificationStatus
+from .engine.verification import (
+    VerificationCheck,
+    VerificationReport,
+    VerificationStatus,
+    continuous_service_region_check,
+)
 from .geometry import distance_to_polygon, polygon_centroid
 from .tieins import calculate_tie_in_plan
 from .stage1_validation import _source_complete
-from .models import ProjectInput, ScenarioResult
+from .stage1_validation import build_standard_area_requirement
+from .models import CalculationInputMode, ProjectInput, ScenarioResult
 from .optimizer import optimize, recalculate_operation_metrics
+from .service_region import verify_service_region_coverage
 
 
 def _run_optimizer_batch(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
@@ -254,6 +262,71 @@ def expand_stage1_operations(project: ProjectInput) -> tuple[OperationRequest, .
     return tuple(requests)
 
 
+def _attach_standard_area_verification(
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    catalog: CatalogBundle,
+    result: ScenarioVerificationV21,
+) -> ScenarioVerificationV21:
+    if (
+        project.calculation_input_mode is not CalculationInputMode.STANDARD_AREA
+        or not project.standard_area_case.enabled
+        or result.engine_result is None
+        or result.engine_result.verification is None
+        or result.protocol is None
+    ):
+        return result
+    requirement = build_standard_area_requirement(project)
+    capacity = verify_capacity_coverage(requirement, scenario, catalog.optimizer)
+    sources = (
+        (polygon_centroid(project.site.unloading_zone),)
+        if project.site.unloading_zone
+        else ()
+    )
+    service = verify_service_region_coverage(
+        project, requirement, scenario, capacity, sources
+    )
+    check = continuous_service_region_check(service)
+    prior = result.engine_result.verification
+    if not check.passed:
+        status = VerificationStatus.INVALID
+    elif check.review_required and prior.status is not VerificationStatus.INVALID:
+        status = VerificationStatus.EXPERT_REVIEW_REQUIRED
+    else:
+        status = prior.status
+    report = VerificationReport(status, prior.checks + (check,))
+    protocol = build_protocol(
+        result.protocol.project,
+        result.protocol.catalog,
+        result.protocol.placement_evaluations,
+        result.protocol.solution,
+        report,
+        run_id=result.protocol.run_id,
+        created_at=result.protocol.created_at,
+        duration_seconds=result.protocol.duration_seconds,
+        algorithm_version=result.protocol.algorithm_version,
+    )
+    engine = replace(
+        result.engine_result,
+        accepted_solution=(
+            result.engine_result.accepted_solution if check.passed else None
+        ),
+        verification=report,
+        protocol=protocol,
+    )
+    messages = result.messages
+    if not check.passed:
+        messages += (f"CONTINUOUS_SERVICE_REGION: {check.measured_value}",)
+    return replace(
+        result,
+        status=result.status if check.passed else IntegrationStatus.REJECTED,
+        release_allowed=result.release_allowed and check.passed,
+        messages=messages,
+        engine_result=engine,
+        protocol=protocol,
+    )
+
+
 def verify_candidate(project: ProjectInput, scenario: ScenarioResult,
                      operations: Sequence[OperationRequest], catalog: CatalogBundle) -> ScenarioVerificationV21:
     for request in operations:
@@ -379,6 +452,13 @@ def verify_candidate(project: ProjectInput, scenario: ScenarioResult,
                                       created_at=protocol.created_at, duration_seconds=protocol.duration_seconds,
                                       algorithm_version=protocol.algorithm_version)
             engine = replace(engine, accepted_solution=None if issues else engine.accepted_solution, verification=report, protocol=protocol)
-        return replace(result, status=status, release_allowed=False if issues else result.release_allowed, messages=result.messages + tuple(message for _, message in issues),
-                       engine_result=engine, protocol=protocol)
-    return result
+        updated = replace(
+            result,
+            status=status,
+            release_allowed=False if issues else result.release_allowed,
+            messages=result.messages + tuple(message for _, message in issues),
+            engine_result=engine,
+            protocol=protocol,
+        )
+        return _attach_standard_area_verification(project, scenario, catalog, updated)
+    return _attach_standard_area_verification(project, scenario, catalog, result)

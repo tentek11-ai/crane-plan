@@ -516,6 +516,16 @@ def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguratio
             if not _valid_base(point, project, tower_width / 2.0):
                 continue
             covered, max_radius, max_height, warnings = _coverage(point, config, project, jib_height)
+            if (
+                project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+                and project.standard_area_case.enabled
+            ):
+                max_height = max(
+                    max_height,
+                    project.parapet_m
+                    - project.pit_bottom_m
+                    + project.standard_area_case.hook_allowance_m,
+                )
             logistics_covered, logistics_warnings = _logistics_coverage(point, config, project)
             warnings += logistics_warnings
             contour_covered = _contour_coverage(point, config, contour, project)
@@ -909,11 +919,15 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         return [ScenarioResult("BLOCKED",[],geometry_issues,[])]
     if not polygon_inside_polygon(project.site.building,project.site.boundary):
         return [ScenarioResult("BLOCKED",[],["Контур здания должен полностью находиться внутри границы площадки"],[])]
-    if not project.work_points:
+    standard_mode = (
+        project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+        and project.standard_area_case.enabled
+    )
+    if not standard_mode and not project.work_points:
         return [ScenarioResult("BLOCKED", [], ["Не заданы точки подачи грузов на здание"], [])]
-    if not project.loads:
+    if not standard_mode and not project.loads:
         return [ScenarioResult("BLOCKED",[],["Не задан ни один груз"],[])]
-    if not any(load.active for load in project.loads):
+    if not standard_mode and not any(load.active for load in project.loads):
         return [ScenarioResult("BLOCKED",[],["Ни один груз не включён в проект. Отметьте минимум один груз как используемый."],[])]
     building_height=project.parapet_m-project.pit_bottom_m
     unassigned=[project.loads[index].name for index in _unassigned_active_load_indices(project)]
@@ -1062,7 +1076,11 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         requirement = AreaCoverageRequirement(
             id="standard-building-area",
             polygon=tuple(project.site.building),
-            level_m=project.parapet_m + project.standard_area_case.hook_allowance_m,
+            level_m=(
+                project.parapet_m
+                - project.pit_bottom_m
+                + project.standard_area_case.hook_allowance_m
+            ),
             total_kg=project.standard_area_case.total_kg,
             source_version=project.standard_area_case.version,
         )

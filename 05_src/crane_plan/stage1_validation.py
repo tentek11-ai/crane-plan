@@ -12,7 +12,8 @@ from numbers import Real
 
 from .calculation_models import CatalogBundle, Stage1Issue
 from .engine.domain import SourceKind, SourceLocator
-from .models import ProjectInput
+from .geometry import section_contour_height
+from .models import AreaCoverageRequirement, CalculationInputMode, ProjectInput
 
 
 def _nonblank(value: object) -> bool:
@@ -26,6 +27,21 @@ def _finite_number(value: object) -> bool:
 def _source_complete(source: SourceLocator, kind: SourceKind) -> bool:
     return source.kind == kind and all(
         _nonblank(value) for value in (source.document_id, source.locator, source.sha256)
+    )
+
+
+def build_standard_area_requirement(project: ProjectInput) -> AreaCoverageRequirement:
+    if project.calculation_input_mode is not CalculationInputMode.STANDARD_AREA:
+        raise ValueError("Стандартный площадной расчёт не включён")
+    if not project.standard_area_case.enabled:
+        raise ValueError("Стандартный расчётный случай отключён")
+    reference_height = project.parapet_m - project.pit_bottom_m
+    return AreaCoverageRequirement(
+        id="standard-building-area",
+        polygon=tuple(project.site.building),
+        level_m=reference_height + project.standard_area_case.hook_allowance_m,
+        total_kg=project.standard_area_case.total_kg,
+        source_version=project.standard_area_case.version,
     )
 
 
@@ -44,17 +60,19 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
                 kind,
             ))
 
-    for attribute, code in (
+    geometry_requirements = [
         ("boundary", "SITE_BOUNDARY_MISSING"),
         ("building", "BUILDING_CONTOUR_MISSING"),
         ("unloading_zone", "UNLOAD_ZONE_MISSING"),
-    ):
+    ]
+    for attribute, code in geometry_requirements:
         if len(getattr(project.site, attribute)) < 3:
             issues.append(Stage1Issue(
                 code, "At least three geometry points are required.", f"site.{attribute}",
             ))
 
-    if not project.work_points:
+    standard_mode = project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+    if not standard_mode and not project.work_points:
         issues.append(Stage1Issue(
             "POINT_LOAD_MISSING", "At least one delivery point with an active load is required.",
             "work_points",
@@ -80,6 +98,54 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
                     "Включите груз или переназначьте точку подачи.",
                     load_ref,
                 ))
+
+    if standard_mode:
+        if not project.standard_area_case.enabled:
+            issues.append(Stage1Issue(
+                "STANDARD_AREA_DISABLED",
+                "Стандартный площадной расчёт отключён без зафиксированного инженерного основания.",
+                "standard_area_case.enabled",
+            ))
+        if len(project.section_building_contour) < 3:
+            issues.append(Stage1Issue(
+                "SECTION_BUILDING_CONTOUR_MISSING",
+                "Для минимального расчёта требуется замкнутый контур здания на разрезе.",
+                "section_building_contour",
+            ))
+        if type(project.floors) is not int or project.floors <= 0:
+            issues.append(Stage1Issue(
+                "FLOOR_COUNT_INVALID",
+                "Количество этажей должно быть положительным целым числом.",
+                "floors",
+            ))
+        if (
+            not _finite_number(project.pit_bottom_m)
+            or not _finite_number(project.parapet_m)
+            or project.parapet_m <= project.pit_bottom_m
+        ):
+            issues.append(Stage1Issue(
+                "SECTION_REFERENCE_HEIGHT_INVALID",
+                "Верхняя высотная отметка должна быть выше нижней.",
+                "section.reference_height",
+            ))
+        elif len(project.section_building_contour) >= 3:
+            reference_height = project.parapet_m - project.pit_bottom_m
+            contour_height = section_contour_height(project.section_building_contour)
+            if abs(contour_height - reference_height) > 0.5:
+                issues.append(Stage1Issue(
+                    "SECTION_REFERENCE_CONTOUR_MISMATCH",
+                    f"Высота по контуру разреза {contour_height:.2f} м отличается от "
+                    f"опорной высоты {reference_height:.2f} м; в расчёте используется опорная высота.",
+                    "section_building_contour",
+                    severity="warning",
+                ))
+        if not project.restricted_zones_confirmed:
+            issues.append(Stage1Issue(
+                "RESTRICTED_ZONES_UNCONFIRMED",
+                "Запретные и опасные зоны не нанесены либо их отсутствие не подтверждено.",
+                "site.restricted_zones",
+                severity="warning",
+            ))
 
     optimizer_ids = [config.id for config in catalog.optimizer]
     verified_ids = [config.id for config in catalog.verified]

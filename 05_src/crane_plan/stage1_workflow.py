@@ -150,10 +150,12 @@ def run_stage1(
     frozen_project = deepcopy(project)
     catalog_version = _catalog_version(catalog)
     issues = validate_stage1_inputs(frozen_project, catalog)
-    if issues:
+    errors = tuple(issue for issue in issues if issue.severity == "error")
+    warnings_from_inputs = tuple(issue for issue in issues if issue.severity == "warning")
+    if errors:
         return CalculationRun(
             frozen_project, project, settings, catalog.digest, catalog_version, ALGORITHM_VERSION,
-            {}, issues, _issue_summary(issues), None, (), (),
+            {}, issues, _issue_summary(errors), None, (), (),
             MappingProxyType({}), MappingProxyType({}),
             MappingProxyType({}), MappingProxyType({}), (),
             _no_result_reason(None, 0, len(issues)), None,
@@ -195,7 +197,7 @@ def run_stage1(
     )
     return CalculationRun(
         frozen_project, project, settings, catalog.digest, catalog_version, ALGORITHM_VERSION,
-        snapshot, (), result_summary, outcome, ranked, variants,
+        snapshot, warnings_from_inputs, result_summary, outcome, ranked, variants,
         MappingProxyType(protocols), MappingProxyType(warnings),
         MappingProxyType(snapshots), MappingProxyType(fingerprints), diagnostics,
         result_explanation, metadata,
