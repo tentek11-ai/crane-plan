@@ -139,6 +139,10 @@ def test_inactive_assigned_load_blocks_even_with_an_active_assignment(project, c
     assert [(issue.code, issue.object_ref) for issue in validate(project, catalog)] == [
         ("POINT_LOAD_MISSING", "work_points[0].loads[2]"),
     ]
+    assert validate(project, catalog)[0].message == (
+        "Точке подачи назначен груз, который не включён в проект. "
+        "Включите груз или переназначьте точку подачи."
+    )
 
 
 def test_inactive_unassigned_catalogue_rows_do_not_block(project, catalog):

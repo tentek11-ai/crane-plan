@@ -75,7 +75,10 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
                 ))
             elif not project.loads[load_index].active:
                 issues.append(Stage1Issue(
-                    "POINT_LOAD_MISSING", "The assigned load must be active.", load_ref,
+                    "POINT_LOAD_MISSING",
+                    "Точке подачи назначен груз, который не включён в проект. "
+                    "Включите груз или переназначьте точку подачи.",
+                    load_ref,
                 ))
 
     optimizer_ids = [config.id for config in catalog.optimizer]
@@ -83,7 +86,9 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
     if not optimizer_ids or set(optimizer_ids) != set(verified_ids):
         issues.append(Stage1Issue(
             "CRANE_SOURCE_UNVERIFIED",
-            "Optimizer and verified crane IDs must be nonempty and match.", "catalog.ids",
+            "Расчётный и проверенный каталоги кранов должны содержать "
+            "одинаковые непустые идентификаторы.",
+            "catalog.ids",
         ))
     for side, ids in (("optimizer", optimizer_ids), ("verified", verified_ids)):
         seen: set[str] = set()

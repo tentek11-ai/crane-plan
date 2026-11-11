@@ -31,7 +31,7 @@ from .engine import (
 )
 from .engine.domain import SourceKind, SourceLocator
 from .library import load_library, open_local_path, resolve_local_file
-from .models import Load, ProjectInput, RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint
+from .models import CraneConfiguration, Load, ProjectInput, RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
@@ -61,7 +61,7 @@ from .stage1_workflow import (
 )
 
 
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.1.1"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -2081,12 +2081,31 @@ class CranePlanApp(tk.Tk):
 
     def _stage1_catalog(self) -> CatalogBundle:
         """Load the exact offline catalog and normative evidence used by Stage 1."""
-        optimizer = tuple(load_catalog(self.catalog_path, self.user_catalog_path))
         verified = tuple(load_catalog_v3(self.catalog_v3_path))
+        # Stage 1 must optimize and independently verify the exact same
+        # passport-backed configurations.  The legacy catalogue remains for
+        # the old preview workflow, but mixing its IDs with V3 makes every
+        # Stage 1 run fail readiness validation before search starts.
+        optimizer = tuple(
+            CraneConfiguration(
+                id=config.id,
+                model=config.model,
+                priority=config.priority,
+                jib_length_m=config.jib_length_m,
+                max_capacity_kg=max(point.capacity_kg for point in config.capacity_curve),
+                max_free_standing_hook_height_m=config.max_free_standing_hook_height_m,
+                capacity_curve=tuple(
+                    (point.radius_m, point.capacity_kg) for point in config.capacity_curve
+                ),
+                source=(
+                    f"PASSPORT: {config.source.document_id}; {config.source.locator}; "
+                    f"SHA-256 {config.source.sha256}"
+                ),
+            )
+            for config in verified
+        )
         rules_path = self.resource_root / "02_processed_data/regulations/fnp_461_rules.json"
-        parts = [self.catalog_path.read_bytes(), self.catalog_v3_path.read_bytes(), rules_path.read_bytes()]
-        if self.user_catalog_path.is_file():
-            parts.append(self.user_catalog_path.read_bytes())
+        parts = [self.catalog_v3_path.read_bytes(), rules_path.read_bytes()]
         digest = hashlib.sha256(b"\0".join(parts)).hexdigest()
         rule_digest = hashlib.sha256(rules_path.read_bytes()).hexdigest()
         normative = SourceLocator(
@@ -2667,14 +2686,22 @@ class CranePlanApp(tk.Tk):
         return "\n".join(lines) + "\n"
 
     def _add_work_point_dialog(self, world, canvas_point):
-        loads=self._collect_loads()
-        if not loads:
+        all_loads=self._collect_loads()
+        active_loads=[(index, load) for index, load in enumerate(all_loads) if load.active]
+        if not all_loads:
             messagebox.showwarning("Нет грузов","Сначала добавьте хотя бы один груз.")
+            return
+        if not active_loads:
+            messagebox.showwarning(
+                "Нет активных грузов",
+                "На вкладке «4. Грузы» включите минимум один груз в проект, "
+                "затем добавьте точку подачи.",
+            )
             return
         dialog=tk.Toplevel(self); dialog.title("Точка подачи груза"); dialog.configure(bg=UI["panel"]); dialog.transient(self); dialog.grab_set()
         ttk.Label(dialog,text="Груз").grid(row=0,column=0,sticky="w",padx=8,pady=6)
-        load_var=tk.StringVar(value=loads[0].name)
-        combo=ttk.Combobox(dialog,textvariable=load_var,values=[x.name for x in loads],state="readonly",width=42)
+        load_var=tk.StringVar(value=active_loads[0][1].name)
+        combo=ttk.Combobox(dialog,textvariable=load_var,values=[load.name for _, load in active_loads],state="readonly",width=42)
         combo.current(0)
         combo.grid(row=0,column=1,padx=8,pady=6)
         ttk.Label(dialog,text="Высота точки подачи от низа котлована, м").grid(row=1,column=0,sticky="w",padx=8,pady=6)
@@ -2692,10 +2719,14 @@ class CranePlanApp(tk.Tk):
             try:
                 level=float(level_var.get().replace(",","."))
                 if level<0: raise ValueError("Отметка не может быть отрицательной")
-                try:
-                    load_index=[load.name for load in loads].index(load_var.get())
-                except ValueError as exc:
-                    raise ValueError("Выберите груз") from exc
+                selected_name=load_var.get()
+                selected=next(
+                    ((index, load) for index, load in active_loads if load.name == selected_name),
+                    None,
+                )
+                if selected is None:
+                    raise ValueError("Выберите груз")
+                load_index=selected[0]
                 self.work_points.append(WorkPoint(world[0],world[1],level,load_index,f"Точка подачи {len(self.work_points)+1}",special_var.get()))
                 self._mark_calculation_changed()
                 x,y=canvas_point; self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup")
