@@ -294,13 +294,21 @@ class ProjectInput:
     warning_acceptances: list[WarningAcceptance] = field(default_factory=list)
     pprk_release: PPRKReleaseConfig = field(default_factory=PPRKReleaseConfig)
     workflow_stage: WorkflowStage = WorkflowStage.ARRANGEMENT
-    calculation_input_mode: CalculationInputMode = CalculationInputMode.STANDARD_AREA
+    calculation_input_mode: CalculationInputMode | None = None
     standard_area_case: StandardAreaLoadCase = field(default_factory=StandardAreaLoadCase)
     accepted_stage1_sha256: str = ""
 
     def __post_init__(self) -> None:
         self.workflow_stage = WorkflowStage(self.workflow_stage)
-        self.calculation_input_mode = CalculationInputMode(self.calculation_input_mode)
+        if self.calculation_input_mode is None:
+            has_legacy_operations = bool(self.work_points) or any(load.active for load in self.loads)
+            self.calculation_input_mode = (
+                CalculationInputMode.EXPLICIT_OPERATIONS
+                if has_legacy_operations
+                else CalculationInputMode.STANDARD_AREA
+            )
+        else:
+            self.calculation_input_mode = CalculationInputMode(self.calculation_input_mode)
         if not isinstance(self.standard_area_case, StandardAreaLoadCase):
             self.standard_area_case = StandardAreaLoadCase(**self.standard_area_case)
 

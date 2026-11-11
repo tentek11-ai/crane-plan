@@ -6,12 +6,15 @@ from dataclasses import replace
 from itertools import combinations
 from math import acos, asin, atan2, ceil, cos, degrees, pi, radians, sin, sqrt
 
+from .area_coverage import verify_capacity_coverage
 from .catalog import allowed_capacity_kg
 from .geometry import (
     candidate_grid, distance, distance_point_to_segment, distance_to_polygon, point_in_polygon,
     polygon_centroid, polygon_inside_polygon, segment_intersects_polygon, validate_polygon,
 )
 from .models import (
+    AreaCoverageRequirement,
+    CalculationInputMode,
     ChainPlanResult,
     CraneConfiguration,
     JointCranePlan,
@@ -1051,6 +1054,32 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             if len(scenarios)>=max(24,max_variants*8):
                 break
 
+    coverage_reasons: list[str] = []
+    if (
+        project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+        and project.standard_area_case.enabled
+    ):
+        requirement = AreaCoverageRequirement(
+            id="standard-building-area",
+            polygon=tuple(project.site.building),
+            level_m=project.parapet_m + project.standard_area_case.hook_allowance_m,
+            total_kg=project.standard_area_case.total_kg,
+            source_version=project.standard_area_case.version,
+        )
+        accepted_scenarios: list[ScenarioResult] = []
+        for scenario in scenarios:
+            proof = verify_capacity_coverage(requirement, scenario, configs)
+            if proof.covered:
+                accepted_scenarios.append(scenario)
+                continue
+            witness = proof.uncovered_witnesses[0]
+            coverage_reasons.append(
+                "Контур здания непрерывно не покрыт по грузовой характеристике "
+                f"для {requirement.total_kg:.0f} кг; контрольная точка "
+                f"({witness.point[0]:.2f}; {witness.point[1]:.2f})."
+            )
+        scenarios = accepted_scenarios
+
     crane_penalty = 1000.0 if project.priority == "cost" else 20.0
     model_priority = {config.id: config.priority for config in configs}
     for scenario in scenarios:
@@ -1107,6 +1136,8 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
     if not unique:
         if interrupted:
             return []
+        if coverage_reasons:
+            return [ScenarioResult("BLOCKED", [], list(dict.fromkeys(coverage_reasons)), [])]
         if route_diagnostics:
             unique_failures = list({(item.code, item.message, item.zone_id): item for item in route_diagnostics}.values())
             return [ScenarioResult(

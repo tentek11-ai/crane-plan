@@ -10,7 +10,14 @@ sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.catalog import allowed_capacity_kg, load_catalog  # noqa: E402
 from crane_plan.geometry import distance_to_polygon, point_in_polygon, section_contour_height  # noqa: E402
-from crane_plan.models import CraneConfiguration, Load, ProjectInput, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.models import (  # noqa: E402
+    CalculationInputMode,
+    CraneConfiguration,
+    Load,
+    ProjectInput,
+    SiteInput,
+    WorkPoint,
+)
 from crane_plan.optimizer import optimize  # noqa: E402
 from crane_plan.user_cranes import add_user_crane  # noqa: E402
 
@@ -105,6 +112,42 @@ class CatalogTests(unittest.TestCase):
 
 
 class OptimizerTests(unittest.TestCase):
+    def test_standard_area_rejects_sampled_contour_when_chart_radius_misses_upper_edge(self):
+        project = ProjectInput(
+            "Стандартная площадь",
+            "Москва",
+            2026,
+            "",
+            "",
+            0,
+            10,
+            SiteInput(
+                [(-20, -20), (20, -20), (20, 20), (-20, 20)],
+                [(-1, -1), (1, -1), (1, 1), (-1, 1)],
+                min_crane_to_building_m=1,
+                max_crane_to_building_m=10,
+            ),
+            [Load("Особый лёгкий груз", 100, 10, 1, 1, 1)],
+            [WorkPoint(0, -1, 10, 0)],
+            protective_screen_possible=True,
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+        )
+        crane = CraneConfiguration(
+            "standard-gap",
+            "Test EC-B",
+            1,
+            20,
+            2000,
+            50,
+            ((0, 2000), (3.5, 1800), (20, 100)),
+            "verified",
+        )
+
+        result = optimize(project, [crane], candidate_points=[(0, -3)])[0]
+
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertTrue(any("не покрыт" in reason for reason in result.reasons))
+
     def test_finds_one_crane_for_simple_site(self):
         project = ProjectInput(
             name="Тест", city="Москва", year=2026, author="Автор", email="redacted-contact",

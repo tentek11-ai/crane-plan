@@ -5,6 +5,7 @@ import pytest
 from crane_plan.models import (
     AreaCoverageRequirement,
     CalculationInputMode,
+    Load,
     ProjectInput,
     SiteInput,
     StandardAreaLoadCase,
@@ -56,6 +57,23 @@ def test_new_empty_project_starts_in_standard_arrangement_mode():
     assert project.workflow_stage is WorkflowStage.ARRANGEMENT
     assert project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
     assert project.standard_area_case.enabled is True
+
+
+def test_direct_project_with_active_legacy_operations_keeps_explicit_mode():
+    project = ProjectInput(
+        "Legacy",
+        "Moscow",
+        2026,
+        "",
+        "",
+        0,
+        10,
+        SiteInput([], []),
+        [Load("Load", 1000, 100, 1, 1, 1)],
+        [],
+    )
+
+    assert project.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
 
 
 @pytest.mark.parametrize(
