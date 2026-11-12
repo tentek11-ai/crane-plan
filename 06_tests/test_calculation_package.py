@@ -126,6 +126,33 @@ def test_snapshot_ignores_stage2_identity_dates_and_absolute_paths():
     )
 
 
+def test_minimal_snapshot_contains_standard_case_and_geometry_not_blank_passport():
+    from crane_plan.models import CalculationInputMode
+
+    project = _project()
+    project.calculation_input_mode = CalculationInputMode.STANDARD_AREA
+    project.loads = []
+    project.work_points = []
+    project.name = project.city = project.author = project.email = ""
+
+    snapshot = canonical_input_snapshot(project, CalculationSettings(), "catalog-v1")
+
+    assert snapshot["standard_area_case"]["total_kg"] == 1800.0
+    assert snapshot["standard_area_case"]["hook_allowance_m"] == 6.8
+    assert "author" not in json.dumps(snapshot, ensure_ascii=False)
+
+
+def test_selected_unloading_geometry_changes_engineering_snapshot():
+    project = _project()
+    first = canonical_input_snapshot(project, CalculationSettings(), "catalog-v1")
+    project.site.unloading_zone[0] = (
+        project.site.unloading_zone[0][0] + 0.5,
+        project.site.unloading_zone[0][1],
+    )
+
+    assert first != canonical_input_snapshot(project, CalculationSettings(), "catalog-v1")
+
+
 def test_settings_numeric_canonicalization_equates_integral_int_and_float_only(tmp_path):
     integral = CalculationSettings(
         grid_step_m=2,

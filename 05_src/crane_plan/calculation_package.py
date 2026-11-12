@@ -96,14 +96,40 @@ def _require_polygon(value, label: str, *, allow_empty: bool = False) -> None:
 
 def _validate_snapshot(snapshot) -> None:
     snapshot = _require_mapping(snapshot, "snapshot")
+    schema = snapshot.get("snapshot_schema")
     _require_fields(
         snapshot,
         ("snapshot_schema", "catalog_digest", "settings", "vertical", "site", "loads",
          "work_points", "operation", "tie_inputs", "calibration"),
         "snapshot",
     )
-    if snapshot["snapshot_schema"] != 1 or not isinstance(snapshot["catalog_digest"], str) or not snapshot["catalog_digest"].strip():
+    if schema not in (1, 2) or not isinstance(snapshot["catalog_digest"], str) or not snapshot["catalog_digest"].strip():
         raise ValueError("snapshot schema/catalog_digest is invalid")
+    if schema == 2:
+        _require_fields(
+            snapshot,
+            ("calculation_input_mode", "standard_area_case", "source_files"),
+            "snapshot",
+        )
+        if snapshot["calculation_input_mode"] not in {"STANDARD_AREA", "EXPLICIT_OPERATIONS"}:
+            raise ValueError("snapshot.calculation_input_mode is invalid")
+        standard = _require_mapping(snapshot["standard_area_case"], "snapshot.standard_area_case")
+        _require_fields(
+            standard,
+            ("enabled", "load_kg", "rigging_kg", "total_kg", "hook_allowance_m", "version"),
+            "snapshot.standard_area_case",
+        )
+        _require_bool(standard["enabled"], "snapshot.standard_area_case.enabled")
+        for key in ("load_kg", "rigging_kg", "total_kg", "hook_allowance_m"):
+            _require_number(standard[key], f"snapshot.standard_area_case.{key}", minimum=0.0)
+        if not isinstance(standard["version"], str) or not standard["version"].strip():
+            raise ValueError("snapshot.standard_area_case.version is invalid")
+        source_files = _require_mapping(snapshot["source_files"], "snapshot.source_files")
+        _require_fields(source_files, ("plan_sha256", "section_sha256"), "snapshot.source_files")
+        for key in ("plan_sha256", "section_sha256"):
+            value = source_files[key]
+            if not isinstance(value, str) or (value and not _valid_sha(value)):
+                raise ValueError(f"snapshot.source_files.{key} is invalid")
     settings = _require_mapping(snapshot["settings"], "snapshot.settings")
     _require_fields(settings, ("grid_step_m", "local_step_m", "jib_step_m", "time_limit_s", "seed", "priority", "fixed_assignments"), "snapshot.settings")
     for key in ("grid_step_m", "local_step_m", "jib_step_m", "time_limit_s"):
@@ -132,6 +158,16 @@ def _validate_snapshot(snapshot) -> None:
          "min_crane_to_building_m", "max_crane_to_building_m"),
         "snapshot.site",
     )
+    if schema == 2:
+        _require_fields(
+            site,
+            ("unloading_mode", "entrances", "selected_unloading_proposals"),
+            "snapshot.site",
+        )
+        if site["unloading_mode"] not in {"MANUAL", "AUTOMATIC"}:
+            raise ValueError("snapshot.site.unloading_mode is invalid")
+        _require_sequence(site["entrances"], "snapshot.site.entrances")
+        _require_sequence(site["selected_unloading_proposals"], "snapshot.site.selected_unloading_proposals")
     for key in ("boundary", "building", "restricted_zones", "unloading_zone", "storage_zones"):
         _require_sequence(site[key], f"snapshot.site.{key}")
     _require_polygon(site["boundary"], "snapshot.site.boundary")
@@ -674,9 +710,31 @@ def canonical_input_snapshot(
     if not str(catalog_digest).strip():
         raise ValueError("catalog_digest is required")
     site = project.site
+    selected_ids = set(site.unloading_selection.selected_proposal_ids)
+    selected_proposals = [
+        asdict(item) for item in site.unloading_proposals if item.id in selected_ids
+    ]
+
+    def source_sha(path: str) -> str:
+        source = Path(path) if path else None
+        return _sha256_file(source) if source is not None and source.is_file() else ""
+
     snapshot = {
-        "snapshot_schema": 1,
+        "snapshot_schema": 2,
         "catalog_digest": str(catalog_digest),
+        "calculation_input_mode": project.calculation_input_mode.value,
+        "standard_area_case": {
+            "enabled": project.standard_area_case.enabled,
+            "load_kg": project.standard_area_case.load_kg,
+            "rigging_kg": project.standard_area_case.rigging_kg,
+            "total_kg": project.standard_area_case.total_kg,
+            "hook_allowance_m": project.standard_area_case.hook_allowance_m,
+            "version": project.standard_area_case.version,
+        },
+        "source_files": {
+            "plan_sha256": source_sha(project.source_plan_pdf),
+            "section_sha256": source_sha(project.source_section_pdf),
+        },
         "settings": _settings_snapshot(settings),
         "vertical": {
             "pit_bottom_m": project.pit_bottom_m,
@@ -689,6 +747,9 @@ def canonical_input_snapshot(
             "building": site.building,
             "restricted_zones": [_zone_snapshot(zone) for zone in site.restricted_zones],
             "unloading_zone": site.unloading_zone,
+            "unloading_mode": site.unloading_mode.value,
+            "entrances": [asdict(item) for item in site.entrances],
+            "selected_unloading_proposals": selected_proposals,
             "storage_zones": site.storage_zones,
             "min_crane_to_building_m": site.min_crane_to_building_m,
             "max_crane_to_building_m": site.max_crane_to_building_m,

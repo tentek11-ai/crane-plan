@@ -15,6 +15,7 @@ from crane_plan.calculation_models import (
 from crane_plan.engine.verification import VerificationCheck
 from crane_plan.engine.domain import SourceKind, SourceLocator
 from crane_plan.models import (
+    CalculationInputMode,
     JointCranePlan,
     LiftRoute,
     Load,
@@ -28,6 +29,8 @@ from crane_plan.models import (
     SOZRRestrictionClass,
     ScenarioResult,
     SiteInput,
+    UnloadingMode,
+    UnloadingZoneSelection,
     WorkPoint,
 )
 
@@ -185,6 +188,51 @@ def test_one_crane_report_has_exactly_plan_and_section_pages(tmp_path):
     assert "TIME_LIMITED" in "\n".join(pages)
     assert "CranePlan Stage 1" in "\n".join(pages)
     assert "LIEBHERR-130-ECB-6-1" in "\n".join(pages)
+
+
+def test_minimal_report_needs_no_fake_operations_and_warns_on_every_sheet(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+    from crane_plan.unloading_zones import generate_unloading_proposals, snap_entrance_to_boundary
+
+    project = _project()
+    project.calculation_input_mode = CalculationInputMode.STANDARD_AREA
+    project.loads = []
+    project.work_points = []
+    project.restricted_zones_confirmed = False
+    project.site.unloading_mode = UnloadingMode.AUTOMATIC
+    entrance = snap_entrance_to_boundary((-30.0, -40.0), project.site.boundary, "ENT-1")
+    proposal = generate_unloading_proposals(project.site, entrance).proposals[0]
+    project.site.entrances = [entrance]
+    project.site.unloading_proposals = [proposal]
+    project.site.unloading_selection = UnloadingZoneSelection([proposal.id], True)
+    project.site.unloading_zone = list(proposal.working_polygon)
+    variant = _variant(two=False)
+    variant = replace(
+        variant,
+        candidate=replace(
+            variant.candidate,
+            routes=[],
+            total_active_lifts=0,
+            accounted_lifts=0,
+            crane_work_hours=[],
+        ),
+    )
+    protocol = (
+        VerificationCheck(
+            "CONTINUOUS_SERVICE_REGION", True, "connected", "whole building", "",
+            None, None, (), review_required=True,
+        ),
+    )
+
+    output = generate_stage1_report(
+        tmp_path / "minimal.pdf", project, variant, protocol, metadata=_metadata(),
+    )
+    reader, pages = _text(output)
+
+    assert len(reader.pages) == 2
+    assert all("ЗАПРЕТНЫЕ И ОПАСНЫЕ ЗОНЫ НЕ ПОДТВЕРЖДЕНЫ" in text for text in pages)
+    assert "В1" in pages[0]
+    assert proposal.id in pages[0]
 
 
 def test_plan_contains_routes_sozr_labels_and_matching_restriction_table(tmp_path):

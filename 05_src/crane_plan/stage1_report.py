@@ -19,7 +19,7 @@ from reportlab.platypus import Paragraph, Table, TableStyle
 from .calculation_models import RankedVariant, SearchOutcome, SearchStatus
 from .engine.service import ENGINE_VERSION
 from .engine.verification import VerificationCheck
-from .models import ProjectInput, SOZRRestrictionClass
+from .models import CalculationInputMode, ProjectInput, SOZRRestrictionClass
 from .report import (
     NAVY,
     RED,
@@ -268,6 +268,7 @@ def _route_slot(
 
 
 def _plan_overlay(
+    project: ProjectInput,
     variant: RankedVariant,
     protocol: Sequence[VerificationCheck],
     metadata: Stage1ReportMetadata,
@@ -277,6 +278,33 @@ def _plan_overlay(
         font = _font()
         width, height = canvas._pagesize
         canvas.saveState()
+
+        for index, entrance in enumerate(project.site.entrances, 1):
+            x, y = transform(entrance.point)
+            canvas.setFillColor(colors.HexColor("#00A6C8"))
+            canvas.setStrokeColor(colors.black)
+            canvas.circle(x, y, 2.2 * mm, stroke=1, fill=1)
+            canvas.setFont(font, 7)
+            canvas.drawString(x + 3 * mm, y + 2 * mm, f"В{index}")
+        selected_ids = set(project.site.unloading_selection.selected_proposal_ids)
+        for proposal in project.site.unloading_proposals:
+            if proposal.id not in selected_ids:
+                continue
+            if proposal.access_corridor:
+                _draw_polygon(
+                    canvas, proposal.access_corridor, transform,
+                    colors.HexColor("#00A6C8"), colors.HexColor("#D9F3F7"), 0.7,
+                )
+            _draw_polygon(
+                canvas, proposal.vehicle_polygon, transform,
+                colors.HexColor("#E67E00"), colors.HexColor("#FDEBD0"), 1.0,
+            )
+            cx = sum(point[0] for point in proposal.working_polygon) / len(proposal.working_polygon)
+            cy = sum(point[1] for point in proposal.working_polygon) / len(proposal.working_polygon)
+            x, y = transform((cx, cy))
+            canvas.setFillColor(colors.HexColor("#9C5700"))
+            canvas.setFont(font, 6)
+            canvas.drawCentredString(x, y, proposal.id)
 
         # Verified operation routes are projected in the same world transform
         # as the crane axes and delivery points.
@@ -385,6 +413,25 @@ def _schedule_overlay(variant: RankedVariant, protocol: Sequence[VerificationChe
     return draw
 
 
+def _with_preliminary_banner(project: ProjectInput, overlay):
+    def draw(canvas: Canvas, *args) -> None:
+        overlay(canvas, *args)
+        width, height = canvas._pagesize
+        canvas.saveState()
+        canvas.setFont(_font(), 8)
+        canvas.setFillColor(RED)
+        canvas.drawCentredString(width / 2, height - 7 * mm, "ПРЕДВАРИТЕЛЬНО — ЭТАП 1")
+        if not project.restricted_zones_confirmed:
+            canvas.drawCentredString(
+                width / 2,
+                height - 12 * mm,
+                "ЗАПРЕТНЫЕ И ОПАСНЫЕ ЗОНЫ НЕ ПОДТВЕРЖДЕНЫ",
+            )
+        canvas.restoreState()
+
+    return draw
+
+
 def _validate_release(
     project: ProjectInput,
     variant: RankedVariant,
@@ -395,8 +442,6 @@ def _validate_release(
         raise ValueError("Выпуск расчётных листов возможен только для независимо проверенного варианта")
     if candidate.route_failures:
         raise ValueError("Выпуск расчётных листов заблокирован: имеются ошибки маршрута")
-    if not candidate.routes:
-        raise ValueError("Выпуск расчётных листов заблокирован: отсутствуют проверенные маршруты")
     if not protocol or any(not check.passed for check in protocol):
         raise ValueError("Выпуск расчётных листов заблокирован: протокол проверки не пройден")
     if len(candidate.placements) not in (1, 2):
@@ -411,8 +456,16 @@ def _validate_release(
     if len(route_ids) != len(set(route_ids)):
         raise ValueError("Выпуск заблокирован: для операции найдено более одного проверенного маршрута")
     expected_operations = _active_operation_ids(project)
+    minimal_mode = (
+        project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+        and project.standard_area_case.enabled
+    )
     if not expected_operations:
+        if minimal_mode:
+            return {}
         raise ValueError("Выпуск заблокирован: в проекте отсутствуют активные операции")
+    if not candidate.routes:
+        raise ValueError("Выпуск расчётных листов заблокирован: отсутствуют проверенные маршруты")
     grouped_routes: dict[str, list[str]] = {}
     for route_id in route_ids:
         base = _operation_base(route_id)
@@ -467,7 +520,9 @@ def generate_stage1_report(
             variant.candidate,
             "1",
             right_panel_width=170 * mm,
-            overlay_drawer=_plan_overlay(variant, protocol, metadata, route_slots),
+            overlay_drawer=_with_preliminary_banner(
+                project, _plan_overlay(project, variant, protocol, metadata, route_slots),
+            ),
             variant_label=variant.candidate_id,
             variant_rank=variant.rank,
             total_sheets=2 if len(variant.candidate.placements) == 1 else 3,
@@ -479,7 +534,9 @@ def generate_stage1_report(
             project,
             variant.candidate,
             "2",
-            overlay_drawer=_section_overlay(variant, protocol, metadata),
+            overlay_drawer=_with_preliminary_banner(
+                project, _section_overlay(variant, protocol, metadata),
+            ),
             variant_label=variant.candidate_id,
             variant_rank=variant.rank,
             total_sheets=2 if len(variant.candidate.placements) == 1 else 3,
@@ -493,7 +550,9 @@ def generate_stage1_report(
                 variant.candidate,
                 variant.candidate_id,
                 3,
-                overlay_drawer=_schedule_overlay(variant, protocol, metadata),
+                overlay_drawer=_with_preliminary_banner(
+                    project, _schedule_overlay(variant, protocol, metadata),
+                ),
                 verified_stage_labels=variant.candidate.joint_plan.schedule_stages,
                 variant_label=variant.candidate_id,
                 variant_rank=variant.rank,
