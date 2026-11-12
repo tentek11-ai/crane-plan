@@ -18,7 +18,7 @@ from .models import AreaCoverageRequirement, Point, ProjectInput, ScenarioResult
 from .restricted_zones import buffered_zone_polygon, load_may_overfly
 
 
-ALGORITHM_VERSION = "CONNECTED-VISIBILITY-REGION-V1"
+ALGORITHM_VERSION = "CONNECTED-VISIBILITY-REGION-V2"
 
 
 @dataclass(frozen=True)
@@ -75,6 +75,13 @@ def verify_service_region_coverage(
             )
 
     targets = list(requirement.polygon)
+    for region in capacity_proof.regions:
+        placement = scenario.placements[region.crane_slot - 1]
+        targets.extend(
+            _boundary_witnesses(
+                requirement.polygon, region.center, region.radius_m, placement,
+            )
+        )
     centroid = polygon_centroid(list(requirement.polygon))
     if point_in_polygon(centroid, list(requirement.polygon)):
         targets.append(centroid)
@@ -130,6 +137,10 @@ def _visible_path_exists(source, target, center, radius, site, obstacles, placem
     if any(point_in_polygon(source, list(item)) or point_in_polygon(target, list(item)) for item in obstacles):
         return False
     nodes = [source, target]
+    nodes.extend(
+        point for point in site
+        if _inside_crane_region(point, center, radius, placement)
+    )
     for obstacle in obstacles:
         nodes.extend(
             point
@@ -161,13 +172,112 @@ def _segment_is_free(start, end, center, radius, site, obstacles, placement) -> 
         return False
     if not _inside_crane_region(end, center, radius, placement):
         return False
-    midpoint = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
-    if not point_in_polygon(midpoint, list(site)):
-        return False
+    parameters = {0.0, 1.0}
+    for left, right in zip(site, site[1:] + site[:1]):
+        value = _segment_intersection_parameter(start, end, left, right)
+        if value is not None:
+            parameters.add(value)
+    parameters.update(_sector_ray_parameters(start, end, center, placement))
+    ordered = sorted(parameters)
+    for left, right in zip(ordered, ordered[1:]):
+        ratio = (left + right) / 2.0
+        witness = _interpolate(start, end, ratio)
+        if not point_in_polygon(witness, list(site)):
+            return False
+        if not _inside_crane_region(witness, center, radius, placement):
+            return False
     for obstacle in obstacles:
         if segment_intersects_polygon_exact(start, end, list(obstacle), boundary_is_collision=False):
             return False
     return True
+
+
+def _boundary_witnesses(polygon, center, radius, placement) -> tuple[Point, ...]:
+    """Partition every building edge where crane-region membership can change."""
+    result: list[Point] = []
+    for start, end in zip(polygon, polygon[1:] + polygon[:1]):
+        parameters = {0.0, 1.0}
+        parameters.update(_circle_parameters(start, end, center, radius))
+        parameters.update(_sector_ray_parameters(start, end, center, placement))
+        ordered = sorted(parameters)
+        result.extend(_interpolate(start, end, value) for value in ordered)
+        result.extend(
+            _interpolate(start, end, (left + right) / 2.0)
+            for left, right in zip(ordered, ordered[1:])
+            if right - left > EPS
+        )
+    return tuple(result)
+
+
+def _interpolate(start: Point, end: Point, ratio: float) -> Point:
+    return (
+        start[0] + (end[0] - start[0]) * ratio,
+        start[1] + (end[1] - start[1]) * ratio,
+    )
+
+
+def _circle_parameters(start: Point, end: Point, center: Point, radius: float) -> tuple[float, ...]:
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    fx, fy = start[0] - center[0], start[1] - center[1]
+    a = dx * dx + dy * dy
+    if a <= EPS:
+        return ()
+    b = 2.0 * (fx * dx + fy * dy)
+    c = fx * fx + fy * fy - radius * radius
+    discriminant = b * b - 4.0 * a * c
+    if discriminant < -EPS:
+        return ()
+    root = max(discriminant, 0.0) ** 0.5
+    return tuple(
+        value for value in ((-b - root) / (2.0 * a), (-b + root) / (2.0 * a))
+        if EPS < value < 1.0 - EPS
+    )
+
+
+def _sector_ray_parameters(start: Point, end: Point, center: Point, placement) -> tuple[float, ...]:
+    if placement.allowed_sector_start_deg is None or placement.allowed_sector_end_deg is None:
+        return ()
+    first, second, sweep = normalize_angular_sector(
+        placement.allowed_sector_start_deg, placement.allowed_sector_end_deg,
+    )
+    if sweep >= 360.0 - EPS:
+        return ()
+    return tuple(
+        value
+        for angle in (first, second)
+        for value in (_segment_ray_parameter(start, end, center, angle),)
+        if value is not None
+    )
+
+
+def _segment_ray_parameter(start: Point, end: Point, origin: Point, angle_deg: float) -> float | None:
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    ray_x, ray_y = cos(angle_deg * pi / 180.0), sin(angle_deg * pi / 180.0)
+    denominator = dx * ray_y - dy * ray_x
+    if abs(denominator) <= EPS:
+        return None
+    ox, oy = origin[0] - start[0], origin[1] - start[1]
+    segment_ratio = (ox * ray_y - oy * ray_x) / denominator
+    ray_ratio = (ox * dy - oy * dx) / denominator
+    if EPS < segment_ratio < 1.0 - EPS and ray_ratio >= -EPS:
+        return segment_ratio
+    return None
+
+
+def _segment_intersection_parameter(
+    start: Point, end: Point, left: Point, right: Point,
+) -> float | None:
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    ex, ey = right[0] - left[0], right[1] - left[1]
+    denominator = dx * ey - dy * ex
+    if abs(denominator) <= EPS:
+        return None
+    ox, oy = left[0] - start[0], left[1] - start[1]
+    segment_ratio = (ox * ey - oy * ex) / denominator
+    edge_ratio = (ox * dy - oy * dx) / denominator
+    if EPS < segment_ratio < 1.0 - EPS and -EPS <= edge_ratio <= 1.0 + EPS:
+        return segment_ratio
+    return None
 
 
 def _polygons_intersect(first, second) -> bool:

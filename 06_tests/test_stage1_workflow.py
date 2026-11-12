@@ -328,6 +328,19 @@ def test_acceptance_persists_ack_report_hashes_and_unlocks_only_current(monkeypa
     gate = stage2_gate(tmp_path, _project(), CalculationSettings(), "c" * 64, run.algorithm_version)
     assert gate.unlocked and gate.status == "CURRENT"
 
+    from crane_plan.project_io import scenario_result_from_dict
+    selected_snapshot = next(
+        item for item in package.ranked_variants if item["candidate_id"] == package.selected_id
+    )
+    restored = scenario_result_from_dict(selected_snapshot["candidate"])
+    assert restored == run.variants[0].candidate
+    from crane_plan.stage1_workflow import load_accepted_stage1_release_inputs
+    loaded_scenario, loaded_verification = load_accepted_stage1_release_inputs(
+        tmp_path, _project(), _catalog(),
+    )
+    assert loaded_scenario == run.variants[0].candidate
+    assert loaded_verification.release_allowed
+
     author_only = replace(_project(), author="Other", organization="Other")
     assert stage2_gate(tmp_path, author_only, CalculationSettings(), "c" * 64, run.algorithm_version).unlocked
     moved = replace(_project(), work_points=[replace(_project().work_points[0], x=11.0)])
@@ -423,6 +436,44 @@ def test_engineering_edits_invalidate_stage1_acceptance(mutation):
         after = replace(before, work_points=[replace(before.work_points[0], x=11)])
     else:
         after = replace(before, loads=[replace(before.loads[0], load_kg=3600)])
+
+    assert classify_project_change(before, after) == "ENGINEERING"
+
+
+def test_standard_height_components_are_hashed_even_when_total_allowance_is_unchanged():
+    from crane_plan.recalculation import classify_project_change
+
+    before = _project()
+    changed_case = replace(
+        before.standard_area_case,
+        clearance_m=before.standard_area_case.clearance_m - 1.0,
+        element_height_m=before.standard_area_case.element_height_m + 1.0,
+    )
+
+    assert changed_case.hook_allowance_m == before.standard_area_case.hook_allowance_m
+    assert classify_project_change(before, replace(before, standard_area_case=changed_case)) == "ENGINEERING"
+
+
+def test_every_effective_automatic_proposal_is_hashed_when_selection_is_not_accepted():
+    from crane_plan.recalculation import classify_project_change
+    from crane_plan.models import UnloadingZoneSelection
+    from crane_plan.unloading_zones import generate_unloading_proposals, snap_entrance_to_boundary
+
+    before = _project()
+    before.site.unloading_mode = "AUTOMATIC"
+    before.site.unloading_zone = []
+    entrance = snap_entrance_to_boundary((0, 10), before.site.boundary, "ENT-1")
+    proposals = list(generate_unloading_proposals(before.site, entrance).proposals[:2])
+    before.site.entrances = [entrance]
+    before.site.unloading_proposals = proposals
+    before.site.unloading_selection = UnloadingZoneSelection([proposals[0].id], accepted=False)
+    after = replace(before, site=replace(before.site, unloading_proposals=[
+        proposals[0],
+        replace(
+            proposals[1],
+            working_polygon=[(x + 0.25, y) for x, y in proposals[1].working_polygon],
+        ),
+    ]))
 
     assert classify_project_change(before, after) == "ENGINEERING"
 

@@ -6,6 +6,7 @@ import json
 import hashlib
 import math
 import queue
+import shutil
 import threading
 import tkinter as tk
 from copy import deepcopy
@@ -40,6 +41,7 @@ from .models import (
     RestrictedZoneKind,
     ScenarioResult,
     SiteInput,
+    StandardAreaLoadCase,
     UnloadingMode,
     UnloadingZoneSelection,
     WorkflowStage,
@@ -48,7 +50,13 @@ from .models import (
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
-from .recalculation import CalculationState, RecalculationCoordinator, accept_warning, current_warning_acceptances
+from .recalculation import (
+    CalculationState,
+    RecalculationCoordinator,
+    accept_warning,
+    current_warning_acceptances,
+    engineering_input_sha256,
+)
 from .pprk_models import ApprovalSlot, ExternalDocument, PPRKReleaseConfig, ReleaseStatus, TemplateOverride
 from .pprk_merge import verify_external_revision
 from .pprk_templates import load_template_catalog
@@ -66,6 +74,8 @@ from .calculation_models import CatalogBundle, CalculationSettings, SearchProgre
 from .stage1_workflow import (
     ALGORITHM_VERSION as STAGE1_ALGORITHM_VERSION,
     WarningAcknowledgement,
+    accepted_stage1_release_inputs,
+    load_accepted_stage1_release_inputs,
     accept_stage1_variant,
     load_accepted_stage1_settings,
     preview_stage1_variant,
@@ -242,10 +252,36 @@ class CranePlanApp(tk.Tk):
         self.project_identity_required_for_calculation = False
         self.standard_case_summary = "1600 + 200 = 1800 кг; высота +6,8 м"
         self.special_loads_enabled = False
+        self.calculation_input_mode = CalculationInputMode.STANDARD_AREA
+        self.standard_area_case = StandardAreaLoadCase()
         self.site_entrances = []
         self.unloading_proposals = []
         self.selected_unloading_proposal_id = None
+        self.unloading_selection_accepted = False
         self.unloading_mode = UnloadingMode.AUTOMATIC
+
+    def _restore_workflow_project_state(self, project: ProjectInput) -> None:
+        self.workflow_stage = project.workflow_stage
+        self.accepted_stage1_sha256 = project.accepted_stage1_sha256
+        self.calculation_input_mode = project.calculation_input_mode
+        self.standard_area_case = deepcopy(project.standard_area_case)
+        self.special_loads_enabled = (
+            project.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
+            or bool(project.loads) or bool(project.work_points)
+        )
+        self.unloading_selection_accepted = project.site.unloading_selection.accepted
+
+    def _restore_accepted_release_inputs(self, project: ProjectInput) -> None:
+        if self._stage1_project_dir is None:
+            raise ValueError("Папка принятого расчёта не задана")
+        scenario, verification = load_accepted_stage1_release_inputs(
+            self._stage1_project_dir, project, self._stage1_catalog(),
+        )
+        self.scenarios = [scenario]
+        self.scenario_verifications = [verification]
+        self.selected_release_index = 0
+        if "release_variant_combo" in self.__dict__:
+            self._refresh_release_variant_choices()
 
     def _enable_special_loads(self) -> None:
         self.special_loads_enabled = True
@@ -268,6 +304,7 @@ class CranePlanApp(tk.Tk):
         self.site_entrances.append(entrance)
         self.unloading_proposals.extend(generated.proposals)
         self.selected_unloading_proposal_id = generated.proposals[0].id
+        self.unloading_selection_accepted = False
         self.unloading_mode = UnloadingMode.AUTOMATIC
         self.unloading_points = list(generated.proposals[0].working_polygon)
         if "status" in self.__dict__:
@@ -300,14 +337,25 @@ class CranePlanApp(tk.Tk):
             )
             for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))
         ]
-        adjusted = adjust_proposal(proposal, working, orientation_deg)
-        if not polygon_inside_polygon(adjusted.working_polygon, self.site_points):
-            raise ValueError("Зона разгрузки должна полностью находиться внутри площадки")
+        site = SiteInput(
+            boundary=list(self.site_points),
+            building=list(self.building_points),
+            restricted_zones=list(self.restricted_zones),
+            unloading_mode=UnloadingMode.AUTOMATIC,
+        )
+        entrance = next(
+            (item for item in self.site_entrances if item.id == proposal.entrance_id),
+            None,
+        )
+        adjusted = adjust_proposal(
+            proposal, working, orientation_deg, site=site, entrance=entrance,
+        )
         self.unloading_proposals = [
             adjusted if item.id == adjusted.id else item
             for item in self.unloading_proposals
         ]
         self.unloading_points = list(adjusted.working_polygon)
+        self.unloading_selection_accepted = True
         return adjusted
 
     def _edit_selected_unloading_dialog(self) -> None:
@@ -1563,7 +1611,13 @@ class CranePlanApp(tk.Tk):
             raise ValueError("Выполните расчёт и выберите вариант для выпуска.")
         require_selected_protocol(index, self.scenario_verifications[index])
         project = self._project()
-        if not self._calculation_is_current(project):
+        accepted_current = (
+            self.__dict__.get("workflow_stage") is WorkflowStage.PPRK
+            and bool(self.__dict__.get("accepted_stage1_sha256", ""))
+            and engineering_input_sha256(project)
+            == self.__dict__.get("accepted_stage1_sha256", "")
+        )
+        if not accepted_current and not self._calculation_is_current(project):
             raise ValueError("Данные изменились после расчёта. Выполните расчёт повторно.")
         if "release_vars" in self.__dict__:
             project.pprk_release = self._editor_config()
@@ -1612,12 +1666,7 @@ class CranePlanApp(tk.Tk):
                 if project.site.unloading_selection.selected_proposal_ids else None
             )
             self.unloading_mode=project.site.unloading_mode
-            self.workflow_stage=project.workflow_stage
-            self.accepted_stage1_sha256=project.accepted_stage1_sha256
-            self.special_loads_enabled=(
-                project.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
-                or bool(project.loads) or bool(project.work_points)
-            )
+            self._restore_workflow_project_state(project)
             self.current_zone_points=[]; self.current_storage_points=[]; self.closed_contours={"site","building"}
             if self.unloading_points: self.closed_contours.add("unloading")
             self.m_per_pixel=project.plan_m_per_pixel or None; self.origin_px=(project.plan_origin_x_px,project.plan_origin_y_px) if self.m_per_pixel else None
@@ -1644,6 +1693,8 @@ class CranePlanApp(tk.Tk):
             else: self.section_label.config(text="Исходный разрез не найден; выберите PDF повторно")
             self._reset_calculation_results(); self.report_page_order=None; self.report_excluded_pages.clear()
             self._restore_stage1_settings(self._stage1_project_dir)
+            if project.workflow_stage is WorkflowStage.PPRK and project.accepted_stage1_sha256:
+                self._restore_accepted_release_inputs(project)
             self._refresh_stage2_gate()
             self.status.set(f"Проект открыт: {Path(path).parent}")
         except Exception as exc: messagebox.showerror("Проект не открыт",str(exc))
@@ -2654,6 +2705,14 @@ class CranePlanApp(tk.Tk):
         self._stage1_restored_settings = current_settings
         self.workflow_stage = WorkflowStage.PPRK
         self.accepted_stage1_sha256 = package.envelope["engineering_input_sha256"]
+        scenario, verification = accepted_stage1_release_inputs(
+            self._stage1_run, variant_id,
+        )
+        self.scenarios = [scenario]
+        self.scenario_verifications = [verification]
+        self.selected_release_index = 0
+        if "release_variant_combo" in self.__dict__:
+            self._refresh_release_variant_choices()
         self._refresh_stage2_gate()
         self.status.set("Вариант этапа 1 принят. Этап 2 разблокирован.")
         if "tk" in self.__dict__:
@@ -3126,7 +3185,14 @@ class CranePlanApp(tk.Tk):
                 entrances=list(self.site_entrances),
                 unloading_mode=self.unloading_mode,
                 unloading_proposals=list(self.unloading_proposals),
-                unloading_selection=UnloadingZoneSelection(selected_ids, bool(selected_ids)),
+                unloading_selection=UnloadingZoneSelection(
+                    selected_ids,
+                    bool(selected_ids) and bool(self.__dict__.get("unloading_selection_accepted", False)),
+                    user_adjusted=any(
+                        item.id in selected_ids and item.origin.value == "USER_ADJUSTED"
+                        for item in self.unloading_proposals
+                    ),
+                ),
             ),
             loads=loads,work_points=work_points,priority=self.priority.get(),hours_per_day=float(self.hours.get()),utilization=float(self.utilization.get()),protective_screen_possible=self.screen_possible.get(),
             commercial_offer_present=self.commercial_offer.get(),commercial_offer_daily_cost=float(self.daily_cost.get()),source_plan_pdf=self.plan_pdf,source_section_pdf=self.section_pdf,
@@ -3139,7 +3205,12 @@ class CranePlanApp(tk.Tk):
             warning_acceptances=list(self.warning_acceptances),
             workflow_stage=self.workflow_stage,
             accepted_stage1_sha256=self.accepted_stage1_sha256,
-            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+            calculation_input_mode=self.__dict__.get(
+                "calculation_input_mode", CalculationInputMode.STANDARD_AREA,
+            ),
+            standard_area_case=deepcopy(
+                self.__dict__.get("standard_area_case", StandardAreaLoadCase()),
+            ),
         )
         if self.origin_px and self.m_per_pixel:
             project.plan_origin_x_px = self.origin_px[0]
@@ -3318,6 +3389,13 @@ class CranePlanApp(tk.Tk):
                 saved = replace(project)
                 (directory / "sources").mkdir()
                 (directory / "reports").mkdir()
+                accepted_project_dir = self.__dict__.get("_stage1_project_dir")
+                accepted_calculation = (
+                    accepted_project_dir / "calculation"
+                    if accepted_project_dir is not None else None
+                )
+                if accepted_calculation is not None and accepted_calculation.is_dir():
+                    shutil.copytree(accepted_calculation, directory / "calculation")
                 for key, role in (("source_plan_pdf", "план"), ("source_section_pdf", "разрез")):
                     source = getattr(project, key)
                     if source:

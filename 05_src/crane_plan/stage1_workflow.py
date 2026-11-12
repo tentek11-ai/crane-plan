@@ -33,9 +33,18 @@ from .engine.service import ENGINE_VERSION
 from .engine.verification import VerificationCheck
 from .models import ProjectInput
 from .recalculation import engineering_input_sha256
-from .project_io import load_project_calculation_package, save_project_calculation_package
+from .project_io import (
+    load_project_calculation_package,
+    save_project_calculation_package,
+    scenario_result_from_dict,
+)
 from .stage1_report import Stage1ReportMetadata, generate_stage1_report
-from .stage1_search import expand_stage1_operations, search_candidates, verify_candidate
+from .stage1_search import (
+    classify_stage1_readiness,
+    expand_stage1_operations,
+    search_candidates,
+    verify_candidate,
+)
 from .stage1_validation import validate_stage1_inputs
 from .unloading_zones import resolve_unloading_sources
 from .variant_ranking import rank_balanced, select_diverse
@@ -72,6 +81,7 @@ class CalculationRun:
     diagnostics: tuple[Stage1Issue, ...]
     no_result_reason: str
     metadata: Stage1ReportMetadata | None
+    catalog: CatalogBundle | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +114,12 @@ def _issue_summary(issues: tuple[Stage1Issue, ...]) -> tuple[str, ...]:
 
 
 def _verification_checks(project, candidate, catalog) -> tuple[VerificationCheck, ...]:
+    verification = _verify_release_candidate(project, candidate, catalog)
+    report = verification.engine_result.verification if verification.engine_result else None
+    return tuple(report.checks) if report is not None else ()
+
+
+def _verify_release_candidate(project, candidate, catalog):
     verification_project = deepcopy(project)
     if not verification_project.site.unloading_zone and candidate.unloading_proposal_ids:
         proposals = {item.id: item for item in resolve_unloading_sources(verification_project)}
@@ -111,14 +127,49 @@ def _verification_checks(project, candidate, catalog) -> tuple[VerificationCheck
         if selected is None:
             raise ValueError("Выбранная расчётом зона разгрузки отсутствует в исходных данных")
         verification_project.site.unloading_zone = list(selected.working_polygon)
-    verification = verify_candidate(
+    return verify_candidate(
         verification_project,
         candidate,
         expand_stage1_operations(verification_project),
         catalog,
     )
-    report = verification.engine_result.verification if verification.engine_result else None
-    return tuple(report.checks) if report is not None else ()
+
+
+def accepted_stage1_release_inputs(
+    run: CalculationRun,
+    variant_id: str,
+):
+    """Return the exact accepted scenario and its independently rebuilt protocol."""
+    matches = [item for item in run.variants if item.candidate_id == variant_id]
+    if len(matches) != 1:
+        raise ValueError("Выбранный вариант отсутствует в текущем расчёте")
+    scenario = deepcopy(matches[0].candidate)
+    if run.catalog is None:
+        raise ValueError("Каталог принятого расчёта недоступен")
+    verification = _verify_release_candidate(run.project, scenario, run.catalog)
+    if not classify_stage1_readiness(verification).technical_feasible:
+        raise ValueError("Принятый вариант не прошёл повторную инженерную проверку")
+    return scenario, verification
+
+
+def load_accepted_stage1_release_inputs(
+    project_dir: Path,
+    project: ProjectInput,
+    catalog: CatalogBundle,
+):
+    """Restore and independently verify the accepted Stage 1 scenario after reopening."""
+    package = load_project_calculation_package(project_dir)
+    matches = [
+        item for item in package.ranked_variants
+        if item.get("candidate_id") == package.selected_id
+    ]
+    if len(matches) != 1:
+        raise ValueError("Принятый расчётный вариант отсутствует в пакете")
+    scenario = scenario_result_from_dict(matches[0]["candidate"])
+    verification = _verify_release_candidate(project, scenario, catalog)
+    if not classify_stage1_readiness(verification).technical_feasible:
+        raise ValueError("Сохранённый вариант не прошёл повторную инженерную проверку")
+    return scenario, verification
 
 
 def _warning_codes(candidate, checks: tuple[VerificationCheck, ...]) -> tuple[str, ...]:
@@ -172,7 +223,7 @@ def run_stage1(
             {}, issues, _issue_summary(errors), None, (), (),
             MappingProxyType({}), MappingProxyType({}),
             MappingProxyType({}), MappingProxyType({}), (),
-            _no_result_reason(None, 0, len(issues)), None,
+            _no_result_reason(None, 0, len(issues)), None, catalog,
         )
 
     snapshot = canonical_input_snapshot(frozen_project, settings, catalog.digest)
@@ -214,7 +265,7 @@ def run_stage1(
         snapshot, warnings_from_inputs, result_summary, outcome, ranked, variants,
         MappingProxyType(protocols), MappingProxyType(warnings),
         MappingProxyType(snapshots), MappingProxyType(fingerprints), diagnostics,
-        result_explanation, metadata,
+        result_explanation, metadata, catalog,
     )
 
 

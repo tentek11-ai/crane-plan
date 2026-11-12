@@ -19,7 +19,7 @@ from .calculation_models import (
     RankedVariant,
     SheetArtifact,
 )
-from .models import ProjectInput, RestrictedZone
+from .models import ProjectInput, RestrictedZone, UnloadingMode
 
 
 PACKAGE_SCHEMA_VERSION = 1
@@ -711,6 +711,8 @@ def canonical_input_snapshot(
         raise ValueError("catalog_digest is required")
     site = project.site
     selected_ids = set(site.unloading_selection.selected_proposal_ids)
+    if not site.unloading_selection.accepted:
+        selected_ids = {item.id for item in site.unloading_proposals}
     selected_proposals = [
         asdict(item) for item in site.unloading_proposals if item.id in selected_ids
     ]
@@ -729,6 +731,9 @@ def canonical_input_snapshot(
             "rigging_kg": project.standard_area_case.rigging_kg,
             "total_kg": project.standard_area_case.total_kg,
             "hook_allowance_m": project.standard_area_case.hook_allowance_m,
+            "clearance_m": project.standard_area_case.clearance_m,
+            "element_height_m": project.standard_area_case.element_height_m,
+            "rigging_height_m": project.standard_area_case.rigging_height_m,
             "version": project.standard_area_case.version,
         },
         "source_files": {
@@ -747,7 +752,7 @@ def canonical_input_snapshot(
             "building": site.building,
             "restricted_zones": [_zone_snapshot(zone) for zone in site.restricted_zones],
             "unloading_zone": site.unloading_zone,
-            "unloading_mode": site.unloading_mode.value,
+            "unloading_mode": UnloadingMode(site.unloading_mode).value,
             "entrances": [asdict(item) for item in site.entrances],
             "selected_unloading_proposals": selected_proposals,
             "storage_zones": site.storage_zones,

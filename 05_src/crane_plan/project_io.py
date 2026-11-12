@@ -6,7 +6,11 @@ import json
 import re
 import shutil
 import os
+import types
+import typing
+from dataclasses import fields, is_dataclass
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,6 +23,7 @@ from .models import (
     RestrictedZone,
     RestrictedZoneKind,
     SiteInput,
+    ScenarioResult,
     StandardAreaLoadCase,
     WarningAcceptance,
     WorkflowStage,
@@ -30,6 +35,61 @@ from .pprk_models import PPRKReleaseConfig
 def safe_name(value: str) -> str:
     value = re.sub(r'[<>:"/\\|?*]+', "_", value).strip(" .")
     return value or "Без названия"
+
+
+def _restore_typed(value, expected_type):
+    if expected_type is typing.Any or expected_type is None:
+        return value
+    origin = typing.get_origin(expected_type)
+    arguments = typing.get_args(expected_type)
+    if origin in (typing.Union, types.UnionType):
+        if value is None and type(None) in arguments:
+            return None
+        for candidate in arguments:
+            if candidate is type(None):
+                continue
+            try:
+                return _restore_typed(value, candidate)
+            except (TypeError, ValueError):
+                continue
+        return value
+    if origin is list:
+        item_type = arguments[0] if arguments else typing.Any
+        return [_restore_typed(item, item_type) for item in value]
+    if origin is tuple:
+        if len(arguments) == 2 and arguments[1] is Ellipsis:
+            return tuple(_restore_typed(item, arguments[0]) for item in value)
+        return tuple(
+            _restore_typed(item, item_type)
+            for item, item_type in zip(value, arguments)
+        )
+    if origin is dict:
+        key_type, item_type = arguments or (typing.Any, typing.Any)
+        return {
+            _restore_typed(key, key_type): _restore_typed(item, item_type)
+            for key, item in value.items()
+        }
+    if origin is typing.Literal:
+        return value
+    if isinstance(expected_type, type) and issubclass(expected_type, Enum):
+        return expected_type(value)
+    if isinstance(expected_type, type) and is_dataclass(expected_type):
+        hints = typing.get_type_hints(expected_type)
+        return expected_type(**{
+            field.name: _restore_typed(value[field.name], hints.get(field.name, typing.Any))
+            for field in fields(expected_type)
+            if field.name in value
+        })
+    if expected_type in (str, int, float, bool):
+        return expected_type(value)
+    return value
+
+
+def scenario_result_from_dict(value: dict[str, object]) -> ScenarioResult:
+    """Rehydrate the immutable accepted candidate stored in a calculation package."""
+    if not isinstance(value, dict):
+        raise ValueError("Снимок расчётного варианта повреждён")
+    return _restore_typed(value, ScenarioResult)
 
 
 def project_folder_name(project: ProjectInput) -> str:

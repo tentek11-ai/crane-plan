@@ -53,6 +53,7 @@ def test_radius_coverage_fails_when_obstacle_disconnects_building_from_unloading
 
     assert not result.covered
     assert result.uncovered_witnesses[0].reason == "DISCONNECTED_FROM_UNLOADING"
+    assert result.algorithm_version == "CONNECTED-VISIBILITY-REGION-V2"
 
 
 def test_route_around_polygon_obstacle_can_connect_full_building_region():
@@ -81,3 +82,22 @@ def test_unconfirmed_restricted_zones_make_proof_conditional_not_false():
     assert check.code == "CONTINUOUS_SERVICE_REGION"
     assert check.passed
     assert check.review_required
+from dataclasses import replace
+
+
+
+def test_sector_sliver_through_building_is_not_continuous_service():
+    placement = replace(
+        SCENARIO.placements[0],
+        allowed_sector_start_deg=10.0,
+        allowed_sector_end_deg=365.0,
+    )
+    scenario = replace(SCENARIO, placements=[placement])
+    capacity = verify_capacity_coverage(REQUIREMENT, scenario, [CONFIG])
+
+    result = verify_service_region_coverage(
+        project(), REQUIREMENT, scenario, capacity, ((-4.0, 0.0),)
+    )
+
+    assert not result.covered
+    assert result.uncovered_witnesses[0].reason == "DISCONNECTED_FROM_UNLOADING"

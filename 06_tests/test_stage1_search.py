@@ -30,6 +30,33 @@ def test_evidence_only_review_is_technically_feasible():
     assert not readiness.evidence_ok
 
 
+def test_evidence_only_review_keeps_preliminary_candidate(monkeypatch):
+    candidate = scenario(0.0)
+    check = SimpleNamespace(code="SOURCE_EVIDENCE", passed=True, review_required=True)
+    verification = SimpleNamespace(
+        release_allowed=False,
+        messages=("SOURCE_EVIDENCE: требуется подтверждение",),
+        engine_result=SimpleNamespace(verification=SimpleNamespace(checks=(check,))),
+    )
+    monkeypatch.setattr(
+        search_module,
+        "_run_optimizer_batch",
+        lambda *args, **kwargs: [candidate],
+    )
+    monkeypatch.setattr(search_module, "verify_candidate", lambda *args, **kwargs: verification)
+    monkeypatch.setattr(search_module, "recalculate_operation_metrics", lambda _p, item, _c: item)
+    monkeypatch.setattr(search_module, "_passport_jibs_match", lambda *args: True)
+
+    outcome = search_module._search_fixed_unloading(
+        project(), bundle(), CalculationSettings(time_limit_s=5), allowed_crane_counts=(1,)
+    )
+
+    assert outcome.status is SearchStatus.COMPLETE
+    assert len(outcome.candidates) == 1
+    assert outcome.candidates[0].status == "PASS_WITH_CONDITIONS"
+    assert outcome.candidates[0].stage1_release_verified
+
+
 @pytest.mark.parametrize("code", ["CAPACITY", "HEIGHT", "CONTINUOUS_SERVICE_REGION", "ROUTE_CLEAR"])
 def test_capacity_height_coverage_or_route_failure_is_not_technically_feasible(code):
     check = SimpleNamespace(code=code, passed=False, review_required=False)

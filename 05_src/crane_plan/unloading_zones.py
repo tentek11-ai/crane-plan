@@ -91,7 +91,7 @@ def resolve_unloading_sources(project: ProjectInput) -> tuple[UnloadingZonePropo
             origin=ProposalOrigin.MANUAL_LEGACY,
         ),)
     selected = set(site.unloading_selection.selected_proposal_ids)
-    if selected:
+    if selected and site.unloading_selection.accepted:
         return tuple(item for item in site.unloading_proposals if item.id in selected)
     if site.unloading_proposals:
         return tuple(site.unloading_proposals)
@@ -151,6 +151,9 @@ def adjust_proposal(
     proposal: UnloadingZoneProposal,
     working_polygon: list[Point],
     orientation_deg: float,
+    *,
+    site: SiteInput | None = None,
+    entrance: SiteEntrance | None = None,
 ) -> UnloadingZoneProposal:
     """Return an atomically adjusted proposal while preserving the vehicle footprint."""
     errors = validate_polygon(working_polygon, "Зона разгрузки")
@@ -184,10 +187,18 @@ def adjust_proposal(
         proposal.vehicle_length_m,
         proposal.vehicle_width_m,
     )
+    corridor = (
+        _entrance_corridor(site, entrance, center)
+        if entrance is not None and site is not None
+        else _corridor(entrance.point, center, entrance.opening_width_m)
+        if entrance is not None
+        else list(proposal.access_corridor)
+    )
     adjusted = replace(
         proposal,
         working_polygon=list(working_polygon),
         vehicle_polygon=vehicle,
+        access_corridor=corridor,
         orientation_deg=orientation_deg,
         working_length_m=working_length,
         working_width_m=working_width,
@@ -196,6 +207,16 @@ def adjust_proposal(
     )
     if validate_adjusted_proposal(adjusted):
         raise ValueError("Зона разгрузки не вмещает габарит автомобиля")
+    if site is not None:
+        code = _rejection_code(site, adjusted.working_polygon, adjusted.access_corridor)
+        messages = {
+            "UNLOAD_ZONE_OUTSIDE_SITE": "Зона разгрузки должна находиться внутри площадки",
+            "UNLOAD_ZONE_BUILDING": "Зона разгрузки пересекает здание",
+            "UNLOAD_ZONE_RESTRICTED": "Зона разгрузки пересекает запретную зону",
+            "UNLOAD_ACCESS_PRECHECK_FAILED": "Коридор доступа к зоне разгрузки недопустим",
+        }
+        if code:
+            raise ValueError(messages.get(code, "Недопустимая зона разгрузки"))
     return adjusted
 
 
@@ -309,6 +330,25 @@ def _corridor(start: Point, end: Point, width: float) -> list[Point]:
         (end[0] + normal[0] * width / 2, end[1] + normal[1] * width / 2),
         (end[0] - normal[0] * width / 2, end[1] - normal[1] * width / 2),
         (start[0] - normal[0] * width / 2, start[1] - normal[1] * width / 2),
+    ]
+
+
+def _entrance_corridor(site: SiteInput, entrance: SiteEntrance, end: Point) -> list[Point]:
+    """Connect the boundary opening to the moved zone without spilling outside at the gate."""
+    start = site.boundary[entrance.boundary_segment_index]
+    finish = site.boundary[(entrance.boundary_segment_index + 1) % len(site.boundary)]
+    edge_dx, edge_dy = finish[0] - start[0], finish[1] - start[1]
+    edge_length = max(hypot(edge_dx, edge_dy), EPS)
+    tangent = (edge_dx / edge_length, edge_dy / edge_length)
+    dx, dy = end[0] - entrance.point[0], end[1] - entrance.point[1]
+    route_length = max(hypot(dx, dy), EPS)
+    normal = (-dy / route_length, dx / route_length)
+    half = entrance.opening_width_m / 2.0
+    return [
+        (entrance.point[0] - tangent[0] * half, entrance.point[1] - tangent[1] * half),
+        (end[0] + normal[0] * half, end[1] + normal[1] * half),
+        (end[0] - normal[0] * half, end[1] - normal[1] * half),
+        (entrance.point[0] + tangent[0] * half, entrance.point[1] + tangent[1] * half),
     ]
 
 

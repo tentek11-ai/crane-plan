@@ -298,6 +298,7 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     item = variant("selected")
     app._stage1_run = run_result(variants=(item,))
     app._stage1_run.warning_codes = {"selected": ()}
+    app._stage1_run.catalog = SimpleNamespace()
     app._stage1_accept_paths = lambda _variant_id: (tmp_path / "report.pdf", tmp_path / "project")
     current = project()
     app._project = lambda **_kwargs: current
@@ -309,7 +310,15 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
         canonical_sha256="a" * 64,
         envelope={"engineering_input_sha256": "e" * 64},
     )
-    with patch("crane_plan.app.accept_stage1_variant", return_value=package) as accept:
+    release_scenario = SimpleNamespace(name="accepted-scenario")
+    release_verification = SimpleNamespace(status=SimpleNamespace(value="VERIFIED"))
+    with (
+        patch("crane_plan.app.accept_stage1_variant", return_value=package) as accept,
+        patch(
+            "crane_plan.app.accepted_stage1_release_inputs",
+            return_value=(release_scenario, release_verification),
+        ),
+    ):
         app._accept_stage1_variant("selected")
     assert accept.call_args.args[:2] == (app._stage1_run, "selected")
     assert accept.call_args.kwargs["current_project"] is current
@@ -317,6 +326,9 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     assert app.refreshed
     assert app.workflow_stage is WorkflowStage.PPRK
     assert app.accepted_stage1_sha256 == "e" * 64
+    assert app.scenarios == [release_scenario]
+    assert app.scenario_verifications == [release_verification]
+    assert app.selected_release_index == 0
 
 
 def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
@@ -324,6 +336,7 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
     item = variant("selected")
     app._stage1_run = run_result(variants=(item,))
     app._stage1_run.warning_codes = {"selected": ("WARN-A", "WARN-B")}
+    app._stage1_run.catalog = SimpleNamespace()
     app._stage1_accept_paths = lambda _variant_id: (tmp_path / "report.pdf", tmp_path / "project")
     app._project = lambda **_kwargs: project()
     app._stage1_settings = lambda: "current-settings"
@@ -334,6 +347,10 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
             "crane_plan.app.accept_stage1_variant",
             return_value=SimpleNamespace(envelope={"engineering_input_sha256": "e" * 64}),
         ) as accept,
+        patch(
+            "crane_plan.app.accepted_stage1_release_inputs",
+            return_value=(SimpleNamespace(), SimpleNamespace()),
+        ),
     ):
         app._accept_stage1_variant("selected")
     acknowledgement = accept.call_args.kwargs["warning_ack"]
@@ -465,7 +482,7 @@ def test_stage1_public_handlers_exist():
 
 
 def test_new_project_opens_minimal_arrangement_stage():
-    from crane_plan.models import WorkflowStage
+    from crane_plan.models import CalculationInputMode, WorkflowStage
 
     app = object.__new__(CranePlanApp)
     app._initialize_workflow_state()
@@ -474,6 +491,67 @@ def test_new_project_opens_minimal_arrangement_stage():
     assert app.pprk_stage_locked
     assert not app.project_identity_required_for_calculation
     assert app.standard_case_summary == "1600 + 200 = 1800 кг; высота +6,8 м"
+    assert app.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+    assert app.standard_area_case.total_kg == 1800.0
+
+
+def test_loaded_project_restores_engineering_mode_and_standard_case():
+    from crane_plan.models import CalculationInputMode, StandardAreaLoadCase
+
+    app = object.__new__(CranePlanApp)
+    app._initialize_workflow_state()
+    source = project()
+    source.calculation_input_mode = CalculationInputMode.EXPLICIT_OPERATIONS
+    source.standard_area_case = StandardAreaLoadCase(
+        enabled=False, load_kg=1700, rigging_kg=250,
+        clearance_m=1.5, element_height_m=4.0, rigging_height_m=2.0,
+        version="CUSTOM",
+    )
+
+    app._restore_workflow_project_state(source)
+
+    assert app.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
+    assert app.standard_area_case == source.standard_area_case
+
+
+def test_stage2_release_uses_engineering_hash_so_documentary_edit_stays_current():
+    from crane_plan.models import WorkflowStage
+    from crane_plan.recalculation import engineering_input_sha256
+
+    app = app_shell()
+    current = project()
+    current.author = "Другой автор"
+    app.workflow_stage = WorkflowStage.PPRK
+    app.accepted_stage1_sha256 = engineering_input_sha256(current)
+    app.scenarios = [SimpleNamespace(name="accepted")]
+    app.scenario_verifications = [SimpleNamespace(name="protocol")]
+    app.selected_release_index = 0
+    app.release_variant_var = Var("")
+    app._project = lambda **_kwargs: current
+    app._calculation_is_current = lambda _project: False
+
+    with patch("crane_plan.app.require_selected_protocol"):
+        released = app._current_release_inputs()
+
+    assert released[:3] == (current, app.scenarios[0], app.scenario_verifications[0])
+
+
+def test_reopen_restores_accepted_scenario_for_stage2(tmp_path):
+    app = app_shell()
+    app._stage1_project_dir = tmp_path
+    app._stage1_catalog = lambda: SimpleNamespace()
+    accepted = SimpleNamespace(name="accepted")
+    protocol = SimpleNamespace(name="protocol")
+
+    with patch(
+        "crane_plan.app.load_accepted_stage1_release_inputs",
+        return_value=(accepted, protocol),
+    ):
+        app._restore_accepted_release_inputs(project())
+
+    assert app.scenarios == [accepted]
+    assert app.scenario_verifications == [protocol]
+    assert app.selected_release_index == 0
 
 
 def test_special_load_editor_is_opt_in():

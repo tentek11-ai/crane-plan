@@ -1,6 +1,6 @@
 import pytest
 
-from crane_plan.models import ProjectInput, SiteInput, UnloadingMode
+from crane_plan.models import ProjectInput, SiteInput, UnloadingMode, UnloadingZoneSelection
 from crane_plan.unloading_zones import (
     DEFAULT_VEHICLE_PROFILES,
     adjust_proposal,
@@ -100,3 +100,50 @@ def test_valid_move_rotate_resize_marks_user_adjusted():
     assert adjusted.origin.value == "USER_ADJUSTED"
     assert proposal_contains_vehicle(adjusted)
     assert proposal.origin.value == "GENERATED"
+
+
+def test_displayed_proposal_does_not_constrain_search_without_explicit_acceptance():
+    site = SiteInput(
+        [(0, 0), (60, 0), (60, 50), (0, 50)],
+        [(35, 20), (50, 20), (50, 35), (35, 35)],
+        unloading_mode=UnloadingMode.AUTOMATIC,
+    )
+    entrance = snap_entrance_to_boundary((15, 0), site.boundary, "ENT-1")
+    proposals = list(generate_unloading_proposals(site, entrance).proposals[:3])
+    site.entrances = [entrance]
+    site.unloading_proposals = proposals
+    site.unloading_selection = UnloadingZoneSelection([proposals[0].id], accepted=False)
+    project = ProjectInput("", "", 2026, "", "", 0, 10, site, [], [])
+
+    assert resolve_unloading_sources(project) == tuple(proposals)
+
+    site.unloading_selection.accepted = True
+    assert resolve_unloading_sources(project) == (proposals[0],)
+
+
+def test_adjustment_rejects_building_overlap_and_rebuilds_access_corridor():
+    site = SiteInput(
+        [(0, 0), (60, 0), (60, 50), (0, 50)],
+        [(35, 20), (50, 20), (50, 35), (35, 35)],
+        unloading_mode=UnloadingMode.AUTOMATIC,
+    )
+    entrance = snap_entrance_to_boundary((15, 0), site.boundary, "ENT-1")
+    proposal = generate_unloading_proposals(site, entrance).proposals[0]
+
+    with pytest.raises(ValueError, match="здани|доступ|разгруз",):
+        adjust_proposal(
+            proposal,
+            [(35, 20), (50, 20), (50, 27), (35, 27)],
+            0.0,
+            site=site,
+            entrance=entrance,
+        )
+
+    moved = adjust_proposal(
+        proposal,
+        [(2, 10), (30, 10), (30, 20), (2, 20)],
+        0.0,
+        site=site,
+        entrance=entrance,
+    )
+    assert moved.access_corridor != proposal.access_corridor

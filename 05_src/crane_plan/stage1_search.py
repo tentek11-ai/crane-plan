@@ -249,8 +249,24 @@ def _search_fixed_unloading(
                 search_project, candidate, {item.id: item for item in catalog.optimizer},
             )
             verification = verify_candidate(search_project, candidate, operations, catalog)
-            if verification.release_allowed:
-                candidate = replace(candidate, stage1_release_verified=True)
+            readiness = classify_stage1_readiness(verification)
+            report = getattr(getattr(verification, "engine_result", None), "verification", None)
+            technically_feasible = readiness.technical_feasible or (
+                report is None and bool(getattr(verification, "release_allowed", False))
+            )
+            if technically_feasible:
+                messages = tuple(str(item) for item in getattr(verification, "messages", ()) if str(item).strip())
+                warnings = tuple(dict.fromkeys((*candidate.warnings, *messages)))
+                candidate = replace(
+                    candidate,
+                    status=(
+                        "PASS_WITH_CONDITIONS"
+                        if report is not None and (not readiness.evidence_ok or warnings)
+                        else candidate.status
+                    ),
+                    warnings=list(warnings),
+                    stage1_release_verified=True,
+                )
                 accepted.setdefault(_candidate_key(candidate), candidate)
             else:
                 diagnostics.extend(_candidate_diagnostics(
