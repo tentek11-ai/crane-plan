@@ -7,7 +7,17 @@ from types import SimpleNamespace
 import pytest
 
 from crane_plan.app import CranePlanApp
-from crane_plan.models import CalculationInputMode, Load, WorkflowStage, WorkPoint
+from crane_plan.models import (
+    CalculationInputMode,
+    Load,
+    ProposalOrigin,
+    SiteEntrance,
+    UnloadingMode,
+    UnloadingZoneProposal,
+    UnloadingZoneSelection,
+    WorkflowStage,
+    WorkPoint,
+)
 from crane_plan.project_io import load_project, save_project
 
 
@@ -142,6 +152,45 @@ def test_schema5_round_trip_preserves_minimal_workflow_state(tmp_path, legacy_pa
     assert reloaded.standard_area_case.total_kg == 1800.0
     assert reloaded.standard_area_case.hook_allowance_m == 6.8
     assert reloaded.accepted_stage1_sha256 == "a" * 64
+
+
+def test_schema5_round_trip_preserves_entrance_proposal_and_selection(tmp_path, legacy_payload):
+    legacy_payload.update(
+        {
+            "schema_version": 5,
+            "site": {
+                **legacy_payload["site"],
+                "entrances": [{
+                    "id": "ENT-1", "point": [0, 0], "boundary_segment_index": 0,
+                    "opening_width_m": 6.0, "enabled": True, "label": "Въезд 1",
+                }],
+                "unloading_mode": "AUTOMATIC",
+                "unloading_proposals": [{
+                    "id": "UNLOAD-ENT-1-A20-001", "entrance_id": "ENT-1", "profile_id": "A20",
+                    "working_polygon": [[0, 0], [22, 0], [22, 7], [0, 7]],
+                    "vehicle_polygon": [[1, 2], [21, 2], [21, 4.6], [1, 4.6]],
+                    "access_corridor": [[0, 0], [1, 0], [1, 6], [0, 6]],
+                    "orientation_deg": 0.0, "vehicle_length_m": 20.0, "vehicle_width_m": 2.6,
+                    "working_length_m": 22.0, "working_width_m": 7.0,
+                    "origin": "USER_ADJUSTED", "access_status": "PRELIMINARY", "diagnostics": [],
+                }],
+                "unloading_selection": {
+                    "selected_proposal_ids": ["UNLOAD-ENT-1-A20-001"], "accepted": True,
+                    "user_adjusted": True, "warning_comment": "Проверить проезд",
+                },
+            },
+        }
+    )
+    source = tmp_path / "project.json"
+    source.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    restored = load_project(source)
+    reloaded = load_project(save_project(tmp_path / "saved", restored))
+
+    assert reloaded.site.unloading_mode is UnloadingMode.AUTOMATIC
+    assert reloaded.site.entrances[0].id == "ENT-1"
+    assert reloaded.site.unloading_proposals[0].origin is ProposalOrigin.USER_ADJUSTED
+    assert reloaded.site.unloading_selection.selected_proposal_ids == ["UNLOAD-ENT-1-A20-001"]
 
 
 def test_critical_loads_round_trip_without_erasing_legacy_fields(tmp_path, legacy_payload):

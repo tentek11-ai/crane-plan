@@ -9,7 +9,7 @@ from math import hypot, isfinite
 from typing import Mapping, Sequence
 
 from .calculation_models import CalculationSettings, RankedVariant, VariantMetrics
-from .models import Placement, ProjectInput, ScenarioResult
+from .models import CalculationInputMode, Placement, ProjectInput, ScenarioResult
 
 
 _WEIGHTS = {
@@ -115,17 +115,28 @@ def rank_balanced(
     """Rank fully feasible candidates; lower total score is always better."""
     if settings.priority not in _WEIGHTS:
         raise ValueError(f"unsupported ranking priority: {settings.priority}")
+    minimal_mode = (
+        project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+        and project.standard_area_case.enabled
+    )
     feasible = sorted((
         item for item in candidates
         if item.status in {"PASS", "PASS_WITH_CONDITIONS"}
         and item.stage1_release_verified
-        and item.total_active_lifts > 0
-        and item.accounted_lifts == item.total_active_lifts
-        and bool(item.crane_work_hours)
+        and (
+            minimal_mode
+            or (
+                item.total_active_lifts > 0
+                and item.accounted_lifts == item.total_active_lifts
+                and bool(item.crane_work_hours)
+            )
+        )
         and not item.route_failures
     ), key=_candidate_key)
     if not feasible:
         return ()
+    if minimal_mode:
+        return _rank_minimal_standard_area(feasible, settings)
     identities = [_candidate_id(item) for item in feasible]
     raw_rows: list[dict[str, float]] = []
     cost_available = commercial_costs is not None
@@ -179,6 +190,74 @@ def rank_balanced(
         )
         ranked.append(RankedVariant(identity, candidate, metrics, 0))
     ranked.sort(key=lambda item: (item.metrics.total_score, item.candidate_id))
+    return tuple(replace(item, rank=index) for index, item in enumerate(ranked, start=1))
+
+
+def _rank_minimal_standard_area(
+    feasible: Sequence[ScenarioResult],
+    settings: CalculationSettings,
+) -> tuple[RankedVariant, ...]:
+    """Rank geometric arrangements without inventing productivity or cost data."""
+    identities = [_candidate_id(item) for item in feasible]
+    ranked: list[RankedVariant] = []
+    for candidate, identity in zip(feasible, identities):
+        route_length, turns, storage = _route_values(candidate)
+        restricted = _restricted_sector_count(candidate)
+        capacity, radius, height, reserve = _reserves(candidate)
+        crane_count = len(candidate.placements)
+        unloading_count = len(set(candidate.unloading_proposal_ids))
+        total_jib = sum(item.jib_length_m for item in candidate.placements)
+        complexity = _organizational_complexity(candidate, restricted)
+        raw = {
+            "duration_available": 0.0,
+            "duration_days": 0.0,
+            "total_active_lifts": 0.0,
+            "accounted_lifts": 0.0,
+            "max_crane_work_hours": 0.0,
+            "crane_count": float(crane_count),
+            "unloading_zone_count": float(unloading_count),
+            "cost_or_complexity": complexity,
+            "capacity_reserve": capacity,
+            "radius_reserve": radius,
+            "height_reserve": height,
+            "technical_reserve": reserve,
+            "total_jib_length_m": total_jib,
+            "route_length_m": route_length,
+            "route_turns": float(turns),
+            "storage_transfers": float(storage),
+            "restricted_sectors": float(restricted),
+            "technical_route": (1.0 - reserve) + route_length / 100.0 + restricted * 0.5,
+        }
+        normalized = {
+            "crane_count": float(max(0, crane_count - 1)),
+            "unloading_zone_count": float(max(0, unloading_count - 1)),
+            "technical_route": raw["technical_route"],
+        }
+        weighted = {
+            "crane_count": normalized["crane_count"],
+            "unloading_zone_count": normalized["unloading_zone_count"] * 0.25,
+            "technical_route": normalized["technical_route"] * 0.10,
+        }
+        metrics = VariantMetrics(
+            settings.priority,
+            (0.0, 0.0, 1.0),
+            raw,
+            normalized,
+            weighted,
+            sum(weighted.values()),
+            False,
+            "organizational_complexity",
+            "Календарная продолжительность и стоимость на этапе расстановки не рассчитываются: отсутствует ведомость подъёмов.",
+        )
+        ranked.append(RankedVariant(identity, candidate, metrics, 0))
+    ranked.sort(key=lambda item: (
+        len(item.candidate.placements),
+        len(set(item.candidate.unloading_proposal_ids)),
+        -item.metrics.raw["technical_reserve"],
+        item.metrics.raw["total_jib_length_m"],
+        item.metrics.raw["route_length_m"],
+        item.candidate_id,
+    ))
     return tuple(replace(item, rank=index) for index, item in enumerate(ranked, start=1))
 
 

@@ -39,6 +39,84 @@ class CalculationInputMode(str, Enum):
     EXPLICIT_OPERATIONS = "EXPLICIT_OPERATIONS"
 
 
+class UnloadingMode(str, Enum):
+    MANUAL = "MANUAL"
+    AUTOMATIC = "AUTOMATIC"
+
+
+class ProposalOrigin(str, Enum):
+    GENERATED = "GENERATED"
+    USER_ADJUSTED = "USER_ADJUSTED"
+    MANUAL_LEGACY = "MANUAL_LEGACY"
+
+
+class AccessCheckStatus(str, Enum):
+    PRELIMINARY = "PRELIMINARY"
+    FAILED = "FAILED"
+
+
+@dataclass
+class SiteEntrance:
+    id: str
+    point: Point
+    boundary_segment_index: int
+    opening_width_m: float = 6.0
+    enabled: bool = True
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        self.point = tuple(self.point)
+        if not self.id.strip():
+            raise ValueError("Идентификатор въезда не может быть пустым")
+        if type(self.boundary_segment_index) is not int or self.boundary_segment_index < 0:
+            raise ValueError("Индекс сегмента границы для въезда должен быть неотрицательным")
+        if any(not math.isfinite(value) for value in self.point) or not math.isfinite(self.opening_width_m) or self.opening_width_m <= 0:
+            raise ValueError("Координаты и ширина въезда должны быть конечными положительными значениями")
+
+
+@dataclass
+class UnloadingZoneProposal:
+    id: str
+    entrance_id: str
+    profile_id: str
+    working_polygon: list[Point]
+    vehicle_polygon: list[Point]
+    access_corridor: list[Point]
+    orientation_deg: float
+    vehicle_length_m: float
+    vehicle_width_m: float
+    working_length_m: float
+    working_width_m: float
+    access_status: AccessCheckStatus = AccessCheckStatus.PRELIMINARY
+    origin: ProposalOrigin = ProposalOrigin.GENERATED
+    diagnostics: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.access_status = AccessCheckStatus(self.access_status)
+        self.origin = ProposalOrigin(self.origin)
+        self.working_polygon = [tuple(point) for point in self.working_polygon]
+        self.vehicle_polygon = [tuple(point) for point in self.vehicle_polygon]
+        self.access_corridor = [tuple(point) for point in self.access_corridor]
+        if not self.id.strip() or not self.entrance_id.strip() or not self.profile_id.strip():
+            raise ValueError("Идентификатор предложения, въезда и профиля не может быть пустым")
+        dimensions = (
+            self.vehicle_length_m,
+            self.vehicle_width_m,
+            self.working_length_m,
+            self.working_width_m,
+        )
+        if any(not math.isfinite(value) or value <= 0 for value in dimensions):
+            raise ValueError("Размеры зоны разгрузки должны быть конечными положительными числами")
+
+
+@dataclass
+class UnloadingZoneSelection:
+    selected_proposal_ids: list[str] = field(default_factory=list)
+    accepted: bool = False
+    user_adjusted: bool = False
+    warning_comment: str = ""
+
+
 @dataclass
 class StandardAreaLoadCase:
     enabled: bool = True
@@ -221,8 +299,32 @@ class SiteInput:
     storage_zones: list[list[Point]] = field(default_factory=list)
     min_crane_to_building_m: float = 1.0
     max_crane_to_building_m: float = 25.0
+    entrances: list[SiteEntrance] = field(default_factory=list)
+    unloading_mode: UnloadingMode = UnloadingMode.MANUAL
+    unloading_proposals: list[UnloadingZoneProposal] = field(default_factory=list)
+    unloading_selection: UnloadingZoneSelection = field(default_factory=UnloadingZoneSelection)
 
     def __post_init__(self) -> None:
+        self.unloading_mode = UnloadingMode(self.unloading_mode)
+        self.entrances = [
+            item if isinstance(item, SiteEntrance) else SiteEntrance(**item)
+            for item in self.entrances
+        ]
+        self.unloading_proposals = [
+            item if isinstance(item, UnloadingZoneProposal) else UnloadingZoneProposal(**item)
+            for item in self.unloading_proposals
+        ]
+        if not isinstance(self.unloading_selection, UnloadingZoneSelection):
+            self.unloading_selection = UnloadingZoneSelection(**self.unloading_selection)
+        entrance_ids = [item.id for item in self.entrances]
+        proposal_ids = [item.id for item in self.unloading_proposals]
+        if len(entrance_ids) != len(set(entrance_ids)) or len(proposal_ids) != len(set(proposal_ids)):
+            raise ValueError("Повторяющийся идентификатор въезда или предложения разгрузки")
+        known_entrances = set(entrance_ids)
+        if any(item.entrance_id not in known_entrances for item in self.unloading_proposals):
+            raise ValueError("Предложение разгрузки ссылается на неизвестный идентификатор въезда")
+        if any(item not in set(proposal_ids) for item in self.unloading_selection.selected_proposal_ids):
+            raise ValueError("Выбран неизвестный идентификатор предложения разгрузки")
         normalized: list[RestrictedZone] = []
         for index, zone in enumerate(self.restricted_zones, start=1):
             if isinstance(zone, RestrictedZone):
@@ -536,6 +638,9 @@ class ScenarioResult:
     # Set only by the public Stage 1 boundary after independent verification
     # has allowed release. Optimizer status alone is not release evidence.
     stage1_release_verified: bool = False
+    # Stage 1 logistics evidence used to reproduce the selected arrangement.
+    unloading_proposal_ids: list[str] = field(default_factory=list)
+    operation_source_zone_ids: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return _plain_value(asdict(self))

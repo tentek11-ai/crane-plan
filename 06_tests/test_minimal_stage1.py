@@ -1,11 +1,21 @@
+from dataclasses import replace
+
 import pytest
 
 from crane_plan.calculation_models import CatalogBundle, CalculationSettings, SearchOutcome, SearchStatus
 from crane_plan.engine.catalog import CapacityPoint, CraneConfigurationV3
 from crane_plan.engine.domain import SourceKind, SourceLocator
-from crane_plan.models import CraneConfiguration, ProjectInput, SiteInput
+from crane_plan.models import (
+    CraneConfiguration,
+    Placement,
+    ProjectInput,
+    ScenarioResult,
+    SiteInput,
+    UnloadingMode,
+)
 from crane_plan.optimizer import optimize
 from crane_plan.stage1_search import expand_stage1_operations, verify_candidate
+from crane_plan.unloading_zones import generate_unloading_proposals, snap_entrance_to_boundary
 from crane_plan.stage1_validation import build_standard_area_requirement, validate_stage1_inputs
 
 
@@ -84,6 +94,17 @@ def test_section_contour_mismatch_warns_and_uses_reference_height():
     assert build_standard_area_requirement(project).level_m == pytest.approx(39.8)
 
 
+def test_automatic_unloading_requires_entrance_instead_of_manual_polygon():
+    project = minimal_project()
+    project.site.unloading_zone = []
+    project.site.unloading_mode = UnloadingMode.AUTOMATIC
+
+    issues = validate_stage1_inputs(project, catalog())
+
+    assert "UNLOAD_ZONE_MISSING" not in {item.code for item in issues}
+    assert "SITE_ENTRANCE_MISSING" in {item.code for item in issues}
+
+
 def test_stage1_warnings_are_carried_without_preventing_search(monkeypatch):
     from crane_plan import stage1_workflow
 
@@ -129,3 +150,70 @@ def test_standard_area_reaches_independent_protocol_without_fake_operations():
     assert check.passed
     assert check.review_required
     assert verification.release_allowed
+
+
+def test_standard_search_finishes_all_one_crane_proposals_before_pair_phase(monkeypatch):
+    from crane_plan import stage1_search
+
+    project = minimal_project()
+    project.site.unloading_zone = []
+    project.site.unloading_mode = UnloadingMode.AUTOMATIC
+    entrance = snap_entrance_to_boundary((8, 0), project.site.boundary, "ENT-1")
+    project.site.entrances = [entrance]
+    generated = generate_unloading_proposals(project.site, entrance).proposals[0]
+    project.site.unloading_proposals = [
+        generated,
+        replace(generated, id=f"{generated.id}-ALT"),
+    ]
+    phase_log = []
+    pair = ScenarioResult(
+        "PASS_WITH_CONDITIONS",
+        [
+            Placement("CFG", "Crane", 5, 10, [], 10, 40),
+            Placement("CFG", "Crane", 25, 10, [], 10, 45),
+        ],
+        [], [],
+        stage1_release_verified=True,
+    )
+
+    def fixed(materialized, bundle, settings, *, allowed_crane_counts, **kwargs):
+        phase_log.append((allowed_crane_counts, tuple(materialized.site.unloading_zone)))
+        candidates = (pair,) if allowed_crane_counts == (2,) else ()
+        return SearchOutcome(SearchStatus.COMPLETE if candidates else SearchStatus.NO_FEASIBLE, candidates, 1, 0.01)
+
+    monkeypatch.setattr(stage1_search, "_search_fixed_unloading", fixed)
+
+    result = stage1_search.search_candidates(project, catalog(), CalculationSettings())
+
+    assert [item[0] for item in phase_log[:2]] == [(1,), (1,)]
+    assert phase_log[2][0] == (2,)
+    assert result.candidates[0].unloading_proposal_ids
+
+
+def test_equal_crane_placements_keep_distinct_unloading_proposals(monkeypatch):
+    from crane_plan import stage1_search
+
+    project = minimal_project()
+    project.site.unloading_zone = []
+    project.site.unloading_mode = UnloadingMode.AUTOMATIC
+    entrance = snap_entrance_to_boundary((8, 0), project.site.boundary, "ENT-1")
+    generated = generate_unloading_proposals(project.site, entrance).proposals[0]
+    project.site.entrances = [entrance]
+    project.site.unloading_proposals = [generated, replace(generated, id=f"{generated.id}-ALT")]
+    candidate = ScenarioResult(
+        "PASS", [Placement("CFG", "Crane", 5, 10, [], 10, 40)], [], [],
+        stage1_release_verified=True,
+    )
+
+    monkeypatch.setattr(
+        stage1_search,
+        "_search_fixed_unloading",
+        lambda *args, **kwargs: SearchOutcome(SearchStatus.COMPLETE, (candidate,), 1, 0.01),
+    )
+
+    result = stage1_search.search_candidates(project, catalog(), CalculationSettings())
+
+    assert [item.unloading_proposal_ids for item in result.candidates] == [
+        [generated.id],
+        [f"{generated.id}-ALT"],
+    ]

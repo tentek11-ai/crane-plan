@@ -140,6 +140,10 @@ def load_project(path: str | Path) -> ProjectInput:
         storage_zones=[[tuple(p) for p in zone] for zone in site_data.get("storage_zones", [])],
         min_crane_to_building_m=site_data.get("min_crane_to_building_m", 1.0),
         max_crane_to_building_m=site_data.get("max_crane_to_building_m", 25.0),
+        entrances=site_data.get("entrances", []),
+        unloading_mode=site_data.get("unloading_mode", "MANUAL"),
+        unloading_proposals=site_data.get("unloading_proposals", []),
+        unloading_selection=site_data.get("unloading_selection", {}),
     )
     fields = {key: value for key, value in data.items() if key in ProjectInput.__dataclass_fields__}
     fields["site"] = site

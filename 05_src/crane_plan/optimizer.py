@@ -899,7 +899,10 @@ def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration
 
 
 def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_variants: int = 3, step_m: float = 2.0,
-             *, candidate_points=None, passport_dimensions=None, checkpoint=None, progress=None) -> list[ScenarioResult]:
+             *, candidate_points=None, passport_dimensions=None, checkpoint=None, progress=None,
+             allowed_crane_counts: tuple[int, ...] = (1, 2)) -> list[ScenarioResult]:
+    if not allowed_crane_counts or len(set(allowed_crane_counts)) != len(allowed_crane_counts) or not set(allowed_crane_counts) <= {1, 2}:
+        raise ValueError("allowed_crane_counts must be a non-empty unique subset of (1, 2)")
     evaluated = 0
     interrupted = False
     def notify(phase: str) -> None:
@@ -958,7 +961,9 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
     scenarios: list[ScenarioResult] = []
     route_diagnostics: list[RouteFailure] = []
 
-    for placement, warnings, contour_covered, logistics_covered in _compress_candidates(candidates):
+    for placement, warnings, contour_covered, logistics_covered in (
+        _compress_candidates(candidates) if 1 in allowed_crane_counts else ()
+    ):
         if is_stopped():
             break
         if set(placement.assigned_work_points) == all_points and contour_covered == all_contour and _logistics_reach_sufficient(logistics_covered, project):
@@ -1004,7 +1009,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
 
     # A full one-crane result set must never suppress the required two-crane
     # alternative search. The pair loop has its own deterministic bound.
-    if True:
+    if 2 in allowed_crane_counts:
         # Pairing all grid placements is quadratic. Keep a deterministic,
         # coverage-first frontier large enough for engineering diversity.
         best_candidates = _pair_frontier(candidates)

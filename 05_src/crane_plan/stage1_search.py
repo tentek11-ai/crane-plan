@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from dataclasses import replace
 from math import isfinite
 import re
 from time import monotonic
 
 from .area_coverage import verify_capacity_coverage
-from .calculation_models import CatalogBundle, CalculationSettings, SearchOutcome, SearchProgress, SearchStatus, Stage1Issue
+from .calculation_models import (
+    CatalogBundle,
+    CalculationSettings,
+    SearchOutcome,
+    SearchProgress,
+    SearchStatus,
+    Stage1Issue,
+    Stage1Readiness,
+)
 from .engine.domain import LiftEndpoint, SourceKind, SourceLocator
 from .engine.integration import IntegrationStatus, ScenarioVerificationV21, verify_scenario_v21
 from .engine.operations import OperationRequest
@@ -25,12 +34,52 @@ from .stage1_validation import build_standard_area_requirement
 from .models import CalculationInputMode, ProjectInput, ScenarioResult
 from .optimizer import optimize, recalculate_operation_metrics
 from .service_region import verify_service_region_coverage
+from .unloading_zones import resolve_unloading_sources
 
 
-def _run_optimizer_batch(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
+_EVIDENCE_CHECK_CODES = {"SOURCE_EVIDENCE", "LOAD_DATA_EVIDENCE", "RIGGING_EVIDENCE"}
+_CAPACITY_CHECK_TOKENS = ("CAPACITY", "HEIGHT", "REACH", "COVERAGE")
+_ROUTE_CHECK_TOKENS = ("ROUTE", "DANGER", "CONTINUOUS_SERVICE_REGION", "SERVICE_REGION")
+
+
+def classify_stage1_readiness(verification: ScenarioVerificationV21) -> Stage1Readiness:
+    """Classify technical feasibility independently from evidence completeness."""
+    engine = getattr(verification, "engine_result", None)
+    report = getattr(engine, "verification", None) if engine is not None else None
+    if report is None:
+        return Stage1Readiness(False, False, False, False)
+    geometry_ok = capacity_ok = routes_ok = evidence_ok = True
+    for check in report.checks:
+        code = str(check.code).upper()
+        failed = not bool(check.passed)
+        if code in _EVIDENCE_CHECK_CODES:
+            if failed or bool(getattr(check, "review_required", False)):
+                evidence_ok = False
+            continue
+        if not failed:
+            continue
+        if any(token in code for token in _ROUTE_CHECK_TOKENS):
+            routes_ok = False
+        elif any(token in code for token in _CAPACITY_CHECK_TOKENS):
+            capacity_ok = False
+        else:
+            geometry_ok = False
+    return Stage1Readiness(geometry_ok, capacity_ok, routes_ok, evidence_ok)
+
+
+def _candidate_is_technically_feasible(verification: ScenarioVerificationV21) -> bool:
+    return classify_stage1_readiness(verification).technical_feasible
+
+
+def _run_optimizer_batch(
+    project, configs, *, max_variants, step_m, candidate_points,
+    passport_dimensions, checkpoint, progress,
+    allowed_crane_counts: tuple[int, ...] = (1, 2),
+):
     return optimize(project, list(configs), max_variants=max_variants, step_m=step_m,
                     candidate_points=candidate_points, passport_dimensions=passport_dimensions,
-                    checkpoint=checkpoint, progress=progress)
+                    checkpoint=checkpoint, progress=progress,
+                    allowed_crane_counts=allowed_crane_counts)
 
 
 def _candidate_key(candidate: ScenarioResult) -> tuple:
@@ -115,9 +164,15 @@ def _candidate_diagnostics(candidate: ScenarioResult, object_ref: str, extra=())
     return tuple(Stage1Issue(_diagnostic_code(message), message, object_ref) for message in messages)
 
 
-def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: CalculationSettings,
-                      *, progress: Callable[[SearchProgress], None] | None = None,
-                      cancelled: Callable[[], bool] | None = None) -> SearchOutcome:
+def _search_fixed_unloading(
+    project: ProjectInput,
+    catalog: CatalogBundle,
+    settings: CalculationSettings,
+    *,
+    allowed_crane_counts: tuple[int, ...],
+    progress: Callable[[SearchProgress], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+) -> SearchOutcome:
     """Run deterministic bounded global and local searches and retain proven candidates only."""
     if settings.grid_step_m <= 0 or settings.local_step_m <= 0 or settings.jib_step_m <= 0:
         raise ValueError("search steps must be positive")
@@ -165,6 +220,14 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
                 return stopped
             checked += 1
             object_ref = f"candidate[{checked}]"
+            if len(candidate.placements) not in allowed_crane_counts:
+                diagnostics.append(Stage1Issue(
+                    "SEARCH_GEOMETRY",
+                    "Candidate crane count is outside the active search phase",
+                    object_ref,
+                ))
+                emit(phase, current)
+                continue
             if candidate.status not in {"PASS", "PASS_WITH_CONDITIONS"}:
                 diagnostics.extend(_candidate_diagnostics(candidate, object_ref))
                 emit(phase, current)
@@ -201,12 +264,15 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
         nonlocal checked
         checked = max(checked, global_base + local_checked)
         emit(f"global-{phase}", elapsed())
-    global_batch = _run_optimizer_batch(
-        search_project, catalog.optimizer, max_variants=64, step_m=settings.grid_step_m,
+    global_kwargs = dict(
+        max_variants=64, step_m=settings.grid_step_m,
         candidate_points=None, passport_dimensions=passport_dimensions,
         checkpoint=lambda: stop_status(elapsed()) is not None,
         progress=global_progress,
     )
+    if allowed_crane_counts != (1, 2):
+        global_kwargs["allowed_crane_counts"] = allowed_crane_counts
+    global_batch = _run_optimizer_batch(search_project, catalog.optimizer, **global_kwargs)
     stopped = consume(global_batch, "global")
     if stopped is not None:
         return SearchOutcome(
@@ -221,12 +287,15 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
             nonlocal checked
             checked = max(checked, local_base + local_checked)
             emit(f"local-{phase}", elapsed())
-        local_batch = _run_optimizer_batch(
-            search_project, catalog.optimizer, max_variants=64, step_m=settings.local_step_m,
+        local_kwargs = dict(
+            max_variants=64, step_m=settings.local_step_m,
             candidate_points=points, passport_dimensions=passport_dimensions,
             checkpoint=lambda: stop_status(elapsed()) is not None,
             progress=local_progress,
         )
+        if allowed_crane_counts != (1, 2):
+            local_kwargs["allowed_crane_counts"] = allowed_crane_counts
+        local_batch = _run_optimizer_batch(search_project, catalog.optimizer, **local_kwargs)
         stopped = consume(local_batch, "local")
         if stopped is not None:
             return SearchOutcome(
@@ -239,6 +308,82 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
     return SearchOutcome(
         status, tuple(sorted(accepted.values(), key=_candidate_key)), checked, current,
         tuple(dict.fromkeys(diagnostics)),
+    )
+
+
+def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: CalculationSettings,
+                      *, progress: Callable[[SearchProgress], None] | None = None,
+                      cancelled: Callable[[], bool] | None = None) -> SearchOutcome:
+    """Search a fixed legacy project or phase standard-area proposals one crane first."""
+    if project.calculation_input_mode is not CalculationInputMode.STANDARD_AREA:
+        return _search_fixed_unloading(
+            project, catalog, settings, allowed_crane_counts=(1, 2),
+            progress=progress, cancelled=cancelled,
+        )
+
+    proposals = resolve_unloading_sources(project)
+    if not proposals:
+        return SearchOutcome(
+            SearchStatus.NO_FEASIBLE, (), 0, 0.0,
+            (Stage1Issue(
+                "UNLOAD_ZONE_REQUIRED",
+                "No usable unloading-zone proposal is available",
+                "site.unloading_proposals",
+            ),),
+        )
+
+    started = monotonic()
+    deadline = started + settings.time_limit_s
+    collected: dict[tuple, ScenarioResult] = {}
+    issues: list[Stage1Issue] = []
+    checked = 0
+
+    def run_phase(counts: tuple[int, ...]) -> SearchStatus | None:
+        nonlocal checked
+        for proposal in proposals:
+            if cancelled is not None and cancelled():
+                return SearchStatus.CANCELLED
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return SearchStatus.TIME_LIMITED
+            materialized = deepcopy(project)
+            materialized.site.unloading_zone = list(proposal.working_polygon)
+            outcome = _search_fixed_unloading(
+                materialized,
+                catalog,
+                replace(settings, time_limit_s=max(remaining, 1e-6)),
+                allowed_crane_counts=counts,
+                progress=progress,
+                cancelled=cancelled,
+            )
+            checked += outcome.checked
+            issues.extend(outcome.issues)
+            for candidate in outcome.candidates:
+                tagged = replace(
+                    candidate,
+                    unloading_proposal_ids=[proposal.id],
+                    operation_source_zone_ids={
+                        operation_id: proposal.id
+                        for operation_id in candidate.operation_assignment_slots
+                    },
+                )
+                linked_key = (_candidate_key(tagged), tuple(tagged.unloading_proposal_ids))
+                collected.setdefault(linked_key, tagged)
+            if outcome.status in {SearchStatus.CANCELLED, SearchStatus.TIME_LIMITED}:
+                return outcome.status
+        return None
+
+    stopped = run_phase((1,))
+    if stopped is None and not collected:
+        stopped = run_phase((2,))
+    elapsed = max(0.0, monotonic() - started)
+    status = stopped or (SearchStatus.COMPLETE if collected else SearchStatus.NO_FEASIBLE)
+    return SearchOutcome(
+        status,
+        tuple(sorted(collected.values(), key=_candidate_key)),
+        checked,
+        elapsed,
+        tuple(dict.fromkeys(issues)),
     )
 
 

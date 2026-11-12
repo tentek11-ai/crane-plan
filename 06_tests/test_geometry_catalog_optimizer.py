@@ -112,6 +112,29 @@ class CatalogTests(unittest.TestCase):
 
 
 class OptimizerTests(unittest.TestCase):
+    def test_optimizer_validates_and_respects_explicit_crane_count_phase(self):
+        project = ProjectInput(
+            "Phase", "Moscow", 2026, "", "", 0, 10,
+            SiteInput(
+                [(-20, -20), (20, -20), (20, 20), (-20, 20)],
+                [(-2, -2), (2, -2), (2, 2), (-2, 2)],
+                min_crane_to_building_m=1, max_crane_to_building_m=10,
+            ),
+            [Load("Load", 100, 10, 1, 1, 1)],
+            [WorkPoint(0, 0, 10, 0)],
+        )
+        config = CraneConfiguration(
+            "phase", "Phase EC-B", 1, 20, 2000, 30, ((0, 2000), (20, 2000)), "verified"
+        )
+
+        with self.assertRaisesRegex(ValueError, "allowed_crane_counts"):
+            optimize(project, [config], allowed_crane_counts=())
+        result = optimize(
+            project, [config], candidate_points=[(-5, 0), (5, 0)], allowed_crane_counts=(1,)
+        )
+
+        self.assertTrue(all(len(item.placements) <= 1 for item in result))
+
     def test_standard_area_rejects_sampled_contour_when_chart_radius_misses_upper_edge(self):
         project = ProjectInput(
             "Стандартная площадь",

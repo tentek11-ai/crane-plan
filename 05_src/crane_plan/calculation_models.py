@@ -56,6 +56,18 @@ class SearchStatus(str, Enum):
 
 
 @dataclass(frozen=True)
+class Stage1Readiness:
+    geometry_ok: bool
+    capacity_ok: bool
+    routes_ok: bool
+    evidence_ok: bool
+
+    @property
+    def technical_feasible(self) -> bool:
+        return self.geometry_ok and self.capacity_ok and self.routes_ok
+
+
+@dataclass(frozen=True)
 class SearchOutcome:
     status: SearchStatus
     candidates: tuple[ScenarioResult, ...]

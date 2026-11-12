@@ -6,6 +6,7 @@ import pytest
 
 from crane_plan.calculation_models import CalculationSettings
 from crane_plan.models import (
+    CalculationInputMode,
     LiftRoute,
     Load,
     Placement,
@@ -232,3 +233,32 @@ def test_diversity_treats_configuration_jib_and_tie_scheme_as_distinct():
     selected = select_diverse(ranked, limit=4, require_two_crane=False)
 
     assert len(selected) == 4
+
+
+def test_minimal_standard_area_ranks_without_fictitious_lifts_time_or_cost():
+    project = _project()
+    project.calculation_input_mode = CalculationInputMode.STANDARD_AREA
+    project.standard_area_case.enabled = True
+    one = replace(
+        _candidate(0.0),
+        calendar_days=None,
+        total_active_lifts=0,
+        accounted_lifts=0,
+        crane_work_hours=[],
+        unloading_proposal_ids=["UNLOAD-1"],
+    )
+    two = replace(
+        _candidate(20.0, crane_count=2, route_length=1.0, capacity_reserve=0.9),
+        calendar_days=None,
+        total_active_lifts=0,
+        accounted_lifts=0,
+        crane_work_hours=[],
+        unloading_proposal_ids=["UNLOAD-1", "UNLOAD-2"],
+    )
+
+    ranked = rank_balanced(project, (two, one), CalculationSettings(priority="speed"))
+
+    assert [len(item.candidate.placements) for item in ranked] == [1, 2]
+    assert all(item.metrics.raw["duration_available"] == 0.0 for item in ranked)
+    assert all(not item.metrics.commercial_cost_available for item in ranked)
+    assert all("не рассчитываются" in item.metrics.cost_note for item in ranked)

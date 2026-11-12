@@ -16,6 +16,32 @@ import crane_plan.stage1_search as search_module
 import crane_plan.optimizer as optimizer_module
 
 
+def test_evidence_only_review_is_technically_feasible():
+    check = SimpleNamespace(code="SOURCE_EVIDENCE", passed=True, review_required=True)
+    verification = SimpleNamespace(
+        engine_result=SimpleNamespace(
+            verification=SimpleNamespace(checks=(check,)),
+        ),
+    )
+
+    readiness = search_module.classify_stage1_readiness(verification)
+
+    assert readiness.technical_feasible
+    assert not readiness.evidence_ok
+
+
+@pytest.mark.parametrize("code", ["CAPACITY", "HEIGHT", "CONTINUOUS_SERVICE_REGION", "ROUTE_CLEAR"])
+def test_capacity_height_coverage_or_route_failure_is_not_technically_feasible(code):
+    check = SimpleNamespace(code=code, passed=False, review_required=False)
+    verification = SimpleNamespace(
+        engine_result=SimpleNamespace(
+            verification=SimpleNamespace(checks=(check,)),
+        ),
+    )
+
+    assert not search_module.classify_stage1_readiness(verification).technical_feasible
+
+
 SOURCE = SourceLocator(SourceKind.PASSPORT, "TEST-PASSPORT", "p. 1", sha256="a" * 64)
 NORM = SourceLocator(SourceKind.NORMATIVE, "TEST-RULE", "clause 1", sha256="b" * 64)
 
