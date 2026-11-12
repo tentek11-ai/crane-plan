@@ -307,6 +307,7 @@ def test_critical_failure_cannot_be_overridden_and_warning_ack_is_exact(monkeypa
 
 
 def test_acceptance_persists_ack_report_hashes_and_unlocks_only_current(monkeypatch, tmp_path):
+    from crane_plan.recalculation import engineering_input_sha256
     import crane_plan.stage1_workflow as workflow
     from crane_plan.stage1_workflow import WarningAcknowledgement, accept_stage1_variant, run_stage1, stage2_gate
 
@@ -320,6 +321,7 @@ def test_acceptance_persists_ack_report_hashes_and_unlocks_only_current(monkeypa
     assert package.envelope["warning_user"] == "Engineer"
     assert package.envelope["warning_comment"] == "checked route"
     assert package.envelope["warning_codes"] == ",".join(warning_codes)
+    assert package.envelope["engineering_input_sha256"] == engineering_input_sha256(_project())
     assert package.sheets and all(sheet.sha256 and sheet.size_bytes > 0 for sheet in package.sheets)
     assert _fake_report.metadata.search_status is SearchStatus.TIME_LIMITED
     assert _fake_report.metadata.catalog_digest == run.catalog_digest
@@ -384,6 +386,45 @@ def test_identity_only_edit_remains_fresh_for_acceptance(monkeypatch, tmp_path):
     )
 
     assert package.selected_id == run.variants[0].candidate_id
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("name", "Другое название"),
+        ("city", "Другой город"),
+        ("author", "Другой автор"),
+        ("organization", "Другая организация"),
+        ("checked_by", "Другой проверяющий"),
+        ("approved_by", "Другой утверждающий"),
+    ),
+)
+def test_documentary_edits_preserve_stage1_acceptance(field, value):
+    from crane_plan.recalculation import classify_project_change
+
+    before = _project()
+    after = replace(before, **{field: value})
+
+    assert classify_project_change(before, after) == "DOCUMENTARY"
+
+
+@pytest.mark.parametrize("mutation", ["parapet", "site", "standard", "points", "loads"])
+def test_engineering_edits_invalidate_stage1_acceptance(mutation):
+    from crane_plan.recalculation import classify_project_change
+
+    before = _project()
+    if mutation == "parapet":
+        after = replace(before, parapet_m=before.parapet_m + 1)
+    elif mutation == "site":
+        after = replace(before, site=replace(before.site, building=[(0, 0), (21, 0), (21, 15), (0, 15)]))
+    elif mutation == "standard":
+        after = replace(before, standard_area_case=replace(before.standard_area_case, load_kg=1700))
+    elif mutation == "points":
+        after = replace(before, work_points=[replace(before.work_points[0], x=11)])
+    else:
+        after = replace(before, loads=[replace(before.loads[0], load_kg=3600)])
+
+    assert classify_project_change(before, after) == "ENGINEERING"
 
 
 def test_preview_generates_sheets_without_accepting_or_unlocking(monkeypatch, tmp_path):

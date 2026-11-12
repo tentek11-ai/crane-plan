@@ -237,6 +237,7 @@ class CranePlanApp(tk.Tk):
 
     def _initialize_workflow_state(self) -> None:
         self.workflow_stage = WorkflowStage.ARRANGEMENT
+        self.accepted_stage1_sha256 = ""
         self.pprk_stage_locked = True
         self.project_identity_required_for_calculation = False
         self.standard_case_summary = "1600 + 200 = 1800 кг; высота +6,8 м"
@@ -1612,6 +1613,7 @@ class CranePlanApp(tk.Tk):
             )
             self.unloading_mode=project.site.unloading_mode
             self.workflow_stage=project.workflow_stage
+            self.accepted_stage1_sha256=project.accepted_stage1_sha256
             self.special_loads_enabled=(
                 project.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
                 or bool(project.loads) or bool(project.work_points)
@@ -2634,7 +2636,7 @@ class CranePlanApp(tk.Tk):
         try:
             current_project = self._project(require_geometry=False)
             current_settings = self._stage1_settings()
-            accept_stage1_variant(
+            package = accept_stage1_variant(
                 self._stage1_run, variant_id, report_path, project_dir,
                 warning_ack=acknowledgement,
                 current_project=current_project,
@@ -2647,6 +2649,8 @@ class CranePlanApp(tk.Tk):
             raise
         self._stage1_project_dir = project_dir
         self._stage1_restored_settings = current_settings
+        self.workflow_stage = WorkflowStage.PPRK
+        self.accepted_stage1_sha256 = package.envelope["engineering_input_sha256"]
         self._refresh_stage2_gate()
         self.status.set("Вариант этапа 1 принят. Этап 2 разблокирован.")
         if "tk" in self.__dict__:
@@ -2658,6 +2662,8 @@ class CranePlanApp(tk.Tk):
         self.pprk_stage_locked = not gate.unlocked
         if gate.unlocked:
             self.workflow_stage = WorkflowStage.PPRK
+        else:
+            self.workflow_stage = WorkflowStage.ARRANGEMENT
         self.stage2_preview_button.configure(state=state)
         self.stage2_save_button.configure(state=state)
         if "stage2_navigation_button" in self.__dict__:
@@ -3129,6 +3135,7 @@ class CranePlanApp(tk.Tk):
             loads_verified=self.loads_verified.get(),
             warning_acceptances=list(self.warning_acceptances),
             workflow_stage=self.workflow_stage,
+            accepted_stage1_sha256=self.accepted_stage1_sha256,
             calculation_input_mode=CalculationInputMode.STANDARD_AREA,
         )
         if self.origin_px and self.m_per_pixel:

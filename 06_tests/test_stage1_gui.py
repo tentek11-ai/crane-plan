@@ -255,16 +255,21 @@ def test_concise_dialog_is_at_most_five_lines_while_full_diagnostics_remain_in_p
 
 
 def test_stage2_gate_widget_is_visible_locked_then_unlocks_with_exact_reason():
+    from crane_plan.models import WorkflowStage
+
     app = app_shell()
+    app.workflow_stage = WorkflowStage.PPRK
     app.stage2_gate_var = Var()
     app.stage2_preview_button = Widget()
     app.stage2_save_button = Widget()
     app._set_stage2_gate(Stage2Gate(False, "STALE", "Повторите расчёт"))
     assert "STALE" in app.stage2_gate_var.get()
     assert app.stage2_preview_button.options["state"] == "disabled"
+    assert app.workflow_stage is WorkflowStage.ARRANGEMENT
     app._set_stage2_gate(Stage2Gate(True, "CURRENT", "Доступен"))
     assert app.stage2_preview_button.options["state"] == "normal"
     assert app.stage2_save_button.options["state"] == "normal"
+    assert app.workflow_stage is WorkflowStage.PPRK
 
 
 def test_refresh_gate_passes_current_ui_project_so_engineering_edits_relock_but_author_edit_does_not():
@@ -285,7 +290,11 @@ def test_refresh_gate_passes_current_ui_project_so_engineering_edits_relock_but_
 
 
 def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
+    from crane_plan.models import WorkflowStage
+
     app = app_shell()
+    app.workflow_stage = WorkflowStage.ARRANGEMENT
+    app.accepted_stage1_sha256 = ""
     item = variant("selected")
     app._stage1_run = run_result(variants=(item,))
     app._stage1_run.warning_codes = {"selected": ()}
@@ -296,12 +305,18 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     app._refresh_stage2_gate = lambda: setattr(app, "refreshed", True)
     app._render_stage1_results = lambda _run: None
     app._open_stage1_report = lambda _path: None
-    with patch("crane_plan.app.accept_stage1_variant", return_value="package") as accept:
+    package = SimpleNamespace(
+        canonical_sha256="a" * 64,
+        envelope={"engineering_input_sha256": "e" * 64},
+    )
+    with patch("crane_plan.app.accept_stage1_variant", return_value=package) as accept:
         app._accept_stage1_variant("selected")
     assert accept.call_args.args[:2] == (app._stage1_run, "selected")
     assert accept.call_args.kwargs["current_project"] is current
     assert accept.call_args.kwargs["current_settings"] == "current-settings"
     assert app.refreshed
+    assert app.workflow_stage is WorkflowStage.PPRK
+    assert app.accepted_stage1_sha256 == "e" * 64
 
 
 def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
@@ -315,7 +330,10 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
     app._refresh_stage2_gate = lambda: None
     with (
         patch("crane_plan.app.simpledialog.askstring", side_effect=["Инженер", "Проверено"]),
-        patch("crane_plan.app.accept_stage1_variant", return_value="package") as accept,
+        patch(
+            "crane_plan.app.accept_stage1_variant",
+            return_value=SimpleNamespace(envelope={"engineering_input_sha256": "e" * 64}),
+        ) as accept,
     ):
         app._accept_stage1_variant("selected")
     acknowledgement = accept.call_args.kwargs["warning_ack"]

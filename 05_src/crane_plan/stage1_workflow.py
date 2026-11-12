@@ -32,6 +32,7 @@ from .calculation_package import (
 from .engine.service import ENGINE_VERSION
 from .engine.verification import VerificationCheck
 from .models import ProjectInput
+from .recalculation import engineering_input_sha256
 from .project_io import load_project_calculation_package, save_project_calculation_package
 from .stage1_report import Stage1ReportMetadata, generate_stage1_report
 from .stage1_search import expand_stage1_operations, search_candidates, verify_candidate
@@ -439,7 +440,9 @@ def accept_stage1_variant(
         current_project if current_project is not None else run.current_project,
         current_settings if current_settings is not None else run.settings,
     )
+    accepted_project = current_project if current_project is not None else run.current_project
     envelope = _validate_acknowledgement(run.warning_codes.get(variant_id, ()), warning_ack)
+    envelope["engineering_input_sha256"] = engineering_input_sha256(accepted_project)
 
     project_dir = Path(project_dir)
     report_path = _safe_report_target(Path(report_path), project_dir)

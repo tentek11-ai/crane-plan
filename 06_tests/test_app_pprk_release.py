@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import crane_plan.pprk_release_workflow as app
 from crane_plan.app import CranePlanApp
+from crane_plan.models import WarningAcceptance
 from crane_plan.pprk_models import PPRKReleaseConfig, ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride
 from test_pprk_context import _fixture
 
@@ -196,6 +197,19 @@ class ReleaseReviewRegressions(unittest.TestCase):
         control = patch("crane_plan.pprk_composer.load_release_regulations", return_value=registry)
         control.start()
         self.addCleanup(control.stop)
+
+    def test_warning_acceptance_cannot_replace_restricted_zone_confirmation(self):
+        project, scenario, verification = ready_project()
+        project.site.restricted_zones = []
+        project.restricted_zones_confirmed = False
+        project.warning_acceptances = [WarningAcceptance("NO_ZONES", "a" * 64, "принято")]
+
+        release = app.prepare_release(project, scenario, verification)
+
+        issue = next(item for item in release.issues if item.field_id == "site.restricted_zones")
+        self.assertTrue(issue.blocking)
+        with self.assertRaises(ValueError):
+            release.require_requested_status()
     def test_replaced_external_bytes_block_prepared_and_rebuilt_production(self):
         from test_pprk_merge import fixture
         from hashlib import sha256
@@ -276,6 +290,8 @@ class ReleaseReviewRegressions(unittest.TestCase):
         self.assertIn("Блокирует", problems)
 
     def workpoint_editor(self):
+        from crane_plan.models import WorkflowStage
+
         project, _, _ = _fixture()
         ui = MagicMock()
         ui.site_points = project.site.boundary
@@ -283,6 +299,13 @@ class ReleaseReviewRegressions(unittest.TestCase):
         ui.work_points = project.work_points
         ui._collect_loads.return_value = list(project.loads)
         ui.warning_acceptances = []
+        ui.unloading_mode = project.site.unloading_mode
+        ui.site_entrances = list(project.site.entrances)
+        ui.unloading_proposals = list(project.site.unloading_proposals)
+        ui.selected_unloading_proposal_id = None
+        ui.special_loads_enabled = True
+        ui.workflow_stage = WorkflowStage.ARRANGEMENT
+        ui.accepted_stage1_sha256 = ""
         return ui, project
 
     def test_malformed_loaded_index_does_not_reassign_live_point(self):
