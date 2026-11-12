@@ -31,7 +31,20 @@ from .engine import (
 )
 from .engine.domain import SourceKind, SourceLocator
 from .library import load_library, open_local_path, resolve_local_file
-from .models import CraneConfiguration, Load, ProjectInput, RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint
+from .models import (
+    CalculationInputMode,
+    CraneConfiguration,
+    Load,
+    ProjectInput,
+    RestrictedZone,
+    RestrictedZoneKind,
+    ScenarioResult,
+    SiteInput,
+    UnloadingMode,
+    UnloadingZoneSelection,
+    WorkflowStage,
+    WorkPoint,
+)
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
 from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
@@ -59,6 +72,7 @@ from .stage1_workflow import (
     run_stage1,
     stage2_gate,
 )
+from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
 APP_VERSION = "3.1.3"
@@ -123,6 +137,8 @@ DRAW_COLORS = {
     "unloading": "#f59e0b",
     "storage": "#8b5cf6",
     "workpoint": "#00a878",
+    "entrance": "#00d4ff",
+    "unloading_proposal": "#ffb020",
     "section": "#8b5cf6",
 }
 
@@ -192,6 +208,7 @@ class CranePlanApp(tk.Tk):
         self.contour_pixels: dict[str, list[tuple[float, float]]] = {"site": [], "building": [], "restricted": [], "unloading": [], "storage": []}
         self.closed_contours: set[str] = set()
         self.work_points: list[WorkPoint] = []
+        self._initialize_workflow_state()
         self.scenarios = []
         self.scenario_verifications = []
         self.selected_release_index: int | None = None
@@ -217,6 +234,134 @@ class CranePlanApp(tk.Tk):
         self._configure_text_editing()
         self._configure_recalculation()
         self._refresh_stage2_gate()
+
+    def _initialize_workflow_state(self) -> None:
+        self.workflow_stage = WorkflowStage.ARRANGEMENT
+        self.pprk_stage_locked = True
+        self.project_identity_required_for_calculation = False
+        self.standard_case_summary = "1600 + 200 = 1800 кг; высота +6,8 м"
+        self.special_loads_enabled = False
+        self.site_entrances = []
+        self.unloading_proposals = []
+        self.selected_unloading_proposal_id = None
+        self.unloading_mode = UnloadingMode.AUTOMATIC
+
+    def _enable_special_loads(self) -> None:
+        self.special_loads_enabled = True
+        self._show_tab(3)
+
+    def _create_entrance_at(self, world: tuple[float, float]) -> None:
+        if len(self.site_points) < 3:
+            raise ValueError("Сначала замкните границу строительной площадки")
+        entrance_id = f"ENT-{len(self.site_entrances) + 1}"
+        entrance = snap_entrance_to_boundary(world, self.site_points, entrance_id)
+        site = SiteInput(
+            boundary=list(self.site_points),
+            building=list(self.building_points),
+            restricted_zones=list(self.restricted_zones),
+            unloading_mode=UnloadingMode.AUTOMATIC,
+        )
+        generated = generate_unloading_proposals(site, entrance)
+        if not generated.proposals:
+            raise ValueError("У этого въезда не помещается стандартная зона разгрузки")
+        self.site_entrances.append(entrance)
+        self.unloading_proposals.extend(generated.proposals)
+        self.selected_unloading_proposal_id = generated.proposals[0].id
+        self.unloading_mode = UnloadingMode.AUTOMATIC
+        self.unloading_points = list(generated.proposals[0].working_polygon)
+        if "status" in self.__dict__:
+            self.status.set(
+                f"Въезд {len(self.site_entrances)} добавлен; предложено зон разгрузки: {len(generated.proposals)}."
+            )
+
+    def _adjust_selected_unloading(
+        self,
+        center: tuple[float, float],
+        length_m: float,
+        width_m: float,
+        orientation_deg: float,
+    ):
+        proposal = next(
+            (item for item in self.unloading_proposals if item.id == self.selected_unloading_proposal_id),
+            None,
+        )
+        if proposal is None:
+            raise ValueError("Сначала выберите автоматически предложенную зону разгрузки")
+        if length_m <= 0 or width_m <= 0:
+            raise ValueError("Длина и ширина зоны должны быть положительными")
+        angle = math.radians(orientation_deg)
+        long_axis = (math.cos(angle), math.sin(angle))
+        short_axis = (-math.sin(angle), math.cos(angle))
+        working = [
+            (
+                center[0] + sx * long_axis[0] * length_m / 2 + sy * short_axis[0] * width_m / 2,
+                center[1] + sx * long_axis[1] * length_m / 2 + sy * short_axis[1] * width_m / 2,
+            )
+            for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        ]
+        adjusted = adjust_proposal(proposal, working, orientation_deg)
+        if not polygon_inside_polygon(adjusted.working_polygon, self.site_points):
+            raise ValueError("Зона разгрузки должна полностью находиться внутри площадки")
+        self.unloading_proposals = [
+            adjusted if item.id == adjusted.id else item
+            for item in self.unloading_proposals
+        ]
+        self.unloading_points = list(adjusted.working_polygon)
+        return adjusted
+
+    def _edit_selected_unloading_dialog(self) -> None:
+        if not self.unloading_proposals:
+            messagebox.showinfo("Зоны разгрузки", "Сначала укажите точку въезда.")
+            return
+        dialog = tk.Toplevel(self)
+        dialog.title("Выбор и корректировка зоны разгрузки")
+        dialog.transient(self)
+        dialog.grab_set()
+        selected_var = tk.StringVar(value=self.selected_unloading_proposal_id or self.unloading_proposals[0].id)
+        ttk.Label(dialog, text="Вариант").grid(row=0, column=0, padx=8, pady=5, sticky="w")
+        combo = ttk.Combobox(
+            dialog, textvariable=selected_var,
+            values=[item.id for item in self.unloading_proposals], state="readonly", width=38,
+        )
+        combo.grid(row=0, column=1, padx=8, pady=5)
+        fields = {name: tk.StringVar() for name in ("x", "y", "length", "width", "angle")}
+
+        def load_values(*_args):
+            item = next(value for value in self.unloading_proposals if value.id == selected_var.get())
+            fields["x"].set(f"{sum(x for x, _ in item.working_polygon) / len(item.working_polygon):g}")
+            fields["y"].set(f"{sum(y for _, y in item.working_polygon) / len(item.working_polygon):g}")
+            fields["length"].set(f"{item.working_length_m:g}")
+            fields["width"].set(f"{item.working_width_m:g}")
+            fields["angle"].set(f"{item.orientation_deg:g}")
+
+        combo.bind("<<ComboboxSelected>>", load_values)
+        for row, (key, label) in enumerate((
+            ("x", "Центр X, м"), ("y", "Центр Y, м"),
+            ("length", "Длина, м"), ("width", "Ширина, м"), ("angle", "Угол, °"),
+        ), start=1):
+            ttk.Label(dialog, text=label).grid(row=row, column=0, padx=8, pady=4, sticky="w")
+            ttk.Entry(dialog, textvariable=fields[key], width=18).grid(row=row, column=1, padx=8, pady=4, sticky="ew")
+        load_values()
+
+        def apply():
+            try:
+                self.selected_unloading_proposal_id = selected_var.get()
+                self._adjust_selected_unloading(
+                    (float(fields["x"].get().replace(",", ".")), float(fields["y"].get().replace(",", "."))),
+                    float(fields["length"].get().replace(",", ".")),
+                    float(fields["width"].get().replace(",", ".")),
+                    float(fields["angle"].get().replace(",", ".")),
+                )
+                self._mark_calculation_changed()
+                self.canvas.delete("markup")
+                self._redraw_loaded_markup()
+                dialog.destroy()
+            except ValueError as exc:
+                messagebox.showerror("Зона не изменена", str(exc), parent=dialog)
+
+        ttk.Button(dialog, text="Применить", command=apply, style="Accent.TButton").grid(
+            row=6, column=0, columnspan=2, pady=8,
+        )
 
     def _default_loads(self) -> list[Load]:
         data = json.loads(self.loads_path.read_text(encoding="utf-8"))
@@ -391,6 +536,7 @@ class CranePlanApp(tk.Tk):
         self._build_loads_tab()
         self._build_calculation_tab()
         self._build_report_tab()
+        self._build_workflow_stage_strip(center)
         self._build_properties_panel(right)
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self.status = tk.StringVar(value="Создайте проект и загрузите векторный PDF-план.")
@@ -401,6 +547,19 @@ class CranePlanApp(tk.Tk):
         tk.Label(status_bar, textvariable=self.status, bg="#181c20", fg=UI["muted"], anchor="w", padx=10).pack(side="left", fill="both", expand=True)
         tk.Label(status_bar, text="Готов  |  локальный режим", bg="#181c20", fg=UI["muted"], padx=12).pack(side="right", fill="y")
         self.after_idle(self._update_properties)
+
+    def _build_workflow_stage_strip(self, parent) -> None:
+        strip = ttk.Frame(parent)
+        strip.place(relx=1.0, x=-10, y=2, anchor="ne")
+        ttk.Label(strip, text="Этап 1. Расстановка кранов").pack(side="left", padx=6)
+        ttk.Label(strip, text="→").pack(side="left")
+        self.stage2_navigation_button = ttk.Button(
+            strip,
+            text="Этап 2. Комплект ППРк",
+            command=lambda: self._show_tab(5),
+            state="disabled",
+        )
+        self.stage2_navigation_button.pack(side="left", padx=6)
 
     def _build_title_and_ribbon(self):
         title_bar = tk.Frame(self, bg="#171b1f", height=32)
@@ -904,15 +1063,17 @@ class CranePlanApp(tk.Tk):
         actions.pack(fill="x", padx=6, pady=(0, 5))
         ttk.Button(actions, text="2. Граница площадки", command=lambda: self.set_mode("site")).pack(side="left", padx=3)
         ttk.Button(actions, text="3. Контур здания", command=lambda: self.set_mode("building")).pack(side="left", padx=3)
-        ttk.Button(actions, text="4. Запретная зона", command=lambda: self.set_mode("restricted")).pack(side="left", padx=3)
+        ttk.Button(actions, text="4. Точка въезда", command=lambda: self.set_mode("entrance")).pack(side="left", padx=3)
+        ttk.Button(actions, text="5. Запретная зона", command=lambda: self.set_mode("restricted")).pack(side="left", padx=3)
         ttk.Button(actions, text="Замкнуть контур", command=self.finish_contour).pack(side="left", padx=3)
         ttk.Button(actions, text="Отменить сегмент", command=self.undo_contour_point).pack(side="left", padx=3)
-        ttk.Button(actions, text="5. Точки подачи грузов", command=lambda: self.set_mode("workpoint")).pack(side="left", padx=3)
+        ttk.Button(actions, text="Добавить особый груз", command=self._enable_special_loads).pack(side="left", padx=3)
         ttk.Button(actions, text="Очистить разметку", command=self.clear_markup).pack(side="right", padx=3)
         zones = ttk.Frame(frame)
         zones.pack(fill="x", padx=6, pady=(0, 5))
-        ttk.Button(zones, text="6. Зона разгрузки", command=lambda: self.set_mode("unloading")).pack(side="left", padx=3)
-        ttk.Button(zones, text="7. Зона складирования", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
+        ttk.Button(zones, text="Ручная зона разгрузки", command=lambda: self.set_mode("unloading")).pack(side="left", padx=3)
+        ttk.Button(zones, text="Выбрать / изменить предложенную", command=self._edit_selected_unloading_dialog).pack(side="left", padx=3)
+        ttk.Button(zones, text="Зона складирования (необязательно)", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
         self.no_restricted_confirmed=tk.BooleanVar(value=False)
         ttk.Checkbutton(zones,text="Запретных зон нет (проверено)",variable=self.no_restricted_confirmed).pack(side="left",padx=8)
         ttk.Label(zones, text="Точка подачи — место на здании, куда кран должен доставить груз. Для зон укажите вершины и замкните контур.").pack(side="left", padx=10)
@@ -981,7 +1142,12 @@ class CranePlanApp(tk.Tk):
 
     def _build_loads_tab(self):
         frame = self.tabs["4. Грузы"]
-        ttk.Label(frame, text="Стандартные стартовые массы необходимо подтвердить или отредактировать. Укажите нестандартное оборудование для кровли отдельной строкой.", wraplength=1000).pack(anchor="w", padx=10, pady=8)
+        ttk.Label(
+            frame,
+            text=("ОСОБЫЕ ГРУЗЫ — НЕОБЯЗАТЕЛЬНО. Стандартный монолитный расчёт уже проверяет "
+                  f"{self.standard_case_summary}. Добавляйте строки только для более тяжёлых или нестандартных грузов."),
+            wraplength=1000,
+        ).pack(anchor="w", padx=10, pady=8)
         columns = ("name", "load", "rigging", "length", "width", "height", "lifts", "active")
         self.load_tree = ttk.Treeview(frame, columns=columns, show="headings", height=16)
         labels = ("Груз", "Масса, кг", "Оснастка, кг", "Длина, м", "Ширина, м", "Высота, м", "Подъёмов", "В проекте")
@@ -1025,6 +1191,8 @@ class CranePlanApp(tk.Tk):
                   "2/3 расчётных листа. Паспорт ППРк на этом этапе не требуется."),
             wraplength=1050,
         ).pack(anchor="w", padx=8, pady=6)
+        ttk.Label(stage, text=f"Стандартный расчётный случай: {self.standard_case_summary}").pack(anchor="w", padx=8, pady=(0, 6))
+        ttk.Button(stage, text="Добавить особый груз", command=self._enable_special_loads).pack(anchor="w", padx=8, pady=(0, 6))
         options = ttk.LabelFrame(frame, text="Настройки")
         options.pack(fill="x", padx=10, pady=4)
         self.priority = tk.StringVar(value="balanced")
@@ -1436,6 +1604,18 @@ class CranePlanApp(tk.Tk):
             self.priority.set(project.priority); self.screen_possible.set(project.protective_screen_possible); self.commercial_offer.set(project.commercial_offer_present); self.tie_ins_possible.set(project.tie_ins_possible); self.loads_verified.set(project.loads_verified)
             self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=list(project.site.restricted_zones)
             self.unloading_points=list(project.site.unloading_zone); self.storage_zones=[list(z) for z in project.site.storage_zones]; self.work_points=list(project.work_points)
+            self.site_entrances=list(project.site.entrances)
+            self.unloading_proposals=list(project.site.unloading_proposals)
+            self.selected_unloading_proposal_id=(
+                project.site.unloading_selection.selected_proposal_ids[0]
+                if project.site.unloading_selection.selected_proposal_ids else None
+            )
+            self.unloading_mode=project.site.unloading_mode
+            self.workflow_stage=project.workflow_stage
+            self.special_loads_enabled=(
+                project.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
+                or bool(project.loads) or bool(project.work_points)
+            )
             self.current_zone_points=[]; self.current_storage_points=[]; self.closed_contours={"site","building"}
             if self.unloading_points: self.closed_contours.add("unloading")
             self.m_per_pixel=project.plan_m_per_pixel or None; self.origin_px=(project.plan_origin_x_px,project.plan_origin_y_px) if self.m_per_pixel else None
@@ -1483,6 +1663,24 @@ class CranePlanApp(tk.Tk):
         self.contour_pixels["site"]=draw_polygon(self.site_points,DRAW_COLORS["site"],"draw_site") or []
         self.contour_pixels["building"]=draw_polygon(self.building_points,DRAW_COLORS["building"],"draw_building") or []
         self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
+        for index, entrance in enumerate(self.site_entrances, 1):
+            x, y = self._world_to_canvas(entrance.point)
+            self.canvas.create_oval(
+                x - 5, y - 5, x + 5, y + 5,
+                fill=DRAW_COLORS["entrance"], outline="#ffffff", tags="markup",
+            )
+            self.canvas.create_text(
+                x + 8, y - 8, text=f"В{index}", anchor="w",
+                fill=DRAW_COLORS["entrance"], tags="markup",
+            )
+        selected = next(
+            (item for item in self.unloading_proposals if item.id == self.selected_unloading_proposal_id),
+            None,
+        )
+        if selected is not None:
+            draw_polygon(selected.vehicle_polygon, DRAW_COLORS["unloading_proposal"], "draw_vehicle")
+            if selected.access_corridor:
+                draw_polygon(selected.access_corridor, DRAW_COLORS["entrance"], "draw_access")
         for i,zone in enumerate(self.restricted_zones): self._draw_restricted_zone(zone,i)
         for i,zone in enumerate(self.storage_zones): draw_polygon(zone,DRAW_COLORS["storage"],f"draw_storage_{i}")
         for i,wp in enumerate(self.work_points,1):
@@ -1720,6 +1918,8 @@ class CranePlanApp(tk.Tk):
         self.calibration_points.clear(); self.m_per_pixel=None; self.origin_px=None
         self.site_points.clear(); self.building_points.clear(); self.current_zone_points.clear(); self.restricted_zones.clear(); self.work_points.clear()
         self.unloading_points.clear(); self.current_storage_points.clear(); self.storage_zones.clear()
+        self.site_entrances.clear(); self.unloading_proposals.clear(); self.selected_unloading_proposal_id=None
+        self.unloading_mode=UnloadingMode.AUTOMATIC
         self.contour_pixels={"site":[],"building":[],"restricted":[],"unloading":[],"storage":[]}; self.closed_contours.clear(); self.scenarios=[]
 
     def _clear_section_calibration(self):
@@ -1909,7 +2109,7 @@ class CranePlanApp(tk.Tk):
             messagebox.showwarning("Сначала масштаб", "Сначала выберите две точки масштаба.")
             return
         self.mode = mode
-        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "restricted":"запретная зона", "workpoint":"точки подачи грузов на здание", "unloading":"зона разгрузки", "storage":"зона складирования"}
+        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "entrance":"точка въезда", "restricted":"запретная зона", "workpoint":"точки подачи особых грузов", "unloading":"ручная зона разгрузки", "storage":"зона складирования"}
         instruction = " Щёлкайте вершины по порядку: линии строятся автоматически, затем нажмите «Замкнуть контур»." if mode in self.contour_pixels else " Щёлкните требуемые точки."
         self.status.set(f"Режим: {names[mode]}.{instruction}")
         self._update_properties()
@@ -1932,6 +2132,15 @@ class CranePlanApp(tk.Tk):
                 self.calibration_points = [point_px]
             return
         world = pixel_to_world(point_px, self.origin_px, self.m_per_pixel)
+        if self.mode == "entrance":
+            try:
+                self._create_entrance_at(world)
+                self._mark_calculation_changed()
+                self.canvas.delete("markup")
+                self._redraw_loaded_markup()
+            except ValueError as exc:
+                messagebox.showwarning("Въезд не добавлен", str(exc))
+            return
         if self.mode in self.contour_pixels and self.mode in self.closed_contours:
             messagebox.showinfo("Контур уже замкнут", "Очистите разметку, если требуется нарисовать этот контур заново.")
             return
@@ -1941,6 +2150,8 @@ class CranePlanApp(tk.Tk):
         elif self.mode == "unloading": self.unloading_points.append(world); color=DRAW_COLORS["unloading"]
         elif self.mode == "storage": self.current_storage_points.append(world); color=DRAW_COLORS["storage"]
         else:
+            if not self.special_loads_enabled:
+                self._enable_special_loads()
             self._add_work_point_dialog(world, (vx, vy))
             return
         pixels = self.contour_pixels[self.mode]
@@ -1988,6 +2199,8 @@ class CranePlanApp(tk.Tk):
             self.status.set(f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. Можно рисовать следующую.")
         else:
             self.closed_contours.add(self.mode)
+            if self.mode == "unloading":
+                self.unloading_mode = UnloadingMode.MANUAL
             label = {"site":"Граница площадки","building":"Контур здания","unloading":"Зона разгрузки"}[self.mode]
             self.status.set(f"{label} замкнут. Выберите следующий вид разметки.")
 
@@ -2442,8 +2655,13 @@ class CranePlanApp(tk.Tk):
     def _set_stage2_gate(self, gate) -> None:
         self.stage2_gate_var.set(f"{gate.status} — {gate.reason}")
         state = "normal" if gate.unlocked else "disabled"
+        self.pprk_stage_locked = not gate.unlocked
+        if gate.unlocked:
+            self.workflow_stage = WorkflowStage.PPRK
         self.stage2_preview_button.configure(state=state)
         self.stage2_save_button.configure(state=state)
+        if "stage2_navigation_button" in self.__dict__:
+            self.stage2_navigation_button.configure(state=state)
 
     def _refresh_stage2_gate(self) -> None:
         if "stage2_gate_var" not in self.__dict__:
@@ -2840,7 +3058,10 @@ class CranePlanApp(tk.Tk):
         except ValueError: blockers.append("Исправьте числовые настройки расчёта: часы, коэффициент и расстояния от здания.")
         if not self.project_name.get().strip(): reminders.append("Заполните название объекта для титульного листа ППРк.")
         if not self.city.get().strip(): reminders.append("Заполните город для титульного листа ППРк.")
-        if not self.unloading_points: reminders.append("Нанесите зону разгрузки для комплектного стройгенплана.")
+        if self.unloading_mode is UnloadingMode.AUTOMATIC and not self.site_entrances:
+            blockers.append("Укажите хотя бы одну точку въезда на границе площадки.")
+        elif self.unloading_mode is UnloadingMode.MANUAL and not self.unloading_points:
+            blockers.append("Нарисуйте ручную зону разгрузки.")
         if not self.storage_zones: reminders.append("Нанесите минимум одну зону складирования.")
         if not self.restricted_zones and not self.no_restricted_confirmed.get(): reminders.append("Нанесите запретные зоны либо подтвердите, что их нет.")
         if not self.section_pdf: reminders.append("Загрузите PDF-разрез для высотной схемы.")
@@ -2872,15 +3093,33 @@ class CranePlanApp(tk.Tk):
 
     def _project(self, *, require_geometry=True):
         if require_geometry and (len(self.site_points)<3 or len(self.building_points)<3): raise ValueError("Нужно нанести границу площадки и контур здания минимум по трём точкам")
-        loads=self._collect_loads()
-        for number, wp in enumerate(self.work_points, 1):
+        all_loads=self._collect_loads()
+        loads=all_loads if self.special_loads_enabled else []
+        work_points=[replace(wp) for wp in self.work_points] if self.special_loads_enabled else []
+        for number, wp in enumerate(work_points, 1):
             if type(wp.load_index) is not int or not 0 <= wp.load_index < len(loads):
                 raise ValueError(f"Точка подачи {number}: назначенный груз отсутствует. Проверьте ведомость и назначение груза.")
+        selected_ids = (
+            [self.selected_unloading_proposal_id]
+            if self.selected_unloading_proposal_id else []
+        )
         project = ProjectInput(
             name=self.project_name.get().strip(),city=self.city.get().strip(),year=int(self.year.get()),author=self.author.get().strip(),email=self.email.get().strip(),
             pit_bottom_m=float(self.pit_bottom.get()),parapet_m=float(self.parapet.get()),
-            site=SiteInput(self.site_points,self.building_points,self.restricted_zones,self.unloading_points,self.storage_zones,min_crane_to_building_m=float(self.min_distance.get()),max_crane_to_building_m=float(self.max_distance.get())),
-            loads=loads,work_points=[replace(wp) for wp in self.work_points],priority=self.priority.get(),hours_per_day=float(self.hours.get()),utilization=float(self.utilization.get()),protective_screen_possible=self.screen_possible.get(),
+            site=SiteInput(
+                boundary=self.site_points,
+                building=self.building_points,
+                restricted_zones=self.restricted_zones,
+                unloading_zone=self.unloading_points,
+                storage_zones=self.storage_zones,
+                min_crane_to_building_m=float(self.min_distance.get()),
+                max_crane_to_building_m=float(self.max_distance.get()),
+                entrances=list(self.site_entrances),
+                unloading_mode=self.unloading_mode,
+                unloading_proposals=list(self.unloading_proposals),
+                unloading_selection=UnloadingZoneSelection(selected_ids, bool(selected_ids)),
+            ),
+            loads=loads,work_points=work_points,priority=self.priority.get(),hours_per_day=float(self.hours.get()),utilization=float(self.utilization.get()),protective_screen_possible=self.screen_possible.get(),
             commercial_offer_present=self.commercial_offer.get(),commercial_offer_daily_cost=float(self.daily_cost.get()),source_plan_pdf=self.plan_pdf,source_section_pdf=self.section_pdf,
             plan_crop_box=self.plan_crop_box,section_crop_box=self.section_crop_box,
             plan_background_intensity=self._background_value(self.plan_background_intensity),section_background_intensity=self._background_value(self.section_background_intensity),
@@ -2889,6 +3128,8 @@ class CranePlanApp(tk.Tk):
             restricted_zones_confirmed=self.no_restricted_confirmed.get() or bool(self.restricted_zones),
             loads_verified=self.loads_verified.get(),
             warning_acceptances=list(self.warning_acceptances),
+            workflow_stage=self.workflow_stage,
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
         )
         if self.origin_px and self.m_per_pixel:
             project.plan_origin_x_px = self.origin_px[0]

@@ -69,6 +69,40 @@ class DummyEngineResult:
 
 
 class AppEngineIntegrationTests(unittest.TestCase):
+    def test_entrance_click_snaps_to_boundary_and_generates_numbered_proposals(self):
+        app = object.__new__(CranePlanApp)
+        app.site_points = [(0, 0), (60, 0), (60, 50), (0, 50)]
+        app.building_points = [(35, 20), (50, 20), (50, 35), (35, 35)]
+        app.restricted_zones = []
+        app.site_entrances = []
+        app.unloading_proposals = []
+        app.selected_unloading_proposal_id = None
+
+        app._create_entrance_at((15, 2))
+
+        self.assertEqual(app.site_entrances[0].point, (15.0, 0.0))
+        self.assertTrue(app.unloading_proposals)
+        self.assertEqual(app.selected_unloading_proposal_id, app.unloading_proposals[0].id)
+        self.assertTrue(app.unloading_proposals[0].id.startswith("UNLOAD-ENT-1-"))
+
+    def test_unloading_adjustment_stays_in_world_coordinates_and_marks_user_edit(self):
+        app = object.__new__(CranePlanApp)
+        app.site_points = [(0, 0), (60, 0), (60, 50), (0, 50)]
+        app.building_points = [(35, 20), (50, 20), (50, 35), (35, 35)]
+        app.restricted_zones = []
+        app.site_entrances = []
+        app.unloading_proposals = []
+        app.selected_unloading_proposal_id = None
+        app.unloading_points = []
+        app._create_entrance_at((15, 2))
+
+        adjusted = app._adjust_selected_unloading((16.0, 14.0), 24.0, 8.0, 0.0)
+
+        self.assertEqual(adjusted.origin.value, "USER_ADJUSTED")
+        self.assertEqual(app.unloading_points, adjusted.working_polygon)
+        self.assertAlmostEqual(min(x for x, _ in adjusted.working_polygon), 4.0)
+        self.assertAlmostEqual(max(x for x, _ in adjusted.working_polygon), 28.0)
+
     def test_low_vector_pdf_is_loaded_as_manual_background(self):
         app = object.__new__(CranePlanApp)
         app.plan_pdf = None

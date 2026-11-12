@@ -444,3 +444,26 @@ def test_stage1_public_handlers_exist():
         "_accept_stage1_variant", "_preview_stage1_variant", "_refresh_stage2_gate",
     ):
         assert callable(getattr(CranePlanApp, name))
+
+
+def test_new_project_opens_minimal_arrangement_stage():
+    from crane_plan.models import WorkflowStage
+
+    app = object.__new__(CranePlanApp)
+    app._initialize_workflow_state()
+
+    assert app.workflow_stage is WorkflowStage.ARRANGEMENT
+    assert app.pprk_stage_locked
+    assert not app.project_identity_required_for_calculation
+    assert app.standard_case_summary == "1600 + 200 = 1800 кг; высота +6,8 м"
+
+
+def test_special_load_editor_is_opt_in():
+    app = object.__new__(CranePlanApp)
+    app._initialize_workflow_state()
+    app._show_tab = lambda index: setattr(app, "shown_tab", index)
+
+    app._enable_special_loads()
+
+    assert app.special_loads_enabled
+    assert app.shown_tab == 3
