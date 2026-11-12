@@ -175,3 +175,114 @@ def test_real_deadline_reports_time_limited_without_fabricated_candidates():
     assert run.search is not None and run.search.status is SearchStatus.TIME_LIMITED
     assert run.search.elapsed_s >= 0
     assert "TIME_LIMITED" in run.no_result_reason
+
+
+def test_portable_minimal_fixture_contains_only_required_stage1_inputs():
+    from crane_plan.models import CalculationInputMode, UnloadingMode
+    from crane_plan.portable_smoke import _one_crane_project
+
+    project = _one_crane_project()
+
+    assert (project.name, project.city, project.author, project.email) == ("", "", "", "")
+    assert project.loads == [] and project.work_points == []
+    assert project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+    assert project.standard_area_case.total_kg == 1800.0
+    assert project.standard_area_case.hook_allowance_m == 6.8
+    assert project.plan_m_per_pixel > 0 and project.section_m_per_pixel > 0
+    assert project.site.unloading_mode is UnloadingMode.AUTOMATIC
+    assert len(project.site.entrances) == 1
+    assert not project.restricted_zones_confirmed
+
+
+def test_minimal_portable_fixture_is_deterministic_and_writes_two_preliminary_sheets(
+    monkeypatch, tmp_path
+):
+    from crane_plan.portable_smoke import _one_crane_catalog, _one_crane_project
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+    import crane_plan.stage1_search as search_module
+
+    project = _one_crane_project()
+    catalog = _one_crane_catalog()
+    settings = reference_settings()
+    phases = []
+    original = search_module._search_fixed_unloading
+
+    def observed(*args, allowed_crane_counts, **kwargs):
+        phases.append(allowed_crane_counts)
+        return original(*args, allowed_crane_counts=allowed_crane_counts, **kwargs)
+
+    monkeypatch.setattr(search_module, "_search_fixed_unloading", observed)
+    first = run_stage1(project, catalog, settings)
+    second = run_stage1(project, catalog, settings)
+
+    assert phases and phases[0] == (1,)
+    assert first.variants and second.variants
+    assert [item.candidate_id for item in first.variants] == [item.candidate_id for item in second.variants]
+    selected = first.variants[0]
+    assert len(selected.candidate.placements) == 1
+    report = tmp_path / "minimal-stage1.pdf"
+    package = accept_stage1_variant(
+        first,
+        selected.candidate_id,
+        report,
+        tmp_path / "project",
+        _acknowledgement(first, selected.candidate_id),
+    )
+    assert len(package.sheets) == len(PdfReader(report).pages) == 2
+
+
+def test_schema4_explicit_fixture_keeps_operations_and_manual_unloading(tmp_path):
+    from crane_plan.models import CalculationInputMode, UnloadingMode
+    from crane_plan.project_io import load_project
+
+    source = reference_project()
+    payload = source.to_dict()
+    payload["schema_version"] = 4
+    payload.pop("calculation_input_mode", None)
+    payload.pop("standard_area_case", None)
+    payload.pop("workflow_stage", None)
+    payload.pop("accepted_stage1_sha256", None)
+    path = tmp_path / "legacy-schema4" / "project.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    restored = load_project(path)
+
+    assert restored.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
+    assert restored.standard_area_case.enabled is False
+    assert restored.site.unloading_mode is UnloadingMode.MANUAL
+    assert [item.to_dict() if hasattr(item, "to_dict") else item for item in restored.loads] == [
+        item.to_dict() if hasattr(item, "to_dict") else item for item in source.loads
+    ]
+    assert [item.to_dict() if hasattr(item, "to_dict") else item for item in restored.work_points] == [
+        item.to_dict() if hasattr(item, "to_dict") else item for item in source.work_points
+    ]
+
+
+def test_minimal_standard_fixture_can_exercise_no_feasible_diagnostics():
+    from dataclasses import replace
+    from crane_plan.portable_smoke import _one_crane_catalog, _one_crane_project
+    from crane_plan.stage1_workflow import run_stage1
+
+    project = _one_crane_project()
+    project.standard_area_case = replace(project.standard_area_case, load_kg=100_000.0)
+
+    run = run_stage1(project, _one_crane_catalog(), reference_settings())
+
+    assert run.search is not None and run.search.status is SearchStatus.NO_FEASIBLE
+    assert run.diagnostics
+
+
+def test_portable_smoke_module_entrypoint_runs_headless_fixture(monkeypatch, tmp_path, capsys):
+    import crane_plan.portable_smoke as smoke
+
+    observed = []
+    monkeypatch.setattr(
+        smoke,
+        "run_headless_smoke",
+        lambda output: observed.append(Path(output)) or {"status": "PASS"},
+    )
+
+    assert smoke.main(["--output", str(tmp_path / "smoke")]) == 0
+    assert observed == [(tmp_path / "smoke").resolve()]
+    assert '"status": "PASS"' in capsys.readouterr().out

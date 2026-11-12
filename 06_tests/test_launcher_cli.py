@@ -25,7 +25,9 @@ def test_production_headless_smoke_uses_real_engine_and_writes_reproducible_evid
     assert result["status"] == "PASS"
     assert result["one_crane"]["search_status"] == "COMPLETE"
     assert result["one_crane"]["checked"] > 0
-    assert result["one_crane"]["operation_count"] == 5
+    assert result["one_crane"]["operation_count"] == 0
+    assert result["one_crane"]["standard_total_kg"] == 1800.0
+    assert result["one_crane"]["hook_allowance_m"] == 6.8
     assert result["one_crane"]["protocol_failures"] == 0
     assert result["one_crane"]["stage2_gate"] == "CURRENT"
     assert len(PdfReader(result["one_crane"]["report_path"]).pages) == 2

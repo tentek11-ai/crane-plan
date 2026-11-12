@@ -537,7 +537,7 @@ def _validate_checks(checks) -> None:
         "ROUTE_EXACT_CLEAR", "DANGER_ZONE_INSIDE_SITE", "DANGER_ZONE_PROTECTED",
         "DANGER_ZONE_CONFLICT", "DANGER_ROUTE_INSIDE_SITE", "DANGER_ROUTE_PROTECTED",
         "SECOND_CRANE_CONFLICT", "PAIR_ASSIGNED_OPERATION_REQUIRED",
-        "PAIR_ROUTE_EVIDENCE_REQUIRED",
+        "PAIR_ROUTE_EVIDENCE_REQUIRED", "CONTINUOUS_SERVICE_REGION",
     }
     checks = _require_sequence(checks, "checks")
     for index, check in enumerate(checks):

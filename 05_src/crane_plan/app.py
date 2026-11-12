@@ -75,7 +75,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.1.3"
+APP_VERSION = "3.2.0"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -1665,7 +1665,7 @@ class CranePlanApp(tk.Tk):
         self.contour_pixels["site"]=draw_polygon(self.site_points,DRAW_COLORS["site"],"draw_site") or []
         self.contour_pixels["building"]=draw_polygon(self.building_points,DRAW_COLORS["building"],"draw_building") or []
         self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
-        for index, entrance in enumerate(self.site_entrances, 1):
+        for index, entrance in enumerate(self.__dict__.get("site_entrances", ()), 1):
             x, y = self._world_to_canvas(entrance.point)
             self.canvas.create_oval(
                 x - 5, y - 5, x + 5, y + 5,
@@ -1676,7 +1676,10 @@ class CranePlanApp(tk.Tk):
                 fill=DRAW_COLORS["entrance"], tags="markup",
             )
         selected = next(
-            (item for item in self.unloading_proposals if item.id == self.selected_unloading_proposal_id),
+            (
+                item for item in self.__dict__.get("unloading_proposals", ())
+                if item.id == self.__dict__.get("selected_unloading_proposal_id")
+            ),
             None,
         )
         if selected is not None:

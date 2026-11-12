@@ -220,16 +220,16 @@ def _search_fixed_unloading(
                 return stopped
             checked += 1
             object_ref = f"candidate[{checked}]"
+            if candidate.status not in {"PASS", "PASS_WITH_CONDITIONS"}:
+                diagnostics.extend(_candidate_diagnostics(candidate, object_ref))
+                emit(phase, current)
+                continue
             if len(candidate.placements) not in allowed_crane_counts:
                 diagnostics.append(Stage1Issue(
                     "SEARCH_GEOMETRY",
                     "Candidate crane count is outside the active search phase",
                     object_ref,
                 ))
-                emit(phase, current)
-                continue
-            if candidate.status not in {"PASS", "PASS_WITH_CONDITIONS"}:
-                diagnostics.extend(_candidate_diagnostics(candidate, object_ref))
                 emit(phase, current)
                 continue
             if not _passport_jibs_match(candidate, catalog, settings.jib_step_m):

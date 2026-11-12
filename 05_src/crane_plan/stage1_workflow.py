@@ -37,6 +37,7 @@ from .project_io import load_project_calculation_package, save_project_calculati
 from .stage1_report import Stage1ReportMetadata, generate_stage1_report
 from .stage1_search import expand_stage1_operations, search_candidates, verify_candidate
 from .stage1_validation import validate_stage1_inputs
+from .unloading_zones import resolve_unloading_sources
 from .variant_ranking import rank_balanced, select_diverse
 
 
@@ -103,7 +104,19 @@ def _issue_summary(issues: tuple[Stage1Issue, ...]) -> tuple[str, ...]:
 
 
 def _verification_checks(project, candidate, catalog) -> tuple[VerificationCheck, ...]:
-    verification = verify_candidate(project, candidate, expand_stage1_operations(project), catalog)
+    verification_project = deepcopy(project)
+    if not verification_project.site.unloading_zone and candidate.unloading_proposal_ids:
+        proposals = {item.id: item for item in resolve_unloading_sources(verification_project)}
+        selected = proposals.get(candidate.unloading_proposal_ids[0])
+        if selected is None:
+            raise ValueError("Выбранная расчётом зона разгрузки отсутствует в исходных данных")
+        verification_project.site.unloading_zone = list(selected.working_polygon)
+    verification = verify_candidate(
+        verification_project,
+        candidate,
+        expand_stage1_operations(verification_project),
+        catalog,
+    )
     report = verification.engine_result.verification if verification.engine_result else None
     return tuple(report.checks) if report is not None else ()
 

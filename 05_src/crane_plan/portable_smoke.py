@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
@@ -10,6 +11,7 @@ import json
 from pathlib import Path
 import platform
 import sys
+from tempfile import TemporaryDirectory
 
 from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
@@ -18,7 +20,16 @@ from .calculation_models import CalculationSettings, CatalogBundle, SearchStatus
 from .calculation_package import ranked_variant_fingerprint
 from .engine.catalog import CraneConfigurationV3, load_catalog_v3
 from .engine.domain import SourceKind, SourceLocator
-from .models import CraneConfiguration, Load, ProjectInput, SiteInput, WorkPoint
+from .models import (
+    CalculationInputMode,
+    CraneConfiguration,
+    Load,
+    ProjectInput,
+    SiteEntrance,
+    SiteInput,
+    UnloadingMode,
+    WorkPoint,
+)
 from .stage1_workflow import (
     WarningAcknowledgement,
     accept_stage1_variant,
@@ -73,25 +84,23 @@ def _load(name: str, mass: float, lifts: int, height: float = 1.0) -> Load:
 
 def _one_crane_project() -> ProjectInput:
     return ProjectInput(
-        "REFERENCE-CASE-001", "RF", 2026, "", "", 0.0, 10.0,
+        "", "", 2026, "", "", 0.0, 10.0,
         SiteInput(
-            [(0, 0), (24, 0), (24, 24), (0, 24)],
-            [(6, 5), (18, 5), (18, 13), (6, 13)],
-            unloading_zone=[(1.25, 2), (4.5, 2), (4.5, 5), (1.25, 5)],
+            [(0, 0), (60, 0), (60, 50), (0, 50)],
+            [(20, 20), (32, 20), (32, 30), (20, 30)],
+            entrances=[SiteEntrance("ENT-1", (0, 25), 3, label="Въезд 1")],
+            unloading_mode=UnloadingMode.AUTOMATIC,
             min_crane_to_building_m=1.0, max_crane_to_building_m=30.0,
         ),
-        [_load("A", 2800, 180, 2.4), _load("B", 1200, 120, 2.4), _load("C", 1100, 90, 1.6)],
-        [
-            WorkPoint(7.5, 6.75, 10, 1, "W1", critical_load_indices=[0, 1]),
-            WorkPoint(16.5, 11.25, 10, 0, "W2", critical_load_indices=[0, 2]),
-            WorkPoint(12, 5, 8, 2, "W3", critical_load_indices=[2]),
-        ],
+        [],
+        [],
         protective_screen_possible=True,
         source_plan_pdf="reference-plan.pdf", plan_m_per_pixel=0.1,
         source_section_pdf="reference-section.pdf", section_m_per_pixel=0.1,
         floors=3, tie_ins_possible=True,
         section_building_contour=[(0, 0), (0, 10), (12, 10), (12, 0)],
-        restricted_zones_confirmed=True, loads_verified=True,
+        restricted_zones_confirmed=False,
+        calculation_input_mode=CalculationInputMode.STANDARD_AREA,
     )
 
 
@@ -259,8 +268,10 @@ def run_headless_smoke(output: Path) -> dict:
     _mark_synthetic_joint_report(joint_report)
 
     impossible_project = deepcopy(project)
-    for load in impossible_project.loads:
-        load.load_kg = 100_000
+    impossible_project.standard_area_case = replace(
+        impossible_project.standard_area_case,
+        load_kg=100_000,
+    )
     impossible = run_stage1(impossible_project, catalog, settings)
     deadline = run_stage1(
         project, catalog,
@@ -282,6 +293,8 @@ def run_headless_smoke(output: Path) -> dict:
             "feasible": len(first.search.candidates),
             "variant_count": len(first.variants),
             "operation_count": len(selected.candidate.operation_assignment_slots),
+            "standard_total_kg": project.standard_area_case.total_kg,
+            "hook_allowance_m": project.standard_area_case.hook_allowance_m,
             "protocol_failures": sum(not item.passed for item in checks),
             "report_pages": len(PdfReader(str(one_report)).pages),
             "report_path": str(one_report),
@@ -379,3 +392,20 @@ def run_gui_smoke(output: Path) -> dict:
     state["status"] = "COMPLETED"
     marker.write_text(json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
     return {"status": "PASS", "marker": str(marker), "sha256": _sha256(marker)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Offline CranePlan Stage 1 smoke test")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args(argv)
+    if args.output is not None:
+        result = run_headless_smoke(args.output.resolve())
+    else:
+        with TemporaryDirectory(prefix="crane-plan-smoke-") as temporary:
+            result = run_headless_smoke(Path(temporary) / "evidence")
+    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
