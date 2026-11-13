@@ -564,12 +564,22 @@ def _compress_candidates(candidates):
     return result
 
 
-def _pair_frontier(candidates, limit: int = 64):
+def _pair_frontier(candidates, limit: int = 128):
     """Small deterministic spatially diverse frontier for quadratic pairing."""
     groups = {}
     for item in _compress_candidates(candidates):
         placement = item[0]
-        groups.setdefault((placement.crane_id, tuple(placement.assigned_work_points)), []).append(item)
+        contour_coverage = tuple(sorted(item[2]))
+        logistics_coverage = tuple(sorted(item[3]))
+        groups.setdefault(
+            (
+                placement.crane_id,
+                tuple(placement.assigned_work_points),
+                contour_coverage,
+                logistics_coverage,
+            ),
+            [],
+        ).append(item)
     chosen = []
     orders = (
         lambda item: item[0].x,

@@ -343,6 +343,31 @@ class OptimizerTests(unittest.TestCase):
         self.assertTrue(all(p.required_hook_height_m>0 for p in result[0].placements))
         self.assertTrue(all(p.radial_limits_m for p in result[0].placements))
 
+    def test_standard_area_without_special_load_points_keeps_complementary_pair_candidates(self):
+        project = ProjectInput(
+            name="Протяжённый корпус", city="Москва", year=2026, author="", email="",
+            pit_bottom_m=0, parapet_m=20,
+            site=SiteInput(
+                [(-65, -30), (65, -30), (65, 30), (-65, 30)],
+                [(-50, -5), (50, -5), (50, 5), (-50, 5)],
+                min_crane_to_building_m=1, max_crane_to_building_m=20,
+            ),
+            loads=[], work_points=[], protective_screen_possible=True,
+        )
+        low = CraneConfiguration(
+            "standard-low", "130 EC-B 6", 1, 45, 6000, 60,
+            ((0, 6000), (45, 2000)), "test",
+        )
+        high = CraneConfiguration(
+            "standard-high", "130 EC-B 8", 2, 45, 8000, 65,
+            ((0, 8000), (45, 2500)), "test",
+        )
+
+        result = optimize(project, [low, high], step_m=5)
+
+        self.assertIn(result[0].status, {"PASS", "PASS_WITH_CONDITIONS"}, result[0].reasons)
+        self.assertEqual(len(result[0].placements), 2)
+
     def test_work_point_cannot_reference_inactive_load(self):
         project=ProjectInput(
             "Тест","Москва",2026,"","",0,20,
