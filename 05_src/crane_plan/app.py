@@ -85,7 +85,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.5"
+APP_VERSION = "3.2.6"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -230,6 +230,7 @@ class CranePlanApp(tk.Tk):
         self._stage1_future = None
         self._stage1_progress_checked = 0
         self._stage1_project_dir: Path | None = None
+        self._current_project_folder: Path | None = None
         self._stage1_poll_job = None
         self._stage1_results_owned = False
         self._stage1_restored_settings: CalculationSettings | None = None
@@ -477,8 +478,14 @@ class CranePlanApp(tk.Tk):
                 ),
             )
         self.bind_all("<Control-KeyPress>", self._handle_text_shortcut, add="+")
+        self.bind_all("<Control-s>", self._save_project_shortcut, add="+")
+        self.bind_all("<Control-S>", self._save_project_shortcut, add="+")
         for widget_class in ("Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox"):
             self.bind_class(widget_class, "<Button-3>", self._show_text_context_menu, add="+")
+
+    def _save_project_shortcut(self, _event=None):
+        self.save_project_draft()
+        return "break"
 
     @staticmethod
     def _is_text_widget(widget):
@@ -610,6 +617,53 @@ class CranePlanApp(tk.Tk):
         )
         self.stage2_navigation_button.pack(side="left", padx=6)
 
+    def _top_menu_spec(self):
+        """Return the actionable commands displayed in the application menu bar."""
+        return (
+            ("Файл", (
+                ("Открыть проект", self.open_project),
+                ("Сохранить черновик проекта", self.save_project_draft),
+                ("Выход", self.destroy),
+            )),
+            ("Проект", (
+                ("Карточка объекта", lambda: self._show_tab(0)),
+                ("Загрузить план PDF", self.choose_plan),
+                ("Загрузить разрез PDF", self.choose_section),
+            )),
+            ("Разметка", (
+                ("Граница площадки", lambda: self._activate_plan_mode("site")),
+                ("Контур здания", lambda: self._activate_plan_mode("building")),
+                ("Точка въезда", lambda: self._activate_plan_mode("entrance")),
+                ("Запретная зона", lambda: self._activate_plan_mode("restricted")),
+            )),
+            ("Краны", (
+                ("Ведомость грузов", lambda: self._show_tab(3)),
+                ("Каталог кранов", lambda: self.show_library("cranes")),
+                ("Добавить кран вручную", self.show_user_crane_editor),
+            )),
+            ("Расчёт", (
+                ("Параметры расчёта", lambda: self._show_tab(4)),
+                ("Рассчитать варианты", self._run_stage1_calculation),
+                ("Результаты", lambda: self._show_tab(4)),
+            )),
+            ("Документация", (
+                ("Комплект ППРк", lambda: self._show_tab(5)),
+                ("Предпросмотр", self.preview_report_pages),
+                ("Сформировать ППРк", self.save_and_report),
+            )),
+            ("Вид", (
+                ("Карточка объекта", lambda: self._show_tab(0)),
+                ("Стройгенплан", lambda: self._show_tab(1)),
+                ("Высотная привязка", lambda: self._show_tab(2)),
+                ("Ведомость грузов", lambda: self._show_tab(3)),
+            )),
+            ("Управление", (
+                ("Сохранить черновик проекта", self.save_project_draft),
+                ("Каталог кранов", lambda: self.show_library("cranes")),
+                ("Нормативные документы", lambda: self.show_library("regulations")),
+            )),
+        )
+
     def _build_title_and_ribbon(self):
         title_bar = tk.Frame(self, bg="#171b1f", height=32)
         title_bar.pack(fill="x")
@@ -622,8 +676,36 @@ class CranePlanApp(tk.Tk):
         menu_bar = tk.Frame(self, bg=UI["chrome"], height=29)
         menu_bar.pack(fill="x")
         menu_bar.pack_propagate(False)
-        for index, label in enumerate(("Файл", "Проект", "Разметка", "Краны", "Расчёт", "Документация", "Вид", "Управление")):
-            tk.Label(menu_bar, text=label, bg=UI["accent"] if index == 0 else UI["chrome"], fg="white" if index == 0 else UI["text"], padx=13, font=("Segoe UI", 9)).pack(side="left", fill="y")
+        self.top_menu_buttons = {}
+        for label, items in self._top_menu_spec():
+            button = tk.Menubutton(
+                menu_bar,
+                text=label,
+                bg=UI["chrome"],
+                fg=UI["text"],
+                activebackground=UI["selection"],
+                activeforeground="#ffffff",
+                relief="flat",
+                bd=0,
+                padx=13,
+                font=("Segoe UI", 9),
+                cursor="hand2",
+            )
+            menu = tk.Menu(
+                button,
+                tearoff=False,
+                bg=UI["panel_alt"],
+                fg=UI["text"],
+                activebackground=UI["selection"],
+                activeforeground="#ffffff",
+                relief="flat",
+                bd=1,
+            )
+            for item_label, command in items:
+                menu.add_command(label=item_label, command=command)
+            button.configure(menu=menu)
+            button.pack(side="left", fill="y")
+            self.top_menu_buttons[label] = button
 
         ribbon = tk.Frame(self, bg=UI["ribbon"], height=91, highlightthickness=0)
         ribbon.pack(fill="x")
@@ -642,7 +724,7 @@ class CranePlanApp(tk.Tk):
         group("Проект", (("Открыть", self.open_project), ("План PDF", self.choose_plan), ("Разрез PDF", self.choose_section)))
         group("Виды", (("Стройгенплан", lambda: self._show_tab(1)), ("Разрез", lambda: self._show_tab(2)), ("Грузы", lambda: self._show_tab(3))))
         group("Модель", (("Граница", lambda: self._activate_plan_mode("site")), ("Здание", lambda: self._activate_plan_mode("building")), ("Запретная зона", lambda: self._activate_plan_mode("restricted"))))
-        group("Анализ", (("Рассчитать", self.run_calculation), ("Результаты", lambda: self._show_tab(4))))
+        group("Анализ", (("Рассчитать", self._run_stage1_calculation), ("Результаты", lambda: self._show_tab(4))))
         group("Справочники", (("Каталог кранов", lambda: self.show_library("cranes")), ("Нормативы", lambda: self.show_library("regulations"))))
         group("Выпуск", (("Предпросмотр", self.preview_report_pages), ("Сформировать ППРк", self.save_and_report)))
 
@@ -1644,11 +1726,48 @@ class CranePlanApp(tk.Tk):
             self.after(1500, lambda: self._watch_preview_sources(fingerprint))
 
 
+    def save_project_draft(self):
+        """Persist the editable project independently of calculation/PPRk release gates."""
+        try:
+            project = self._project(require_geometry=False)
+            folder = self.__dict__.get("_current_project_folder")
+            if folder is None:
+                if project.name.strip() or project.city.strip():
+                    folder = create_project_folder(self.project_root, project)
+                else:
+                    folder = Path(self.project_root) / f"Черновик {datetime.now():%Y-%m-%d %H-%M-%S}"
+                    for child in ("sources", "revisions", "reports"):
+                        (folder / child).mkdir(parents=True, exist_ok=True)
+                self._current_project_folder = Path(folder)
+
+            scenarios = [item.to_dict() for item in self.__dict__.get("scenarios", ())]
+            verifications = [item.to_dict() for item in self.__dict__.get("scenario_verifications", ())]
+            selected = self.__dict__.get("selected_release_index")
+            if selected is not None and not 0 <= selected < len(scenarios):
+                selected = None
+            target = save_project(
+                folder,
+                project,
+                scenarios,
+                selected_scenario_index=selected,
+                scenario_verifications=verifications,
+            )
+            self.status.set(f"Черновик проекта сохранён: {target}")
+            if "tk" in self.__dict__:
+                messagebox.showinfo("Проект сохранён", f"Черновик сохранён:\n{target}")
+            return target
+        except (OSError, ValueError) as exc:
+            if "tk" in self.__dict__:
+                messagebox.showwarning("Проект не сохранён", str(exc))
+                return None
+            raise
+
     def open_project(self):
         path=filedialog.askopenfilename(title="Открыть проект КранПлан",filetypes=[("Проект КранПлан","project.json"),("JSON","*.json")])
         if not path: return
         try:
             project=load_project(path)
+            self._current_project_folder = Path(path).parent
             self._stage1_run = None
             self._stage1_project_dir = Path(path).parent
             self._stage1_restored_settings = None
@@ -3427,6 +3546,7 @@ class CranePlanApp(tk.Tk):
             view = prepare_release(project, scenario, verification)
             require_saveable_release(view, verification)
             folder = create_project_folder(self.project_root, project)
+            self._current_project_folder = folder
             names = {ReleaseStatus.PRELIMINARY: "предварительный", ReleaseStatus.REVIEW: "на_проверку",
                      ReleaseStatus.COORDINATION: "на_согласование", ReleaseStatus.APPROVED: "утверждённый",
                      ReleaseStatus.PRODUCTION: "в_производство"}

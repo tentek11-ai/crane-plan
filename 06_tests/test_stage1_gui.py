@@ -431,6 +431,39 @@ def test_visible_accept_selected_handler_uses_stage1_selector():
     assert accepted == ["two-crane"]
 
 
+def test_top_menu_sections_are_real_commands_not_decorative_labels():
+    app = app_shell()
+
+    sections = app._top_menu_spec()
+
+    assert tuple(label for label, _items in sections) == (
+        "Файл", "Проект", "Разметка", "Краны",
+        "Расчёт", "Документация", "Вид", "Управление",
+    )
+    assert all(items for _label, items in sections)
+    assert all(callable(command) for _label, items in sections for _text, command in items)
+    file_commands = {text for text, _command in sections[0][1]}
+    assert {"Открыть проект", "Сохранить черновик проекта"} <= file_commands
+
+
+def test_draft_project_can_be_saved_before_calculation_or_pprk_identity(tmp_path):
+    app = app_shell()
+    app.project_root = tmp_path
+    app._current_project_folder = None
+    app.scenarios = []
+    app.scenario_verifications = []
+    app.selected_release_index = None
+    app._project = lambda **_kwargs: project()
+
+    with patch("crane_plan.app.messagebox.showinfo"):
+        target = app.save_project_draft()
+
+    assert target.name == "project.json"
+    assert target.is_file()
+    assert target.parent.name.startswith("Черновик 2026-")
+    assert "сохранён" in app.status.get().lower()
+
+
 def test_restore_populates_visible_and_hidden_nondefault_settings(tmp_path):
     from crane_plan.calculation_models import CalculationSettings
 

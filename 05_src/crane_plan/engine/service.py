@@ -12,7 +12,7 @@ from .protocol import CalculationProtocolV3, build_protocol
 from .verification import VerificationReport, VerificationStatus, verify_solution
 
 
-ENGINE_VERSION = "3.2.5"
+ENGINE_VERSION = "3.2.6"
 
 
 @dataclass(frozen=True)
