@@ -85,7 +85,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.6"
+APP_VERSION = "3.2.7"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -122,6 +122,87 @@ def _sector_text(start, end):
     if start<=finish and raw_end<=360:
         return f"{start:.1f}°…{finish:.1f}°"
     return f"{start:.1f}°…360°; 0°…{finish:.1f}°"
+
+
+def _stage1_acknowledgement_input_error(user: str, comment: str) -> str:
+    if not user.strip():
+        return "Укажите ФИО или должность ответственного специалиста."
+    if not comment.strip():
+        return "Добавьте комментарий к принятому инженерному решению."
+    return ""
+
+
+class _Stage1WarningDialog(simpledialog.Dialog):
+    """Collect an auditable acknowledgement without exposing internal codes."""
+
+    def __init__(self, parent, conditions: tuple[str, ...], default_user: str):
+        self.conditions = conditions
+        self.default_user = default_user
+        self.result: tuple[str, str] | None = None
+        super().__init__(parent, title="Принятие варианта с условиями")
+
+    def body(self, master):
+        ttk.Label(
+            master,
+            text=("Расчётный вариант допустим, но требует подтверждения специалиста. "
+                  "Проверьте принятые условия:"),
+            wraplength=650,
+            justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(8, 5))
+
+        conditions = tk.Text(master, width=88, height=min(9, max(4, len(self.conditions) * 2)), wrap="word")
+        conditions.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=8, pady=4)
+        for number, condition in enumerate(self.conditions, 1):
+            conditions.insert("end", f"{number}. {condition}\n")
+        conditions.configure(state="disabled")
+
+        ttk.Label(master, text="Ответственный специалист:").grid(
+            row=2, column=0, sticky="w", padx=8, pady=(8, 3),
+        )
+        self.user_entry = ttk.Entry(master, width=66)
+        self.user_entry.grid(row=2, column=1, sticky="ew", padx=8, pady=(8, 3))
+        self.user_entry.insert(0, self.default_user)
+
+        ttk.Label(master, text="Комментарий к принятому решению:").grid(
+            row=3, column=0, columnspan=2, sticky="w", padx=8, pady=(8, 3),
+        )
+        self.comment_text = tk.Text(master, width=88, height=5, wrap="word")
+        self.comment_text.grid(row=4, column=0, columnspan=2, sticky="nsew", padx=8, pady=(0, 8))
+        self.comment_text.insert(
+            "1.0",
+            "Проверено и принято для предварительной расстановки: "
+            + "; ".join(self.conditions),
+        )
+        master.columnconfigure(1, weight=1)
+        master.rowconfigure(1, weight=1)
+        return self.user_entry
+
+    def buttonbox(self):
+        box = ttk.Frame(self)
+        ttk.Button(box, text="Принять условия", width=22, command=self.ok).pack(side="left", padx=5, pady=8)
+        ttk.Button(box, text="Отмена", width=14, command=self.cancel).pack(side="left", padx=5, pady=8)
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+        box.pack()
+
+    def validate(self):
+        user = self.user_entry.get().strip()
+        comment = self.comment_text.get("1.0", "end").strip()
+        error = _stage1_acknowledgement_input_error(user, comment)
+        if error:
+            messagebox.showwarning(
+                "Нужно подтверждение",
+                error,
+                parent=self,
+            )
+            return False
+        return True
+
+    def apply(self):
+        self.result = (
+            self.user_entry.get().strip(),
+            self.comment_text.get("1.0", "end").strip(),
+        )
 
 UI = {
     "window": "#20252b",
@@ -2831,21 +2912,72 @@ class CranePlanApp(tk.Tk):
         self.status.set("Предпросмотр расчётных листов сформирован без принятия варианта.")
         self._open_stage1_report(report_path)
 
+    @staticmethod
+    def _stage1_warning_descriptions(run, variant_id: str) -> tuple[str, ...]:
+        """Resolve protocol warning codes to the engineering text shown to a user."""
+        issues_by_code = {}
+        for issue in (*tuple(getattr(run, "issues", ())), *tuple(getattr(run, "diagnostics", ()))):
+            code = str(getattr(issue, "code", "")).strip()
+            message = str(getattr(issue, "message", "")).strip()
+            if code and message:
+                issues_by_code.setdefault(code, message)
+
+        selected = next(
+            (item for item in getattr(run, "variants", ()) if item.candidate_id == variant_id),
+            None,
+        )
+        candidate_warnings = tuple(getattr(getattr(selected, "candidate", None), "warnings", ()))
+        candidate_by_code = {}
+        for warning in candidate_warnings:
+            normalized = " ".join(str(warning).split())
+            if normalized:
+                digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16].upper()
+                candidate_by_code[f"CANDIDATE_WARNING_{digest}"] = normalized
+
+        standard_messages = {
+            "CANDIDATE_PASS_WITH_CONDITIONS": (
+                "Вариант прошёл расчёт с условиями, которые должен проверить ответственный специалист."
+            ),
+            "MULTI_CRANE_TRANSFER_REQUIRED": (
+                "Для совместной работы кранов требуется назначить и проверить зону передачи груза."
+            ),
+        }
+        descriptions = []
+        for code in tuple(getattr(run, "warning_codes", {}).get(variant_id, ())):
+            descriptions.append(
+                candidate_by_code.get(code)
+                or issues_by_code.get(code)
+                or standard_messages.get(code)
+                or f"Неизвестное условие «{code}»: требуется экспертная проверка."
+            )
+        return tuple(descriptions)
+
+    def _request_stage1_warning_acknowledgement(
+        self, variant_id: str, codes: tuple[str, ...],
+    ) -> WarningAcknowledgement | None:
+        descriptions = self._stage1_warning_descriptions(self._stage1_run, variant_id)
+        default_user = ""
+        for field_name in ("author", "checked_by"):
+            variable = self.__dict__.get(field_name)
+            value = str(variable.get()).strip() if variable is not None else ""
+            if value:
+                default_user = value
+                break
+        dialog = _Stage1WarningDialog(self, descriptions, default_user)
+        if dialog.result is None:
+            return None
+        user, comment = dialog.result
+        return WarningAcknowledgement(user, comment, codes)
+
     def _accept_stage1_variant(self, variant_id: str) -> None:
         if self._stage1_run is None:
             raise ValueError("Сначала выполните расчёт этапа 1")
         codes = tuple(self._stage1_run.warning_codes.get(variant_id, ()))
         acknowledgement = None
         if codes:
-            user = simpledialog.askstring("Подтверждение предупреждений", "Пользователь:", parent=self)
-            comment = simpledialog.askstring(
-                "Подтверждение предупреждений",
-                "Комментарий по принятым условиям:\n" + "\n".join(codes),
-                parent=self,
-            )
-            if user is None or comment is None:
+            acknowledgement = self._request_stage1_warning_acknowledgement(variant_id, codes)
+            if acknowledgement is None:
                 return
-            acknowledgement = WarningAcknowledgement(user, comment, codes)
         report_path, project_dir = self._stage1_accept_paths(variant_id)
         try:
             current_project = self._project(require_geometry=False)

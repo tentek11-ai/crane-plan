@@ -9,7 +9,7 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from crane_plan.app import CranePlanApp
+from crane_plan.app import CranePlanApp, _stage1_acknowledgement_input_error
 from crane_plan.calculation_models import SearchProgress
 from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint
 from crane_plan.stage1_workflow import Stage2Gate
@@ -332,6 +332,8 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
 
 
 def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
+    from crane_plan.stage1_workflow import WarningAcknowledgement
+
     app = app_shell()
     item = variant("selected")
     app._stage1_run = run_result(variants=(item,))
@@ -342,7 +344,13 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
     app._stage1_settings = lambda: "current-settings"
     app._refresh_stage2_gate = lambda: None
     with (
-        patch("crane_plan.app.simpledialog.askstring", side_effect=["Инженер", "Проверено"]),
+        patch.object(
+            app,
+            "_request_stage1_warning_acknowledgement",
+            return_value=WarningAcknowledgement(
+                "Инженер", "Проверено", ("WARN-A", "WARN-B"),
+            ),
+        ),
         patch(
             "crane_plan.app.accept_stage1_variant",
             return_value=SimpleNamespace(envelope={"engineering_input_sha256": "e" * 64}),
@@ -357,6 +365,80 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
     assert acknowledgement.user_name == "Инженер"
     assert acknowledgement.comment == "Проверено"
     assert acknowledgement.warning_codes == ("WARN-A", "WARN-B")
+
+
+def test_stage1_warning_descriptions_replace_hashes_and_validation_codes_with_engineering_text():
+    candidate_warning = (
+        "Стрела 55 м проверена по консервативной грузовой характеристике "
+        "паспортной стрелы 60 м."
+    )
+    item = variant("selected")
+    item.candidate.warnings = [candidate_warning]
+    run = run_result(variants=(item,))
+    run.issues = (
+        SimpleNamespace(
+            code="SECTION_REFERENCE_CONTOUR_MISMATCH",
+            message="Высота контура 30,57 м отличается от опорной высоты 30,00 м.",
+        ),
+    )
+    run.warning_codes = {
+        "selected": (
+            "CANDIDATE_WARNING_8F79B0FC44888A14",
+            "SECTION_REFERENCE_CONTOUR_MISMATCH",
+            "UNKNOWN_REVIEW_CONDITION",
+        ),
+    }
+
+    assert CranePlanApp._stage1_warning_descriptions(run, "selected") == (
+        candidate_warning,
+        "Высота контура 30,57 м отличается от опорной высоты 30,00 м.",
+        "Неизвестное условие «UNKNOWN_REVIEW_CONDITION»: требуется экспертная проверка.",
+    )
+
+
+def test_warning_acknowledgement_request_uses_readable_conditions_and_project_author():
+    from crane_plan.stage1_workflow import WarningAcknowledgement
+
+    app = app_shell()
+    app.author = Var("Мигин В. И.")
+    app.checked_by = Var("")
+    app._stage1_run = run_result()
+    app._stage1_run.warning_codes = {"selected": ("WARN-A",)}
+    app._stage1_warning_descriptions = lambda _run, _variant_id: ("Понятное условие",)
+    result = SimpleNamespace(result=("Мигин В. И.", "Условие проверено"))
+
+    with patch("crane_plan.app._Stage1WarningDialog", return_value=result) as dialog:
+        acknowledgement = app._request_stage1_warning_acknowledgement("selected", ("WARN-A",))
+
+    assert isinstance(acknowledgement, WarningAcknowledgement)
+    assert acknowledgement.user_name == "Мигин В. И."
+    assert acknowledgement.comment == "Условие проверено"
+    assert acknowledgement.warning_codes == ("WARN-A",)
+    assert dialog.call_args.args[1:] == (("Понятное условие",), "Мигин В. И.")
+
+
+def test_warning_acknowledgement_fields_require_responsible_person_and_comment():
+    assert _stage1_acknowledgement_input_error("", "Проверено") == (
+        "Укажите ФИО или должность ответственного специалиста."
+    )
+    assert _stage1_acknowledgement_input_error("Инженер", "  ") == (
+        "Добавьте комментарий к принятому инженерному решению."
+    )
+    assert _stage1_acknowledgement_input_error("Инженер", "Проверено") == ""
+
+
+def test_warning_acknowledgement_dialog_cancellation_does_not_accept_conditions():
+    app = app_shell()
+    app.author = Var("")
+    app.checked_by = Var("")
+    app._stage1_run = run_result()
+    app._stage1_warning_descriptions = lambda _run, _variant_id: ("Понятное условие",)
+
+    with patch(
+        "crane_plan.app._Stage1WarningDialog",
+        return_value=SimpleNamespace(result=None),
+    ):
+        assert app._request_stage1_warning_acknowledgement("selected", ("WARN-A",)) is None
 
 
 def test_preview_uses_public_service_without_accepting_or_unlocking(tmp_path):
