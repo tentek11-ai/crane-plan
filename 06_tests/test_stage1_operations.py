@@ -19,13 +19,17 @@ def test_expansion_keeps_every_assigned_load_and_unloading_source():
     assert all(op.source == LiftEndpoint(-15, 0, 0) for op in operations)
 
 
-def test_expansion_rejects_missing_source_and_does_not_substitute_invalid_loads():
+def test_expansion_uses_transient_destination_anchor_and_does_not_substitute_invalid_loads():
     project = make_project()
     project.work_points[0].critical_load_indices = [0, 99]
     assert len(expand_stage1_operations(project)) == 1
     project.site.unloading_zone = []
-    with pytest.raises(ValueError, match='unloading'):
-        expand_stage1_operations(project)
+    operations = expand_stage1_operations(project)
+
+    assert len(operations) == 1
+    assert operations[0].source == operations[0].destination
+    assert operations[0].source_locator.kind is SourceKind.ASSUMPTION
+    assert 'not assigned' in operations[0].source_locator.note
 
 
 def test_verification_uses_supplied_operations_and_manual_source():
