@@ -39,11 +39,11 @@ def verify_service_region_coverage(
     unloading_sources: tuple[Point, ...],
 ) -> ServiceRegionProof:
     preliminary = not project.restricted_zones_confirmed
-    warning_codes = ("RESTRICTED_ZONES_UNCONFIRMED",) if preliminary else ()
+    warning_codes = ["RESTRICTED_ZONES_UNCONFIRMED"] if preliminary else []
     contours = tuple(_circle(region.center, region.radius_m) for region in capacity_proof.regions)
     if not capacity_proof.covered:
         return ServiceRegionProof(
-            False, preliminary, contours, capacity_proof.uncovered_witnesses, warning_codes
+            False, preliminary, contours, capacity_proof.uncovered_witnesses, tuple(warning_codes)
         )
     if not unloading_sources:
         return ServiceRegionProof(
@@ -51,7 +51,7 @@ def verify_service_region_coverage(
             preliminary,
             contours,
             (CoverageWitness(requirement.polygon[0], "UNLOADING_SOURCE_MISSING"),),
-            warning_codes,
+            tuple(warning_codes),
         )
 
     load_bottom_m = (
@@ -71,7 +71,7 @@ def verify_service_region_coverage(
                 preliminary,
                 contours,
                 (CoverageWitness(requirement.polygon[0], "BUILDING_INTERSECTS_RESTRICTED_ZONE"),),
-                warning_codes,
+                tuple(warning_codes),
             )
 
     targets = list(requirement.polygon)
@@ -86,37 +86,109 @@ def verify_service_region_coverage(
     if point_in_polygon(centroid, list(requirement.polygon)):
         targets.append(centroid)
     placements = scenario.placements
+    transfer_used = False
     for target in targets:
-        target_reachable = False
-        for region in capacity_proof.regions:
-            placement = placements[region.crane_slot - 1]
-            if not _inside_crane_region(target, region.center, region.radius_m, placement):
-                continue
-            for source in unloading_sources:
-                if not _inside_crane_region(source, region.center, region.radius_m, placement):
-                    continue
-                if _visible_path_exists(
-                    source,
-                    target,
-                    region.center,
-                    region.radius_m,
-                    tuple(project.site.boundary),
-                    obstacles,
-                    placement,
-                ):
-                    target_reachable = True
-                    break
-            if target_reachable:
-                break
+        target_reachable, target_uses_transfer = _target_reachable_through_regions(
+            target,
+            unloading_sources,
+            capacity_proof.regions,
+            placements,
+            tuple(project.site.boundary),
+            obstacles,
+        )
         if not target_reachable:
             return ServiceRegionProof(
                 False,
                 preliminary,
                 contours,
                 (CoverageWitness(target, "DISCONNECTED_FROM_UNLOADING"),),
-                warning_codes,
+                tuple(warning_codes),
             )
-    return ServiceRegionProof(True, preliminary, contours, (), warning_codes)
+        transfer_used = transfer_used or target_uses_transfer
+    if transfer_used:
+        warning_codes.append("MULTI_CRANE_TRANSFER_REQUIRED")
+    return ServiceRegionProof(True, preliminary, contours, (), tuple(warning_codes))
+
+
+def _target_reachable_through_regions(
+    target: Point,
+    sources: tuple[Point, ...],
+    regions,
+    placements,
+    site: tuple[Point, ...],
+    obstacles,
+) -> tuple[bool, bool]:
+    pending: list[tuple[int, Point, bool]] = []
+    visited: set[tuple[int, float, float]] = set()
+    for source in sources:
+        for index, region in enumerate(regions):
+            placement = placements[region.crane_slot - 1]
+            if _inside_crane_region(source, region.center, region.radius_m, placement):
+                pending.append((index, source, False))
+    while pending:
+        region_index, entry, used_transfer = pending.pop()
+        key = (region_index, round(entry[0], 6), round(entry[1], 6))
+        if key in visited:
+            continue
+        visited.add(key)
+        region = regions[region_index]
+        placement = placements[region.crane_slot - 1]
+        if (
+            _inside_crane_region(target, region.center, region.radius_m, placement)
+            and _visible_path_exists(
+                entry, target, region.center, region.radius_m,
+                site, obstacles, placement,
+            )
+        ):
+            return True, used_transfer
+        for other_index, other in enumerate(regions):
+            if other_index == region_index:
+                continue
+            other_placement = placements[other.crane_slot - 1]
+            for transfer in _region_transfer_points(
+                region, placement, other, other_placement,
+            ):
+                if _visible_path_exists(
+                    entry, transfer, region.center, region.radius_m,
+                    site, obstacles, placement,
+                ):
+                    pending.append((other_index, transfer, True))
+    return False, False
+
+
+def _region_transfer_points(first, first_placement, second, second_placement) -> tuple[Point, ...]:
+    dx = second.center[0] - first.center[0]
+    dy = second.center[1] - first.center[1]
+    distance = hypot(dx, dy)
+    candidates: list[Point] = []
+    if distance <= EPS:
+        candidates.append(first.center)
+    elif distance <= first.radius_m + second.radius_m + EPS:
+        start = max(0.0, (distance - second.radius_m) / distance)
+        end = min(1.0, first.radius_m / distance)
+        if start <= end + EPS:
+            ratio = (start + end) / 2.0
+            candidates.append((first.center[0] + dx * ratio, first.center[1] + dy * ratio))
+        along = (
+            first.radius_m**2 - second.radius_m**2 + distance**2
+        ) / (2.0 * distance)
+        height_squared = first.radius_m**2 - along**2
+        if height_squared >= -EPS:
+            height = max(0.0, height_squared) ** 0.5
+            base = (
+                first.center[0] + dx * along / distance,
+                first.center[1] + dy * along / distance,
+            )
+            offset = (-dy * height / distance, dx * height / distance)
+            candidates.extend((
+                (base[0] + offset[0], base[1] + offset[1]),
+                (base[0] - offset[0], base[1] - offset[1]),
+            ))
+    return tuple(
+        point for point in candidates
+        if _inside_crane_region(point, first.center, first.radius_m, first_placement)
+        and _inside_crane_region(point, second.center, second.radius_m, second_placement)
+    )
 
 
 def _inside_crane_region(point, center, radius, placement) -> bool:

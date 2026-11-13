@@ -92,7 +92,7 @@ def continuous_service_region_check(proof: "ServiceRegionProof") -> Verification
         crane_id=None,
         sources=(),
         conditional=False,
-        review_required=proof.covered and proof.preliminary,
+        review_required=proof.covered and (proof.preliminary or bool(proof.warning_codes)),
     )
 
 

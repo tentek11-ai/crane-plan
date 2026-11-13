@@ -101,3 +101,46 @@ def test_sector_sliver_through_building_is_not_continuous_service():
 
     assert not result.covered
     assert result.uncovered_witnesses[0].reason == "DISCONNECTED_FROM_UNLOADING"
+
+
+def test_overlapping_two_crane_regions_allow_conditional_transfer_from_unloading():
+    first = CraneConfiguration(
+        "K1", "First EC-B", 1, 6.0, 1800.0, 50.0,
+        ((0.0, 1800.0), (6.0, 1800.0)), "verified",
+    )
+    second = CraneConfiguration(
+        "K2", "Second EC-B", 2, 6.0, 1800.0, 53.0,
+        ((0.0, 1800.0), (6.0, 1800.0)), "verified",
+    )
+    requirement = AreaCoverageRequirement(
+        "building", ((4.0, -1.0), (5.0, -1.0), (5.0, 1.0), (4.0, 1.0)),
+        16.8, 1800.0, "MONOLITHIC-1800-V1",
+    )
+    scenario = ScenarioResult(
+        "PASS_WITH_CONDITIONS",
+        [
+            Placement("K1", "First EC-B", -3.0, 0.0, [], 0.0, 40.0, jib_length_m=6.0),
+            Placement("K2", "Second EC-B", 3.0, 0.0, [], 0.0, 43.0, jib_length_m=6.0),
+        ],
+        [], [],
+    )
+    source_project = ProjectInput(
+        "", "", 2026, "", "", 0, 10,
+        SiteInput(
+            [(-10, -10), (10, -10), (10, 10), (-10, 10)],
+            list(requirement.polygon),
+        ),
+        [], [],
+        restricted_zones_confirmed=True,
+    )
+    capacity = verify_capacity_coverage(requirement, scenario, [first, second])
+
+    result = verify_service_region_coverage(
+        source_project, requirement, scenario, capacity, ((-5.0, 0.0),)
+    )
+    check = continuous_service_region_check(result)
+
+    assert result.covered
+    assert "MULTI_CRANE_TRANSFER_REQUIRED" in result.warning_codes
+    assert check.passed
+    assert check.review_required
