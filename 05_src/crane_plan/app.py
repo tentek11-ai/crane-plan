@@ -85,7 +85,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.2.2"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -1745,6 +1745,8 @@ class CranePlanApp(tk.Tk):
         self.canvas.tag_raise("markup")
 
     def _on_release_variant_selected(self,_event=None) -> None:
+        if self._selected_stage1_variant_id() is not None:
+            return
         self._selected_release_index()
         self._draw_selected_sozr()
 
@@ -2545,6 +2547,7 @@ class CranePlanApp(tk.Tk):
             return
         self._stage1_run = run
         self._render_stage1_results(run)
+        self._refresh_stage1_variant_choices(run)
         status = run.search.status.value if run.search is not None else "BLOCKED"
         self.stage1_progress_var.set(f"Расчёт завершён: {status}")
         self.calculation_state_var.set("Расчёт этапа 1 завершён")
@@ -2632,6 +2635,31 @@ class CranePlanApp(tk.Tk):
                 f"{card['crane_count']} кран(а), балл {card['score']:.3f}, "
                 f"листов {card['page_count']}. {card['explanation']}\n",
             )
+
+    def _refresh_stage1_variant_choices(self, run) -> None:
+        """Expose fresh Stage 1 results through the shared release selector."""
+        choices = []
+        identities = {}
+        for number, item in enumerate(tuple(run.variants)[:3], 1):
+            crane_count = len(item.candidate.placements)
+            choice = f"Вариант {number} — рассчитан ({crane_count} кран{'а' if crane_count > 1 else ''})"
+            choices.append(choice)
+            identities[choice] = item.candidate_id
+        self._stage1_choice_variant_ids = identities
+        if "release_variant_combo" in self.__dict__:
+            self.release_variant_combo.configure(values=tuple(choices))
+        if "release_variant_var" in self.__dict__:
+            self.release_variant_var.set(choices[0] if choices else "")
+
+    def _selected_stage1_variant_id(self) -> str | None:
+        if self._stage1_run is None or not self._stage1_run.variants:
+            return None
+        choices = self.__dict__.get("_stage1_choice_variant_ids", {})
+        value = self.release_variant_var.get() if "release_variant_var" in self.__dict__ else ""
+        selected = choices.get(value)
+        if selected is not None:
+            return selected
+        return self._stage1_run.variants[0].candidate_id
 
     def _stage1_accept_paths(self, variant_id: str) -> tuple[Path, Path]:
         project = self._stage1_run.current_project
@@ -2917,6 +2945,7 @@ class CranePlanApp(tk.Tk):
         self.scenario_verifications = []
         self.selected_release_index = None
         self.calculation_input_snapshot = None
+        self._stage1_choice_variant_ids = {}
         if "release_variant_var" in self.__dict__:
             self.release_variant_var.set("")
         if "release_variant_combo" in self.__dict__:
@@ -3307,6 +3336,16 @@ class CranePlanApp(tk.Tk):
     def preview_report_pages(self):
         temp = None
         try:
+            if (
+                self.__dict__.get("workflow_stage") is WorkflowStage.ARRANGEMENT
+                and self._stage1_run is not None
+                and self._stage1_run.variants
+            ):
+                variant_id = self._selected_stage1_variant_id()
+                if variant_id is None:
+                    raise ValueError("Выполните расчёт и выберите вариант для предпросмотра.")
+                self._preview_stage1_variant(variant_id)
+                return
             if not self.scenarios:
                 self.run_calculation()
             inputs = self._current_release_inputs()

@@ -378,6 +378,43 @@ def test_preview_uses_public_service_without_accepting_or_unlocking(tmp_path):
     assert app.opened == tmp_path / "reports" / "preview.pdf"
 
 
+def test_finished_stage1_run_replaces_stale_legacy_release_choices():
+    app = app_shell()
+    app.release_variant_var = Var("Вариант 3 — REJECTED")
+    app.release_variant_combo = Widget()
+    calculated = run_result(variants=(variant("best"), variant("alternative", cranes=2)))
+    app._stage1_run = calculated
+
+    app._refresh_stage1_variant_choices(calculated)
+
+    assert app.release_variant_combo.options["values"] == (
+        "Вариант 1 — рассчитан (1 кран)",
+        "Вариант 2 — рассчитан (2 крана)",
+    )
+    assert app.release_variant_var.get() == "Вариант 1 — рассчитан (1 кран)"
+    assert app._selected_stage1_variant_id() == "best"
+
+
+def test_global_preview_dispatches_to_selected_stage1_variant_before_acceptance():
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.workflow_stage = WorkflowStage.ARRANGEMENT
+    app.release_variant_var = Var("Вариант 2 — рассчитан (2 крана)")
+    app._stage1_choice_variant_ids = {
+        "Вариант 1 — рассчитан (1 кран)": "best",
+        "Вариант 2 — рассчитан (2 крана)": "two-crane",
+    }
+    app._stage1_run = run_result(variants=(variant("best"), variant("two-crane", cranes=2)))
+    selected = []
+    app._preview_stage1_variant = selected.append
+    app._current_release_inputs = lambda: (_ for _ in ()).throw(AssertionError("full PPRk path used"))
+
+    app.preview_report_pages()
+
+    assert selected == ["two-crane"]
+
+
 def test_restore_populates_visible_and_hidden_nondefault_settings(tmp_path):
     from crane_plan.calculation_models import CalculationSettings
 
