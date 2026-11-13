@@ -6,9 +6,9 @@ from .geometry import EPS, distance_to_polygon, offset_polygon, point_in_polygon
 from .models import Point, RestrictedZone, RestrictedZoneKind
 
 
-def validate_zone(zone: RestrictedZone) -> list[str]:
+def validate_zone(zone: RestrictedZone, *, require_verified: bool = True) -> list[str]:
     issues = validate_polygon(zone.polygon, zone.name or "Опасная зона")
-    if not zone.verified:
+    if require_verified and not zone.verified:
         issues.append(f"{zone.name or 'Опасная зона'}: подтвердите тип, высоту и границы после миграции старого проекта")
     if zone.height_m < 0:
         issues.append(f"{zone.name}: высота не может быть отрицательной")

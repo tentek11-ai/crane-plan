@@ -917,7 +917,10 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             return True
         return False
     geometry_issues=validate_polygon(project.site.boundary,"Граница площадки")+validate_polygon(project.site.building,"Контур здания")
-    for zone in project.site.restricted_zones: geometry_issues+=validate_zone(zone)
+    # Stage 1 conservatively enforces the migrated contour geometrically, but
+    # confirmation itself belongs to the strict PPRk release gate.
+    for zone in project.site.restricted_zones:
+        geometry_issues += validate_zone(zone, require_verified=False)
     if geometry_issues:
         return [ScenarioResult("BLOCKED",[],geometry_issues,[])]
     if not polygon_inside_polygon(project.site.building,project.site.boundary):

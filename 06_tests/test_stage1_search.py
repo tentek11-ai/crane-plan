@@ -57,8 +57,8 @@ def test_evidence_only_review_keeps_preliminary_candidate(monkeypatch):
     assert outcome.candidates[0].stage1_release_verified
 
 
-@pytest.mark.parametrize("code", ["CAPACITY", "HEIGHT", "CONTINUOUS_SERVICE_REGION", "ROUTE_CLEAR"])
-def test_capacity_height_coverage_or_route_failure_is_not_technically_feasible(code):
+@pytest.mark.parametrize("code", ["CAPACITY", "HEIGHT", "CONTINUOUS_SERVICE_REGION"])
+def test_capacity_height_or_continuous_coverage_failure_is_not_technically_feasible(code):
     check = SimpleNamespace(code=code, passed=False, review_required=False)
     verification = SimpleNamespace(
         engine_result=SimpleNamespace(
@@ -67,6 +67,44 @@ def test_capacity_height_coverage_or_route_failure_is_not_technically_feasible(c
     )
 
     assert not search_module.classify_stage1_readiness(verification).technical_feasible
+
+
+@pytest.mark.parametrize("code", ["FEEDER_ROUTE_INVALID", "ROUTE_CLEAR"])
+def test_incomplete_logistics_route_is_conditional_for_preliminary_arrangement(code):
+    check = SimpleNamespace(code=code, passed=False, review_required=True)
+    verification = SimpleNamespace(
+        engine_result=SimpleNamespace(
+            verification=SimpleNamespace(checks=(check,)),
+        ),
+    )
+
+    readiness = search_module.classify_stage1_readiness(verification)
+
+    assert readiness.technical_feasible
+    assert not readiness.evidence_ok
+
+
+def test_route_only_review_keeps_preliminary_candidate(monkeypatch):
+    candidate = scenario(0.0)
+    check = SimpleNamespace(code="FEEDER_ROUTE_INVALID", passed=False, review_required=True)
+    verification = SimpleNamespace(
+        release_allowed=False,
+        messages=("FEEDER_ROUTE_INVALID: требуется назначить зону разгрузки",),
+        engine_result=SimpleNamespace(verification=SimpleNamespace(checks=(check,))),
+    )
+    monkeypatch.setattr(search_module, "_run_optimizer_batch", lambda *args, **kwargs: [candidate])
+    monkeypatch.setattr(search_module, "verify_candidate", lambda *args, **kwargs: verification)
+    monkeypatch.setattr(search_module, "recalculate_operation_metrics", lambda _p, item, _c: item)
+    monkeypatch.setattr(search_module, "_passport_jibs_match", lambda *args: True)
+
+    outcome = search_module._search_fixed_unloading(
+        project(), bundle(), CalculationSettings(time_limit_s=5), allowed_crane_counts=(1,)
+    )
+
+    assert outcome.status is SearchStatus.COMPLETE
+    assert len(outcome.candidates) == 1
+    assert outcome.candidates[0].status == "PASS_WITH_CONDITIONS"
+    assert "FEEDER_ROUTE_INVALID" in " ".join(outcome.candidates[0].warnings)
 
 
 SOURCE = SourceLocator(SourceKind.PASSPORT, "TEST-PASSPORT", "p. 1", sha256="a" * 64)

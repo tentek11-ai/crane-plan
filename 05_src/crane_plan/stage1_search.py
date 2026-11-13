@@ -39,7 +39,8 @@ from .unloading_zones import resolve_unloading_sources
 
 _EVIDENCE_CHECK_CODES = {"SOURCE_EVIDENCE", "LOAD_DATA_EVIDENCE", "RIGGING_EVIDENCE"}
 _CAPACITY_CHECK_TOKENS = ("CAPACITY", "HEIGHT", "REACH", "COVERAGE")
-_ROUTE_CHECK_TOKENS = ("ROUTE", "DANGER", "CONTINUOUS_SERVICE_REGION", "SERVICE_REGION")
+_DEFERRED_LOGISTICS_CHECK_TOKENS = ("ROUTE", "FEEDER")
+_HARD_ROUTE_CHECK_TOKENS = ("DANGER", "CONTINUOUS_SERVICE_REGION", "SERVICE_REGION")
 
 
 def classify_stage1_readiness(verification: ScenarioVerificationV21) -> Stage1Readiness:
@@ -58,8 +59,10 @@ def classify_stage1_readiness(verification: ScenarioVerificationV21) -> Stage1Re
             continue
         if not failed:
             continue
-        if any(token in code for token in _ROUTE_CHECK_TOKENS):
+        if any(token in code for token in _HARD_ROUTE_CHECK_TOKENS):
             routes_ok = False
+        elif any(token in code for token in _DEFERRED_LOGISTICS_CHECK_TOKENS):
+            evidence_ok = False
         elif any(token in code for token in _CAPACITY_CHECK_TOKENS):
             capacity_ok = False
         else:

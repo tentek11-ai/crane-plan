@@ -19,6 +19,7 @@ from crane_plan.models import (
     WorkPoint,
 )
 from crane_plan.project_io import load_project, save_project
+from crane_plan.restricted_zones import tower_is_allowed, validate_zone
 
 
 ROOT = Path(__file__).parents[1]
@@ -120,6 +121,25 @@ def test_loading_legacy_project_preserves_assignments_and_every_activity_value(
     resaved = json.loads(saved_path.read_text(encoding="utf-8"))
     assert resaved["schema_version"] == 5
     assert [load["active"] for load in resaved["loads"]] == [True, False, True, False, True]
+
+
+def test_migrated_restricted_zone_remains_geometrically_active_but_confirmation_is_not_a_stage1_blocker(
+    tmp_path, legacy_payload
+):
+    legacy_payload["schema_version"] = 2
+    legacy_payload["site"]["restricted_zones"] = [
+        [[20, 20], [30, 20], [30, 30], [20, 30]]
+    ]
+    path = tmp_path / "project.json"
+    path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    restored = load_project(path)
+    migrated = restored.site.restricted_zones[0]
+
+    assert migrated.verified is False
+    assert validate_zone(migrated, require_verified=False) == []
+    assert not tower_is_allowed(migrated, (25, 25), 0.0)
+    assert any("подтверд" in issue.lower() for issue in validate_zone(migrated))
 
 
 def test_schema5_round_trip_preserves_minimal_workflow_state(tmp_path, legacy_payload):
