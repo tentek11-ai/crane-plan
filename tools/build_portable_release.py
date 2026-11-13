@@ -76,6 +76,7 @@ def build_portable_release(
         raise FileNotFoundError(f"Required release input is missing: {missing[0]}")
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "05_src"))
+    from crane_plan.engine.service import ENGINE_VERSION
     from crane_plan.pprk_assets import validate_asset_library
     issues = validate_asset_library(project_root / "05_src/crane_plan/assets/pprk")
     if issues:
@@ -105,7 +106,7 @@ def build_portable_release(
         release_dir / "Руководство пользователя.md",
     )
     (release_dir / "VERSION.txt").write_text(
-        f"КранПлан {version}\nРасчётное ядро {version}\n",
+        f"КранПлан {version}\nРасчётное ядро {ENGINE_VERSION}\n",
         encoding="utf-8",
     )
     (release_dir / "ПРОЧТИТЕ_ПЕРЕД_ЗАПУСКОМ.txt").write_text(
