@@ -62,6 +62,29 @@ def test_real_joint_optimizer_uses_supported_mast_heights_for_jib_levels():
     assert sorted(item.jib_level_m for item in accepted.placements) == [27.9, 37.9]
 
 
+def test_deferred_storage_does_not_destroy_preliminary_two_crane_arrangement():
+    project, catalog = joint_project(), joint_catalog()
+    project.site.unloading_zone = []
+    project.site.storage_zones = [[(0, 70), (5, 70), (5, 75), (0, 75)]]
+
+    candidates = optimize(
+        project,
+        list(catalog.optimizer),
+        max_variants=8,
+        candidate_points=((40, 20), (100, 20)),
+        passport_dimensions={
+            item.id: (item.tower_width_m, item.jib_structural_height_m)
+            for item in catalog.verified
+        },
+        allowed_crane_counts=(2,),
+        defer_logistics=True,
+    )
+
+    pairs = [item for item in candidates if len(item.placements) == 2]
+    assert pairs, [item.reasons for item in candidates]
+    assert all(not item.routes for item in pairs)
+
+
 def test_real_two_crane_search_verifies_five_operations_and_previews_three_pages(tmp_path):
     project, catalog = joint_project(), joint_catalog()
     settings = CalculationSettings(grid_step_m=20, local_step_m=20, time_limit_s=30, seed=17)

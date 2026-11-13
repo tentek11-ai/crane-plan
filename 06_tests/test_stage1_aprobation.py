@@ -288,6 +288,28 @@ def test_legacy_explicit_project_without_unloading_keeps_and_accepts_preliminary
     assert len(PdfReader(report).pages) in {2, 3}
 
 
+def test_migrated_zone_confirmation_warning_reaches_stage1_acknowledgement():
+    from crane_plan.models import RestrictedZone, RestrictedZoneKind
+    from crane_plan.stage1_workflow import run_stage1
+
+    project = reference_project()
+    project.site.unloading_zone = []
+    project.site.restricted_zones = [RestrictedZone(
+        "legacy-zone", "Мигрированная зона", RestrictedZoneKind.FULL_EXCLUSION,
+        [(20, 20), (22, 20), (22, 22), (20, 22)], 0.0, verified=False,
+    )]
+    project.restricted_zones_confirmed = False
+
+    run = run_stage1(project, reference_catalog(), reference_settings())
+
+    assert run.variants
+    assert any(issue.code == "RESTRICTED_ZONE_UNVERIFIED" for issue in run.issues)
+    assert all(
+        "RESTRICTED_ZONE_UNVERIFIED" in run.warning_codes[item.candidate_id]
+        for item in run.variants
+    )
+
+
 def test_minimal_standard_fixture_can_exercise_no_feasible_diagnostics():
     from dataclasses import replace
     from crane_plan.portable_smoke import _one_crane_catalog, _one_crane_project

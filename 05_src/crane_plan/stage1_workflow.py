@@ -257,8 +257,12 @@ def run_stage1(
     for item in ranked:
         protocols[item.candidate_id] = _verification_checks(frozen_project, item.candidate, catalog)
     variants = select_diverse(ranked, limit=3, min_axis_shift_m=5.0, require_two_crane=True)
+    input_warning_codes = tuple(issue.code for issue in warnings_from_inputs)
     warnings = {
-        item.candidate_id: _warning_codes(item.candidate, protocols.get(item.candidate_id, ()))
+        item.candidate_id: tuple(sorted(set((
+            *_warning_codes(item.candidate, protocols.get(item.candidate_id, ())),
+            *input_warning_codes,
+        ))))
         for item in variants
     }
     snapshots = {

@@ -646,7 +646,7 @@ def _circle_overlap(c1: Point, r1: float, c2: Point, r2: float, segments: int = 
     return area,first+second
 
 
-def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], la: set[int], lb: set[int], project: ProjectInput, contour: list[Point], configs: dict[str,CraneConfiguration], passport_dimensions=None) -> tuple[Placement,Placement,JointCranePlan] | None:
+def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], la: set[int], lb: set[int], project: ProjectInput, contour: list[Point], configs: dict[str,CraneConfiguration], passport_dimensions=None, *, defer_logistics: bool = False) -> tuple[Placement,Placement,JointCranePlan] | None:
     """Разделить фронт работ и назначить предварительную противоколлизионную схему."""
     centers=[(a.x,a.y),(b.x,b.y)]
     axis_distance=distance(centers[0],centers[1]); tower_exclusions=[]
@@ -667,7 +667,11 @@ def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], 
         eligible=[crane for crane,covered in enumerate((ca,cb)) if index in covered and direction_allowed(crane,target)]
         if not eligible: return None
         selected=min(eligible,key=lambda crane:distance(centers[crane],target)); contour_assignments[selected].append(index)
-    logistics_targets=[polygon_centroid(polygon) for _,polygon in _logistics_zones(project)]
+    logistics_targets=(
+        []
+        if defer_logistics
+        else [polygon_centroid(polygon) for _,polygon in _logistics_zones(project)]
+    )
     for index,target in enumerate(logistics_targets):
         eligible=[crane for crane,covered in enumerate((la,lb)) if index in covered and direction_allowed(crane,target)]
         if not eligible: return None
@@ -1046,7 +1050,10 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 continue
             if not defer_logistics and la | lb != all_logistics:
                 continue
-            prepared=_prepare_joint_plan(a,b,ca,cb,la,lb,project,contour,configs_by_id,passport_dimensions)
+            prepared=_prepare_joint_plan(
+                a, b, ca, cb, la, lb, project, contour, configs_by_id,
+                passport_dimensions, defer_logistics=defer_logistics,
+            )
             if prepared is None:
                 continue
             pa,pb,joint_plan=prepared

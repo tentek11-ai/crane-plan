@@ -167,6 +167,15 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
                 severity="warning",
             ))
 
+    for index, zone in enumerate(project.site.restricted_zones):
+        if not zone.verified:
+            issues.append(Stage1Issue(
+                "RESTRICTED_ZONE_UNVERIFIED",
+                f"{zone.name or 'Опасная зона'}: подтвердите тип, высоту и границы после миграции старого проекта.",
+                f"site.restricted_zones[{index}]",
+                severity="warning",
+            ))
+
     optimizer_ids = [config.id for config in catalog.optimizer]
     verified_ids = [config.id for config in catalog.verified]
     if not optimizer_ids or set(optimizer_ids) != set(verified_ids):
