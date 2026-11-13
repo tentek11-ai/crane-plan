@@ -85,7 +85,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.2"
+APP_VERSION = "3.2.3"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -1291,6 +1291,11 @@ class CranePlanApp(tk.Tk):
         )
         self.release_variant_combo.pack(side="left", padx=8)
         self.release_variant_combo.bind("<<ComboboxSelected>>", self._on_release_variant_selected)
+        ttk.Button(
+            release_bar,
+            text="Принять выбранный вариант",
+            command=self._accept_selected_stage1_variant,
+        ).pack(side="left", padx=4)
         self.stage1_cards_frame = ttk.Frame(frame)
         self.stage1_cards_frame.pack(fill="x", padx=10, pady=4)
         self.results = tk.Text(frame, height=24, wrap="word", bg=UI["field"], fg=UI["text"], insertbackground=UI["text"], selectbackground=UI["selection"], relief="flat", padx=10, pady=8)
@@ -2660,6 +2665,14 @@ class CranePlanApp(tk.Tk):
         if selected is not None:
             return selected
         return self._stage1_run.variants[0].candidate_id
+
+    def _accept_selected_stage1_variant(self) -> None:
+        variant_id = self._selected_stage1_variant_id()
+        if variant_id is None:
+            if "tk" in self.__dict__:
+                messagebox.showwarning("Вариант не выбран", "Сначала выполните расчёт этапа 1.")
+            return
+        self._accept_stage1_variant(variant_id)
 
     def _stage1_accept_paths(self, variant_id: str) -> tuple[Path, Path]:
         project = self._stage1_run.current_project

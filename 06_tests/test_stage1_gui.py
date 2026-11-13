@@ -415,6 +415,22 @@ def test_global_preview_dispatches_to_selected_stage1_variant_before_acceptance(
     assert selected == ["two-crane"]
 
 
+def test_visible_accept_selected_handler_uses_stage1_selector():
+    app = app_shell()
+    app.release_variant_var = Var("Вариант 2 — рассчитан (2 крана)")
+    app._stage1_choice_variant_ids = {
+        "Вариант 1 — рассчитан (1 кран)": "best",
+        "Вариант 2 — рассчитан (2 крана)": "two-crane",
+    }
+    app._stage1_run = run_result(variants=(variant("best"), variant("two-crane", cranes=2)))
+    accepted = []
+    app._accept_stage1_variant = accepted.append
+
+    app._accept_selected_stage1_variant()
+
+    assert accepted == ["two-crane"]
+
+
 def test_restore_populates_visible_and_hidden_nondefault_settings(tmp_path):
     from crane_plan.calculation_models import CalculationSettings
 
