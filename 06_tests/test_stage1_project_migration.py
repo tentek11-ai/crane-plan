@@ -142,6 +142,23 @@ def test_migrated_restricted_zone_remains_geometrically_active_but_confirmation_
     assert any("подтверд" in issue.lower() for issue in validate_zone(migrated))
 
 
+def test_legacy_saved_scenarios_are_loaded_only_as_transient_search_hints(tmp_path, legacy_payload):
+    legacy_payload["schema_version"] = 2
+    legacy_payload["scenarios"] = [{
+        "placements": [
+            {"x": -2.6, "y": 1.4},
+            {"x": 1.4, "y": -12.6},
+        ]
+    }]
+    path = tmp_path / "project.json"
+    path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    restored = load_project(path)
+
+    assert restored._legacy_candidate_points == ((-2.6, 1.4), (1.4, -12.6))
+    assert "_legacy_candidate_points" not in restored.to_dict()
+
+
 def test_schema5_round_trip_preserves_minimal_workflow_state(tmp_path, legacy_payload):
     legacy_payload.update(
         {

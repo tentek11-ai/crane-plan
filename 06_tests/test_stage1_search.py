@@ -207,6 +207,51 @@ def test_search_is_deterministic_runs_one_and_two_crane_and_refines(monkeypatch)
     assert calls[1][1] and all(point[0] % 0.25 == 0 and point[1] % 0.25 == 0 for point in calls[1][1])
 
 
+def test_legacy_candidate_hints_are_verified_before_global_grid_and_short_circuit_it(monkeypatch):
+    legacy = project()
+    legacy._legacy_candidate_points = ((0.0, 8.0),)
+    calls = []
+
+    def run(_project, _configs, *, max_variants, step_m, candidate_points,
+            passport_dimensions, checkpoint, progress, allowed_crane_counts=(1, 2)):
+        calls.append(candidate_points)
+        return [scenario(0.0)] if len(calls) == 1 else []
+
+    monkeypatch.setattr(search_module, "_run_optimizer_batch", run)
+    monkeypatch.setattr(
+        search_module, "verify_candidate", lambda *args, **kwargs: SimpleNamespace(release_allowed=True)
+    )
+
+    outcome = search_module._search_fixed_unloading(
+        legacy, bundle(), CalculationSettings(time_limit_s=5), allowed_crane_counts=(1,)
+    )
+
+    assert outcome.status is SearchStatus.COMPLETE
+    assert calls[0] == legacy._legacy_candidate_points
+    assert None not in calls
+
+
+def test_preliminary_optimizer_can_defer_detailed_logistics_without_skipping_engineering(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("detailed route planner must belong to Stage 2")
+
+    monkeypatch.setattr(optimizer_module, "_plan_logistics_for_placement", forbidden)
+
+    results = optimize(
+        project(),
+        list(bundle().optimizer),
+        max_variants=3,
+        step_m=1.0,
+        candidate_points=((0.0, 8.0),),
+        passport_dimensions={"CFG": (1.8, 2.1)},
+        allowed_crane_counts=(1,),
+        defer_logistics=True,
+    )
+
+    assert results and results[0].status in {"PASS", "PASS_WITH_CONDITIONS"}
+    assert results[0].routes == []
+
+
 def test_search_filters_non_passport_jibs_and_unverified_results(monkeypatch):
     batches = ((scenario(0, jib=12), scenario(1, jib=15), scenario(2, jib=20)), ())
     calls = install_batches(monkeypatch, batches)

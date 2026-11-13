@@ -438,6 +438,13 @@ def _validate_release(
     protocol: Sequence[VerificationCheck],
 ) -> dict[str, int]:
     candidate = variant.candidate
+    logistics_deferred = any(
+        check.code.startswith("STAGE2_LOGISTICS_REQUIRED")
+        and check.passed
+        and check.conditional
+        and check.review_required
+        for check in protocol
+    )
     if not candidate.stage1_release_verified or candidate.status not in {"PASS", "PASS_WITH_CONDITIONS"}:
         raise ValueError("Выпуск расчётных листов возможен только для независимо проверенного варианта")
     if candidate.route_failures:
@@ -465,6 +472,8 @@ def _validate_release(
             return {}
         raise ValueError("Выпуск заблокирован: в проекте отсутствуют активные операции")
     if not candidate.routes:
+        if logistics_deferred:
+            return {}
         raise ValueError("Выпуск расчётных листов заблокирован: отсутствуют проверенные маршруты")
     grouped_routes: dict[str, list[str]] = {}
     for route_id in route_ids:
@@ -474,7 +483,7 @@ def _validate_release(
         grouped_routes.setdefault(base, []).append(route_id)
     for operation_id in sorted(expected_operations):
         count = len(grouped_routes.get(operation_id, ()))
-        if count != 1:
+        if count > 1 or (count == 0 and not logistics_deferred):
             raise ValueError(
                 f"Операция {operation_id}: требуется ровно один проверенный маршрут, найдено {count}"
             )

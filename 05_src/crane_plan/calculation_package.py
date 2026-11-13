@@ -534,7 +534,7 @@ def _validate_checks(checks) -> None:
         "CONFIGURATION_SUPPORTED", "TIE_SCHEDULE_COMPLETE", "TIE_STAGE_SECTIONS",
         "BASE_INSIDE_SITE", "BASE_OUTSIDE_BUILDING", "RESTRICTED_ZONE_CLEAR",
         "BASE_CLEARANCE", "PROTECTIVE_MEASURE_UNSUPPORTED", "NORMATIVE_INPUT_ERROR",
-        "ROUTE_EXACT_CLEAR", "DANGER_ZONE_INSIDE_SITE", "DANGER_ZONE_PROTECTED",
+        "ROUTE_EXACT_CLEAR", "ROUTE_CLEAR", "DANGER_ZONE_INSIDE_SITE", "DANGER_ZONE_PROTECTED",
         "DANGER_ZONE_CONFLICT", "DANGER_ROUTE_INSIDE_SITE", "DANGER_ROUTE_PROTECTED",
         "SECOND_CRANE_CONFLICT", "PAIR_ASSIGNED_OPERATION_REQUIRED",
         "PAIR_ROUTE_EVIDENCE_REQUIRED", "CONTINUOUS_SERVICE_REGION",
@@ -557,7 +557,11 @@ def _validate_checks(checks) -> None:
             if key in check and check[key] is not None:
                 value = check[key]
                 if isinstance(value, str):
-                    if check["code"] not in text_value_codes or not value.strip():
+                    text_allowed = (
+                        check["code"] in text_value_codes
+                        or check["code"].startswith("STAGE2_LOGISTICS_REQUIRED:")
+                    )
+                    if not text_allowed or not value.strip():
                         raise ValueError(f"checks[{index}].{key} must be a finite number or allowed structured text")
                 else:
                     _require_number(value, f"checks[{index}].{key}")

@@ -259,6 +259,35 @@ def test_schema4_explicit_fixture_keeps_operations_and_manual_unloading(tmp_path
     ]
 
 
+def test_legacy_explicit_project_without_unloading_keeps_and_accepts_preliminary_arrangement(tmp_path):
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    project = reference_project()
+    project.site.unloading_zone = []
+    project.site.storage_zones = []
+    settings = reference_settings()
+
+    run = run_stage1(project, reference_catalog(), settings)
+
+    assert run.search is not None and run.search.status is SearchStatus.COMPLETE
+    assert run.variants
+    selected = run.variants[0]
+    checks = run.protocols[selected.candidate_id]
+    assert any(check.code.startswith("STAGE2_LOGISTICS_REQUIRED") for check in checks)
+    assert all(check.passed for check in checks)
+    assert selected.candidate.status == "PASS_WITH_CONDITIONS"
+    report = tmp_path / "legacy-stage1.pdf"
+    package = accept_stage1_variant(
+        run,
+        selected.candidate_id,
+        report,
+        tmp_path / "legacy-project",
+        _acknowledgement(run, selected.candidate_id),
+    )
+    assert package.selected_id == selected.candidate_id
+    assert len(PdfReader(report).pages) in {2, 3}
+
+
 def test_minimal_standard_fixture_can_exercise_no_feasible_diagnostics():
     from dataclasses import replace
     from crane_plan.portable_smoke import _one_crane_catalog, _one_crane_project

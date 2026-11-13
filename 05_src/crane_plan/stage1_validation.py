@@ -70,6 +70,7 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
         if len(getattr(project.site, attribute)) < 3:
             issues.append(Stage1Issue(
                 code, "At least three geometry points are required.", f"site.{attribute}",
+                severity=("warning" if code == "UNLOAD_ZONE_MISSING" else "error"),
             ))
 
     standard_mode = project.calculation_input_mode is CalculationInputMode.STANDARD_AREA

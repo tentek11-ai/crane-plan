@@ -43,6 +43,14 @@ _DEFERRED_LOGISTICS_CHECK_TOKENS = ("ROUTE", "FEEDER")
 _HARD_ROUTE_CHECK_TOKENS = ("DANGER", "CONTINUOUS_SERVICE_REGION", "SERVICE_REGION")
 
 
+def is_deferred_stage1_check(code: object) -> bool:
+    """Return whether a failed check belongs to evidence/logistics for Stage 2."""
+    normalized = str(code).upper()
+    return normalized in _EVIDENCE_CHECK_CODES or any(
+        token in normalized for token in _DEFERRED_LOGISTICS_CHECK_TOKENS
+    )
+
+
 def classify_stage1_readiness(verification: ScenarioVerificationV21) -> Stage1Readiness:
     """Classify technical feasibility independently from evidence completeness."""
     engine = getattr(verification, "engine_result", None)
@@ -61,7 +69,7 @@ def classify_stage1_readiness(verification: ScenarioVerificationV21) -> Stage1Re
             continue
         if any(token in code for token in _HARD_ROUTE_CHECK_TOKENS):
             routes_ok = False
-        elif any(token in code for token in _DEFERRED_LOGISTICS_CHECK_TOKENS):
+        elif is_deferred_stage1_check(code):
             evidence_ok = False
         elif any(token in code for token in _CAPACITY_CHECK_TOKENS):
             capacity_ok = False
@@ -82,7 +90,8 @@ def _run_optimizer_batch(
     return optimize(project, list(configs), max_variants=max_variants, step_m=step_m,
                     candidate_points=candidate_points, passport_dimensions=passport_dimensions,
                     checkpoint=checkpoint, progress=progress,
-                    allowed_crane_counts=allowed_crane_counts)
+                    allowed_crane_counts=allowed_crane_counts,
+                    defer_logistics=bool(getattr(project, "_defer_stage1_logistics", False)))
 
 
 def _candidate_key(candidate: ScenarioResult) -> tuple:
@@ -187,7 +196,11 @@ def _search_fixed_unloading(
     checked = 0
     accepted: dict[tuple, ScenarioResult] = {}
     diagnostics: list[Stage1Issue] = []
+    legacy_candidate_points = tuple(getattr(project, "_legacy_candidate_points", ()))
     search_project = replace(project, priority=settings.priority)
+    search_project._defer_stage1_logistics = bool(
+        legacy_candidate_points or not project.site.unloading_zone
+    )
     operations = expand_stage1_operations(search_project)
     passport_dimensions = {
         item.id: (item.tower_width_m, item.jib_structural_height_m)
@@ -278,26 +291,46 @@ def _search_fixed_unloading(
             emit(phase, current)
         return None
 
-    global_base = checked
-    def global_progress(phase: str, local_checked: int) -> None:
-        nonlocal checked
-        checked = max(checked, global_base + local_checked)
-        emit(f"global-{phase}", elapsed())
-    global_kwargs = dict(
-        max_variants=64, step_m=settings.grid_step_m,
-        candidate_points=None, passport_dimensions=passport_dimensions,
-        checkpoint=lambda: stop_status(elapsed()) is not None,
-        progress=global_progress,
-    )
-    if allowed_crane_counts != (1, 2):
-        global_kwargs["allowed_crane_counts"] = allowed_crane_counts
-    global_batch = _run_optimizer_batch(search_project, catalog.optimizer, **global_kwargs)
-    stopped = consume(global_batch, "global")
-    if stopped is not None:
-        return SearchOutcome(
-            stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed(),
-            tuple(dict.fromkeys(diagnostics)),
+    if legacy_candidate_points:
+        seed_kwargs = dict(
+            max_variants=64, step_m=settings.local_step_m,
+            candidate_points=legacy_candidate_points, passport_dimensions=passport_dimensions,
+            checkpoint=lambda: stop_status(elapsed()) is not None,
+            progress=lambda phase, _count: emit(f"legacy-{phase}", elapsed()),
         )
+        if allowed_crane_counts != (1, 2):
+            seed_kwargs["allowed_crane_counts"] = allowed_crane_counts
+        stopped = consume(
+            _run_optimizer_batch(search_project, catalog.optimizer, **seed_kwargs),
+            "legacy",
+        )
+        if stopped is not None:
+            return SearchOutcome(
+                stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed(),
+                tuple(dict.fromkeys(diagnostics)),
+            )
+
+    if not accepted:
+        global_base = checked
+        def global_progress(phase: str, local_checked: int) -> None:
+            nonlocal checked
+            checked = max(checked, global_base + local_checked)
+            emit(f"global-{phase}", elapsed())
+        global_kwargs = dict(
+            max_variants=64, step_m=settings.grid_step_m,
+            candidate_points=None, passport_dimensions=passport_dimensions,
+            checkpoint=lambda: stop_status(elapsed()) is not None,
+            progress=global_progress,
+        )
+        if allowed_crane_counts != (1, 2):
+            global_kwargs["allowed_crane_counts"] = allowed_crane_counts
+        global_batch = _run_optimizer_batch(search_project, catalog.optimizer, **global_kwargs)
+        stopped = consume(global_batch, "global")
+        if stopped is not None:
+            return SearchOutcome(
+                stopped, tuple(sorted(accepted.values(), key=_candidate_key)), checked, elapsed(),
+                tuple(dict.fromkeys(diagnostics)),
+            )
 
     points = _local_points(tuple(accepted.values()), settings.grid_step_m, settings.local_step_m)
     if points:
@@ -407,21 +440,37 @@ def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: C
 
 
 def expand_stage1_operations(project: ProjectInput) -> tuple[OperationRequest, ...]:
-    if not project.site.unloading_zone:
-        raise ValueError('unloading polygon is required for stage 1 operations')
-    x, y = polygon_centroid(project.site.unloading_zone)
-    source = LiftEndpoint(x, y, 0.0)
+    unloading_source = (
+        LiftEndpoint(*polygon_centroid(project.site.unloading_zone), 0.0)
+        if project.site.unloading_zone
+        else None
+    )
     requests = []
     for point_index, point in enumerate(project.work_points):
         for load_index in point.assigned_load_indices():
             if not 0 <= load_index < len(project.loads) or not project.loads[load_index].active:
                 continue
             load = project.loads[load_index]
+            # Without Stage 2 logistics, use the destination only as a
+            # transient verification anchor. It is never written back to the
+            # project and its ASSUMPTION evidence keeps the missing source
+            # visible as a release condition.
+            source = unloading_source or LiftEndpoint(point.x, point.y, point.level_m)
+            source_locator = (
+                SourceLocator(SourceKind.PROJECT, project.name or 'PROJECT', 'unloading zone')
+                if unloading_source is not None
+                else SourceLocator(
+                    SourceKind.ASSUMPTION,
+                    '',
+                    '',
+                    note='Stage 1 destination anchor; unloading source is not assigned',
+                )
+            )
             requests.append(OperationRequest(
                 f'W{point_index + 1}-L{load_index + 1}-unloading', 'MAIN_STAGE',
                 f'LOAD-L{load_index + 1}', source,
                 LiftEndpoint(point.x, point.y, point.level_m), load.lifts,
-                SourceLocator(SourceKind.PROJECT, project.name or 'PROJECT', 'unloading zone'),
+                source_locator,
             ))
     return tuple(requests)
 

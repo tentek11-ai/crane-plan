@@ -900,7 +900,8 @@ def diagnose_no_solution(project: ProjectInput, configs: list[CraneConfiguration
 
 def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_variants: int = 3, step_m: float = 2.0,
              *, candidate_points=None, passport_dimensions=None, checkpoint=None, progress=None,
-             allowed_crane_counts: tuple[int, ...] = (1, 2)) -> list[ScenarioResult]:
+             allowed_crane_counts: tuple[int, ...] = (1, 2),
+             defer_logistics: bool = False) -> list[ScenarioResult]:
     if not allowed_crane_counts or len(set(allowed_crane_counts)) != len(allowed_crane_counts) or not set(allowed_crane_counts) <= {1, 2}:
         raise ValueError("allowed_crane_counts must be a non-empty unique subset of (1, 2)")
     evaluated = 0
@@ -969,7 +970,11 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
     ):
         if is_stopped():
             break
-        if set(placement.assigned_work_points) == all_points and contour_covered == all_contour and _logistics_reach_sufficient(logistics_covered, project):
+        if (
+            set(placement.assigned_work_points) == all_points
+            and contour_covered == all_contour
+            and (defer_logistics or _logistics_reach_sufficient(logistics_covered, project))
+        ):
             configuration = configs_by_id[placement.crane_id]
             placement=replace(
                 placement,
@@ -977,7 +982,11 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 assigned_logistics_zones=sorted(logistics_covered),
                 jib_length_m=configuration.jib_length_m,
             )
-            planned = _plan_logistics_for_placement(placement, configuration, project)
+            planned = (
+                ChainPlanResult(True)
+                if defer_logistics
+                else _plan_logistics_for_placement(placement, configuration, project)
+            )
             if not planned.safe:
                 route_diagnostics.extend(planned.failures)
                 continue
@@ -1005,7 +1014,9 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                     "PASS_WITH_CONDITIONS" if warnings else "PASS",
                     [placement],
                     [],
-                    sorted(set(warnings)),
+                    sorted(set(
+                        warnings + (["Подробные маршруты подачи будут разработаны на этапе 2."] if defer_logistics else [])
+                    )),
                     _duration(project, [placement]),
                     routes=planned.routes,
                 ))
@@ -1033,16 +1044,19 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 continue
             if ca | cb != all_contour:
                 continue
-            if la | lb != all_logistics:
+            if not defer_logistics and la | lb != all_logistics:
                 continue
             prepared=_prepare_joint_plan(a,b,ca,cb,la,lb,project,contour,configs_by_id,passport_dimensions)
             if prepared is None:
                 continue
             pa,pb,joint_plan=prepared
-            planned_a = _plan_logistics_for_placement(pa, configs_by_id[pa.crane_id], project, (_other_crane_constraint(pb, dimensions=passport_dimensions),))
-            planned_b = _plan_logistics_for_placement(pb, configs_by_id[pb.crane_id], project, (_other_crane_constraint(pa,planned_a.routes,passport_dimensions),))
-            if planned_b.safe:
-                planned_a = _plan_logistics_for_placement(pa, configs_by_id[pa.crane_id], project, (_other_crane_constraint(pb,planned_b.routes,passport_dimensions),))
+            if defer_logistics:
+                planned_a = planned_b = ChainPlanResult(True)
+            else:
+                planned_a = _plan_logistics_for_placement(pa, configs_by_id[pa.crane_id], project, (_other_crane_constraint(pb, dimensions=passport_dimensions),))
+                planned_b = _plan_logistics_for_placement(pb, configs_by_id[pb.crane_id], project, (_other_crane_constraint(pa,planned_a.routes,passport_dimensions),))
+                if planned_b.safe:
+                    planned_a = _plan_logistics_for_placement(pa, configs_by_id[pa.crane_id], project, (_other_crane_constraint(pb,planned_b.routes,passport_dimensions),))
             if not planned_a.safe or not planned_b.safe:
                 route_diagnostics.extend(planned_a.failures)
                 route_diagnostics.extend(planned_b.failures)
@@ -1063,7 +1077,10 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                     if pb.allowed_sector_start_deg is not None and pb.allowed_sector_end_deg is not None else None,
                 ),
             )
-            warnings = sorted(set(wa + wb + ["Совместная работа допускается только по рассчитанным секторам, с разными уровнями стрел, координатной защитой и запретом одновременного входа двух грузов в общую зону"]))
+            warnings = sorted(set(wa + wb + [
+                "Совместная работа допускается только по рассчитанным секторам, с разными уровнями стрел, координатной защитой и запретом одновременного входа двух грузов в общую зону",
+                *(["Подробные маршруты подачи будут разработаны на этапе 2."] if defer_logistics else []),
+            ]))
             scenarios.append(ScenarioResult(
                 "PASS_WITH_CONDITIONS",
                 [pa, pb],
@@ -1157,7 +1174,11 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
                 covered, _, _, _ = _coverage((placement.x, placement.y), reserve, project)
                 contour_covered = _contour_coverage((placement.x, placement.y), reserve, contour, project)
                 logistics_covered,_=_logistics_coverage((placement.x,placement.y),reserve,project)
-                if set(covered) == all_points and contour_covered == all_contour and _logistics_reach_sufficient(logistics_covered, project):
+                if (
+                    set(covered) == all_points
+                    and contour_covered == all_contour
+                    and (defer_logistics or _logistics_reach_sufficient(logistics_covered, project))
+                ):
                     scenario.warnings.append("130 EC-B 8 также подходит в этой позиции и может быть принят как резервная 8-тонная модель")
     if not unique:
         if interrupted:

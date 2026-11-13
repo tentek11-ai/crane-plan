@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import os
@@ -238,4 +239,25 @@ def load_project(path: str | Path) -> ProjectInput:
             fields[key] = tuple(fields[key])
     if "section_building_contour" in fields:
         fields["section_building_contour"] = [tuple(point) for point in fields["section_building_contour"]]
-    return ProjectInput(**fields)
+    project = ProjectInput(**fields)
+    # Old project files can contain previously calculated placements. Keep
+    # only their finite coordinates as transient optimizer hints; they are
+    # independently rechecked and are never serialized as project inputs.
+    hints: list[tuple[float, float]] = []
+    for scenario in data.get("scenarios", ()):
+        if not isinstance(scenario, dict):
+            continue
+        for placement in scenario.get("placements", ()):
+            if not isinstance(placement, dict):
+                continue
+            x, y = placement.get("x"), placement.get("y")
+            if (
+                isinstance(x, (int, float)) and not isinstance(x, bool)
+                and isinstance(y, (int, float)) and not isinstance(y, bool)
+                and math.isfinite(x) and math.isfinite(y)
+            ):
+                point = (float(x), float(y))
+                if point not in hints:
+                    hints.append(point)
+    project._legacy_candidate_points = tuple(hints)
+    return project

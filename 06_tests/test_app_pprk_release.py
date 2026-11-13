@@ -115,6 +115,21 @@ class ReleaseEditorTests(unittest.TestCase):
         self.assertTrue({"city", "site.storage_zones", "site.unloading_zone",
                          "site.restricted_zones", "scenario.accounted_lifts"} <= fields)
 
+    def test_production_release_remains_blocked_without_stage2_logistics(self):
+        project, scenario, verification = ready_project()
+        project.site.unloading_zone = []
+        project.site.storage_zones = []
+        scenario.routes = []
+
+        release = app.prepare_release(project, scenario, verification)
+
+        blocking_fields = {item.field_id for item in release.issues if item.blocking}
+        self.assertIn("site.unloading_zone", blocking_fields)
+        self.assertIn("site.storage_zones", blocking_fields)
+        self.assertIn("routes", blocking_fields)
+        with self.assertRaises(ValueError):
+            release.require_requested_status()
+
     def test_replaced_plan_bytes_make_engine_result_stale(self):
         project, _, _ = _fixture()
         with TemporaryDirectory() as tmp:

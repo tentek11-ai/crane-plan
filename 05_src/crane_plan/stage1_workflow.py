@@ -42,6 +42,7 @@ from .stage1_report import Stage1ReportMetadata, generate_stage1_report
 from .stage1_search import (
     classify_stage1_readiness,
     expand_stage1_operations,
+    is_deferred_stage1_check,
     search_candidates,
     verify_candidate,
 )
@@ -116,7 +117,26 @@ def _issue_summary(issues: tuple[Stage1Issue, ...]) -> tuple[str, ...]:
 def _verification_checks(project, candidate, catalog) -> tuple[VerificationCheck, ...]:
     verification = _verify_release_candidate(project, candidate, catalog)
     report = verification.engine_result.verification if verification.engine_result else None
-    return tuple(report.checks) if report is not None else ()
+    if report is None:
+        return ()
+    checks = []
+    for check in report.checks:
+        if check.passed or not is_deferred_stage1_check(check.code):
+            checks.append(check)
+            continue
+        category = (
+            "STAGE2_LOGISTICS_REQUIRED"
+            if "ROUTE" in check.code.upper() or "FEEDER" in check.code.upper()
+            else "STAGE2_EVIDENCE_REQUIRED"
+        )
+        checks.append(replace(
+            check,
+            code=f"{category}:{check.code}",
+            passed=True,
+            conditional=True,
+            review_required=True,
+        ))
+    return tuple(checks)
 
 
 def _verify_release_candidate(project, candidate, catalog):
