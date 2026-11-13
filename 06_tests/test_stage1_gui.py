@@ -329,6 +329,7 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     assert app.scenarios == [release_scenario]
     assert app.scenario_verifications == [release_verification]
     assert app.selected_release_index == 0
+    assert app._current_project_folder == tmp_path / "project"
 
 
 def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
@@ -544,6 +545,51 @@ def test_draft_project_can_be_saved_before_calculation_or_pprk_identity(tmp_path
     assert target.is_file()
     assert target.parent.name.startswith("Черновик 2026-")
     assert "сохранён" in app.status.get().lower()
+
+
+def test_accepted_package_is_recovered_from_sibling_project_folder(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.project_root = tmp_path
+    accepted_folder = tmp_path / "accepted"
+    package_path = accepted_folder / "calculation" / "accepted-package.json"
+    package_path.parent.mkdir(parents=True)
+    package_path.write_text("{}", encoding="utf-8")
+    source = project()
+    source.workflow_stage = WorkflowStage.PPRK
+    source.accepted_stage1_sha256 = "e" * 64
+    package = SimpleNamespace(envelope={"engineering_input_sha256": "e" * 64})
+
+    with patch("crane_plan.app.load_project_calculation_package", return_value=package):
+        resolved = app._resolve_stage1_project_dir(tmp_path / "draft", source)
+
+    assert resolved == accepted_folder
+
+
+def test_saving_accepted_draft_copies_protected_calculation_package(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.project_root = tmp_path
+    app._current_project_folder = tmp_path / "draft"
+    app._stage1_project_dir = tmp_path / "accepted"
+    package = app._stage1_project_dir / "calculation" / "accepted-package.json"
+    package.parent.mkdir(parents=True)
+    package.write_text("protected package", encoding="utf-8")
+    app.scenarios = []
+    app.scenario_verifications = []
+    app.selected_release_index = None
+    source = project()
+    source.workflow_stage = WorkflowStage.PPRK
+    source.accepted_stage1_sha256 = "e" * 64
+    app._project = lambda **_kwargs: source
+
+    with patch("crane_plan.app.messagebox.showinfo"):
+        app.save_project_draft()
+
+    copied = app._current_project_folder / "calculation" / "accepted-package.json"
+    assert copied.read_text(encoding="utf-8") == "protected package"
 
 
 def test_restore_populates_visible_and_hidden_nondefault_settings(tmp_path):

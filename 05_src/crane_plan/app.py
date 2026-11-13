@@ -49,7 +49,13 @@ from .models import (
 )
 from .optimizer import optimize
 from .pdf_workspace import calibration_m_per_pixel, crop_pixel_box, display_size, inspect_pdf, normalize_crop_box, pixel_to_world, render_page, suggest_vector_bounds
-from .project_io import copy_source_pdf, create_project_folder, load_project, save_project
+from .project_io import (
+    copy_source_pdf,
+    create_project_folder,
+    load_project,
+    load_project_calculation_package,
+    save_project,
+)
 from .recalculation import (
     CalculationState,
     RecalculationCoordinator,
@@ -1821,6 +1827,17 @@ class CranePlanApp(tk.Tk):
                         (folder / child).mkdir(parents=True, exist_ok=True)
                 self._current_project_folder = Path(folder)
 
+            accepted_project_dir = self.__dict__.get("_stage1_project_dir")
+            if project.workflow_stage is WorkflowStage.PPRK and project.accepted_stage1_sha256:
+                if accepted_project_dir is None:
+                    raise ValueError("Не найдена папка принятого расчёта; проект не сохранён неполным")
+                source_calculation = Path(accepted_project_dir) / "calculation"
+                if not (source_calculation / "accepted-package.json").is_file():
+                    raise ValueError("Не найден защищённый пакет принятого расчёта")
+                target_calculation = Path(folder) / "calculation"
+                if source_calculation.resolve() != target_calculation.resolve():
+                    shutil.copytree(source_calculation, target_calculation, dirs_exist_ok=True)
+
             scenarios = [item.to_dict() for item in self.__dict__.get("scenarios", ())]
             verifications = [item.to_dict() for item in self.__dict__.get("scenario_verifications", ())]
             selected = self.__dict__.get("selected_release_index")
@@ -1843,6 +1860,23 @@ class CranePlanApp(tk.Tk):
                 return None
             raise
 
+    def _resolve_stage1_project_dir(self, opened_folder: Path, project: ProjectInput) -> Path:
+        """Locate a matching protected package when an older draft split it from project.json."""
+        opened_folder = Path(opened_folder)
+        direct = opened_folder / "calculation" / "accepted-package.json"
+        if direct.is_file() or not (
+            project.workflow_stage is WorkflowStage.PPRK and project.accepted_stage1_sha256
+        ):
+            return opened_folder
+        for package_path in Path(self.project_root).glob("*/calculation/accepted-package.json"):
+            try:
+                package = load_project_calculation_package(package_path.parent.parent)
+            except (OSError, ValueError, TypeError):
+                continue
+            if package.envelope.get("engineering_input_sha256") == project.accepted_stage1_sha256:
+                return package_path.parent.parent
+        return opened_folder
+
     def open_project(self):
         path=filedialog.askopenfilename(title="Открыть проект КранПлан",filetypes=[("Проект КранПлан","project.json"),("JSON","*.json")])
         if not path: return
@@ -1850,7 +1884,7 @@ class CranePlanApp(tk.Tk):
             project=load_project(path)
             self._current_project_folder = Path(path).parent
             self._stage1_run = None
-            self._stage1_project_dir = Path(path).parent
+            self._stage1_project_dir = self._resolve_stage1_project_dir(Path(path).parent, project)
             self._stage1_restored_settings = None
             self._load_release_config(project.pprk_release)
             for var,value in (
@@ -2993,6 +3027,7 @@ class CranePlanApp(tk.Tk):
                 messagebox.showerror("Вариант не принят", str(exc))
                 return
             raise
+        self._current_project_folder = project_dir
         self._stage1_project_dir = project_dir
         self._stage1_restored_settings = current_settings
         self.workflow_stage = WorkflowStage.PPRK
