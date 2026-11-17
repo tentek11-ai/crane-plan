@@ -89,6 +89,22 @@ def bare_app():
 
 
 class SectionViewportTests(unittest.TestCase):
+    def test_reversed_vertical_calibration_clicks_are_normalized_to_bottom_then_top(self):
+        app = bare_app()
+        app.section_canvas = FakeCanvas()
+        app.section_distance_var = FakeVar("30")
+        app.pit_bottom = FakeVar("0")
+        app.parapet = FakeVar("30")
+
+        app.start_section_calibration()
+        app.on_section_click(SimpleNamespace(x=100, y=200))  # roof clicked first
+        app.on_section_click(SimpleNamespace(x=100, y=600))  # building bottom clicked second
+
+        self.assertEqual(app.section_origin_px, (100.0, 600.0))
+        self.assertEqual(app.section_axis, (0.0, -1.0))
+        self.assertEqual(app.section_calibration_points, [(100.0, 600.0), (100.0, 200.0)])
+        self.assertIn("порядок точек исправлен", app.status.get().lower())
+
     def test_bottom_top_calibration_updates_manual_parapet_height(self):
         app = bare_app()
         app.section_canvas = FakeCanvas()

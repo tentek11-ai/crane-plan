@@ -535,6 +535,37 @@ class PPRKSheetTests(unittest.TestCase):
                             self.assertLess(right, width - 4 * mm)
                             self.assertLess(top, height - 4 * mm)
 
+    def test_legacy_reversed_section_axis_draws_crane_upward(self):
+        import pdfplumber
+        from reportlab.lib.pagesizes import A2, landscape
+        from reportlab.lib.units import mm
+        from crane_plan.pprk_sheets import section_transform_contract
+        from crane_plan.report import _section_page
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self.calibrated_section(tmp, 200)
+            project.section_origin_y_px = 90
+            project.section_axis_dy = 1
+            project.section_building_contour = [
+                (0, 30), (-20, 30), (-20, 0), (0, 0),
+            ]
+            scenario = _scenario()
+            contract = section_transform_contract(project, scenario, landscape(A2))
+
+            self.assertTrue(contract.source_orientation_reversed)
+            self.assertGreater(contract.height_point(30)[1], contract.height_point(0)[1])
+
+            path = Path(tmp) / "legacy-reversed-section.pdf"
+            canvas = Canvas(str(path), pagesize=landscape(A2))
+            _section_page(canvas, project, scenario, 1)
+            canvas.save()
+            with pdfplumber.open(path) as pdf:
+                masts = [rect for rect in pdf.pages[0].rects
+                         if abs(rect["width"] - 7 * mm) < .01 and rect["height"] > 100 * mm]
+            self.assertEqual(len(masts), 2)
+            for mast in masts:
+                self.assertLess(mast["y0"], mast["y1"])
+
     def test_uncalibrated_section_notes_clear_the_printed_masts_by_three_mm(self):
         import pdfplumber
         from reportlab.lib.units import mm

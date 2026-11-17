@@ -91,7 +91,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.7"
+APP_VERSION = "3.2.8"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -2355,6 +2355,12 @@ class CranePlanApp(tk.Tk):
         if len(self.section_calibration_points)==2:
             try:
                 p1,p2=self.section_calibration_points; distance=float(self.section_distance_var.get())
+                order_note=""
+                dx,dy=p2[0]-p1[0],p2[1]-p1[1]
+                if abs(dy)>=abs(dx) and dy>0:
+                    p1,p2=p2,p1
+                    self.section_calibration_points[:]=[p1,p2]
+                    order_note=" Порядок точек исправлен автоматически: низ расположен ниже верха."
                 contour_pixels=(
                     [self._section_world_to_pixel(point) for point in self.section_building_points]
                     if self.section_building_points and self.section_origin_px and self.section_m_per_pixel
@@ -2376,7 +2382,7 @@ class CranePlanApp(tk.Tk):
                 except ValueError:
                     pass
                 self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")
-                self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.{height_sync_note}")
+                self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.{order_note}{height_sync_note}")
             except Exception as exc:
                 messagebox.showerror("Ошибка масштаба разреза",str(exc)); self.section_calibration_points.clear()
 

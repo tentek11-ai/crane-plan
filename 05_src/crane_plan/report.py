@@ -546,13 +546,17 @@ def build_section_drawing(
                                    tuple(project.section_crop_box), project.section_background_intensity)
     cv_height=transform_contract.height_point
     section_transform=transform_contract.point
+    section_building_contour=[
+        transform_contract.normalize_source_point(point)
+        for point in project.section_building_contour
+    ]
     ox,oy=cv_height(0); px,py=cv_height(project.parapet_m-project.pit_bottom_m)
     building_height=project.parapet_m-project.pit_bottom_m
     building_x=ox+25*mm
-    if project.section_building_contour:
-        _draw_polygon(canvas,project.section_building_contour,section_transform,colors.HexColor("#0066CC"),colors.HexColor("#EAF3F8"),1.5)
-        transformed=[section_transform(point) for point in project.section_building_contour]; building_x=sum(x for x,_ in transformed)/len(transformed)
-        min_h=min(point[0] for point in project.section_building_contour); max_h=max(point[0] for point in project.section_building_contour)
+    if section_building_contour:
+        _draw_polygon(canvas,section_building_contour,section_transform,colors.HexColor("#0066CC"),colors.HexColor("#EAF3F8"),1.5)
+        transformed=[section_transform(point) for point in section_building_contour]; building_x=sum(x for x,_ in transformed)/len(transformed)
+        min_h=min(point[0] for point in section_building_contour); max_h=max(point[0] for point in section_building_contour)
         for floor in range(1,project.floors):
             level=building_height*floor/project.floors; x1,y=section_transform((min_h,level)); x2,_=section_transform((max_h,level))
             canvas.setStrokeColor(colors.HexColor("#8EA9C1")); canvas.setLineWidth(.35); canvas.line(x1,y,x2,y)
@@ -570,8 +574,8 @@ def build_section_drawing(
     canvas.setFillColor(colors.black); canvas.drawString(building_x+3*mm,oy,f"Низ котлована {project.pit_bottom_m:g} м")
     display_positions={index: ox for index in range(len(scenario.placements))}
     jib_scale=1.0*mm
-    if project.section_building_contour:
-        building_canvas_x=[section_transform(point)[0] for point in project.section_building_contour]
+    if section_building_contour:
+        building_canvas_x=[section_transform(point)[0] for point in section_building_contour]
         min_building_x,max_building_x=min(building_canvas_x),max(building_canvas_x)
         horizontal_scale=abs(section_transform((1.0,0.0))[0]-section_transform((0.0,0.0))[0]) or mm
         for placement_index,placement in enumerate(scenario.placements):
@@ -594,7 +598,7 @@ def build_section_drawing(
             _,free_y=cv_height(placement.max_free_standing_height_m); canvas.setStrokeColor(color); canvas.setDash(3,2); canvas.line(base_x-8*mm,free_y,base_x+8*mm,free_y); canvas.setDash(); canvas.setFont(font,5.5); canvas.setFillColor(color); canvas.drawString(base_x+9*mm,free_y,f"Hсв={placement.max_free_standing_height_m:.1f}")
         for stage_index,level in enumerate(placement.tie_in_levels_m):
             _,tie_y=cv_height(level); target_x=building_x
-            intersections=horizontal_intersections(project.section_building_contour,level)
+            intersections=horizontal_intersections(section_building_contour,level)
             if intersections:
                 targets=[section_transform((value,level))[0] for value in intersections]; target_x=min(targets,key=lambda value:abs(value-base_x))
             canvas.setStrokeColor(colors.HexColor("#7A1FA2")); canvas.setLineWidth(2.0); canvas.line(base_x,tie_y,target_x,tie_y)

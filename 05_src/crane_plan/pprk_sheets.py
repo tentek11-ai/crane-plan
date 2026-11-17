@@ -53,6 +53,15 @@ class SectionTransformContract:
     minimum_elevation: float
     elevation_span: float
     contour_min_x: float
+    source_orientation_reversed: bool = False
+    reference_height: float = 0.0
+
+    def normalize_source_point(self, point: tuple[float, float]) -> tuple[float, float]:
+        """Convert legacy top-to-bottom section coordinates to bottom-to-top."""
+        horizontal, value = point
+        if self.source_orientation_reversed:
+            return -horizontal, self.reference_height - value
+        return horizontal, value
 
     def height_point(self, value: float) -> tuple[float, float]:
         if self.calibrated:
@@ -222,6 +231,16 @@ def section_transform_contract(
         pixel_h = float(page.mediabox.height) * project.section_render_scale * (y1 - y0)
         scale = min(draw_w / pixel_w, draw_h / pixel_h)
         shown_w, shown_h = pixel_w * scale, pixel_h * scale
+        axis_dx = project.section_axis_dx
+        axis_dy = project.section_axis_dy
+        origin_x = project.section_origin_x_px
+        origin_y = project.section_origin_y_px
+        reference_height = project.parapet_m - project.pit_bottom_m
+        reversed_orientation = abs(axis_dy) >= abs(axis_dx) and axis_dy > 0
+        if reversed_orientation:
+            origin_x += axis_dx * reference_height / project.section_m_per_pixel
+            origin_y += axis_dy * reference_height / project.section_m_per_pixel
+            axis_dx, axis_dy = -axis_dx, -axis_dy
         return SectionTransformContract(
             True,
             left + (draw_w - shown_w) / 2,
@@ -230,14 +249,16 @@ def section_transform_contract(
             shown_h,
             scale,
             pixel_h,
-            project.section_origin_x_px,
-            project.section_origin_y_px,
-            project.section_axis_dx,
-            project.section_axis_dy,
+            origin_x,
+            origin_y,
+            axis_dx,
+            axis_dy,
             project.section_m_per_pixel,
             minimum,
             span,
             contour_min_x,
+            reversed_orientation,
+            reference_height,
         )
     left_crane_extent = 0.0
     if project.section_building_contour:
@@ -276,7 +297,7 @@ def _section_anchors_fit(
 ) -> bool:
     # Reject extreme calibrations before expanding a tower into lattice panels.
     points = [contract.height_point(value) for value in _section_elevations(project, scenario)]
-    points.extend(contract.point(point) for point in project.section_building_contour)
+    points.extend(contract.point(contract.normalize_source_point(point)) for point in project.section_building_contour)
     width, height = sheet_format.page_size
     return all(7 * mm <= x <= width - 7 * mm and 20 * mm <= y <= height - 20 * mm for x, y in points)
 
