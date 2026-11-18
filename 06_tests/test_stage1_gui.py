@@ -12,6 +12,7 @@ from unittest.mock import patch
 from crane_plan.app import CranePlanApp, _stage1_acknowledgement_input_error
 from crane_plan.calculation_models import SearchProgress
 from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint
+from crane_plan.recalculation import CalculationState
 from crane_plan.stage1_workflow import Stage2Gate
 
 
@@ -130,7 +131,7 @@ def run_result(*, variants=(), summary=(), diagnostics=(), reason=""):
 
 
 def variant(identity="v1", cranes=1, score=0.25):
-    placements = [SimpleNamespace(configuration_id=f"CFG-{n+1}", model=f"Crane {n+1}") for n in range(cranes)]
+    placements = [SimpleNamespace(crane_id=f"CFG-{n+1}", model=f"Crane {n+1}") for n in range(cranes)]
     metrics = SimpleNamespace(
         total_score=score,
         weighted={"duration": 0.1, "cost_or_complexity": 0.08, "technical_route": 0.07},
@@ -330,6 +331,55 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     assert app.scenario_verifications == [release_verification]
     assert app.selected_release_index == 0
     assert app._current_project_folder == tmp_path / "project"
+
+
+def test_accept_without_live_stage1_run_starts_calculation_and_continues_after_finish():
+    app = app_shell()
+    app._stage1_run = None
+    app._stage1_future = None
+    app._pending_stage1_accept = False
+    started = []
+    app._run_stage1_calculation = lambda: started.append(True) or True
+
+    with patch("crane_plan.app.messagebox.showwarning") as warning:
+        app._accept_selected_stage1_variant()
+
+    assert started == [True]
+    assert app._pending_stage1_accept
+    warning.assert_not_called()
+
+
+def test_legacy_current_state_is_not_presented_as_completed_stage1_calculation():
+    app = app_shell()
+    app._stage1_run = None
+
+    app._show_calculation_state(CalculationState.CURRENT)
+
+    assert "предварительная" in app.calculation_state_var.get().lower()
+    assert "этапа 1 не выполнен" in app.calculation_state_var.get().lower()
+
+
+def test_finished_stage1_run_resumes_pending_acceptance_on_idle():
+    app = app_shell()
+    calculated = run_result(variants=(variant("selected"),))
+    app._pending_stage1_accept = True
+    app._render_stage1_results = lambda _run: None
+    app._refresh_stage1_variant_choices = lambda _run: None
+    app._refresh_stage2_gate = lambda: None
+    app.stage1_calculate_button = Widget()
+    app.stage1_cancel_button = Widget()
+    app.stage1_progress_var = Var()
+    app.calculation_state_var = Var()
+    app.after_idle = lambda callback: setattr(app, "idle_callback", callback)
+    app._accept_selected_stage1_variant = lambda: setattr(app, "accept_resumed", True)
+    future = SimpleNamespace(result=lambda: calculated)
+
+    app._finish_stage1_calculation(app._stage1_revision, future)
+
+    assert not app._pending_stage1_accept
+    assert "accept_resumed" not in app.__dict__
+    app.idle_callback()
+    assert app.accept_resumed
 
 
 def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):

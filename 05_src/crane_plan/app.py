@@ -91,7 +91,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.8"
+APP_VERSION = "3.2.9"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -315,6 +315,7 @@ class CranePlanApp(tk.Tk):
         self._stage1_cancel_event = None
         self._stage1_event_queue = None
         self._stage1_future = None
+        self._pending_stage1_accept = False
         self._stage1_progress_checked = 0
         self._stage1_project_dir: Path | None = None
         self._current_project_folder: Path | None = None
@@ -2693,7 +2694,7 @@ class CranePlanApp(tk.Tk):
         self.priority.set(settings.priority)
         self.stage1_time_limit.set(f"{settings.time_limit_s:g}")
 
-    def _run_stage1_calculation(self) -> None:
+    def _run_stage1_calculation(self) -> bool:
         """Start the public Stage 1 service without invoking PPRk completeness."""
         if "recalculation" in self.__dict__:
             self.recalculation.invalidate()
@@ -2706,7 +2707,7 @@ class CranePlanApp(tk.Tk):
             if "tk" in self.__dict__:
                 messagebox.showwarning("Расчёт не запущен", str(exc))
             self.status.set(f"Расчёт не запущен: {exc}")
-            return
+            return False
         self._stage1_restored_settings = settings
 
         if self._stage1_cancel_event is not None:
@@ -2736,6 +2737,7 @@ class CranePlanApp(tk.Tk):
         self._stage1_future = self._calculation_executor.submit(worker)
         self._stage1_future.add_done_callback(lambda future: events.put(("done", future)))
         self._stage1_poll_job = self.after(0, self._poll_stage1_worker, revision)
+        return True
 
     def _poll_stage1_worker(self, revision: int) -> None:
         self._stage1_poll_job = None
@@ -2783,6 +2785,7 @@ class CranePlanApp(tk.Tk):
         try:
             run = future.result()
         except Exception as exc:
+            self._pending_stage1_accept = False
             self.stage1_progress_var.set("Расчёт завершён с ошибкой")
             self.calculation_state_var.set("Расчёт этапа 1 не выполнен")
             self.results.delete("1.0", "end")
@@ -2800,6 +2803,10 @@ class CranePlanApp(tk.Tk):
         if not run.variants and "tk" in self.__dict__:
             title, text = self._stage1_problem_dialog(run)
             messagebox.showwarning(title, text)
+        if self.__dict__.get("_pending_stage1_accept", False):
+            self._pending_stage1_accept = False
+            if run.variants:
+                self.after_idle(self._accept_selected_stage1_variant)
 
     @staticmethod
     def _stage1_result_cards(run) -> tuple[dict[str, object], ...]:
@@ -2810,7 +2817,7 @@ class CranePlanApp(tk.Tk):
                 "variant_id": item.candidate_id,
                 "rank": item.rank,
                 "crane_count": cranes,
-                "configurations": tuple(p.configuration_id for p in item.candidate.placements),
+                "configurations": tuple(p.crane_id for p in item.candidate.placements),
                 "score": item.metrics.total_score,
                 "score_components": dict(item.metrics.weighted),
                 "page_count": 3 if cranes == 2 else 2,
@@ -2909,8 +2916,15 @@ class CranePlanApp(tk.Tk):
     def _accept_selected_stage1_variant(self) -> None:
         variant_id = self._selected_stage1_variant_id()
         if variant_id is None:
-            if "tk" in self.__dict__:
-                messagebox.showwarning("Вариант не выбран", "Сначала выполните расчёт этапа 1.")
+            self._pending_stage1_accept = True
+            active = self.__dict__.get("_stage1_future")
+            if active is not None and not active.done():
+                self.status.set("После завершения расчёта выбранный вариант будет предложен к принятию.")
+                return
+            if not self._run_stage1_calculation():
+                self._pending_stage1_accept = False
+            else:
+                self.status.set("Запущен расчёт этапа 1; после завершения откроется принятие варианта.")
             return
         self._accept_stage1_variant(variant_id)
 
@@ -3137,7 +3151,10 @@ class CranePlanApp(tk.Tk):
             CalculationState.NO_SOLUTION:"Вариант не найден — см. причины ниже",
             CalculationState.EXPERT_REVIEW:"Требуется экспертная проверка",
         }
-        self.calculation_state_var.set(labels[state])
+        label = labels[state]
+        if state is CalculationState.CURRENT and self.__dict__.get("_stage1_run") is None:
+            label = "Предварительная проверка актуальна; расчёт этапа 1 не выполнен"
+        self.calculation_state_var.set(label)
 
     def _automatic_calculation_snapshot(self):
         blockers,reminders=self._input_issues()
