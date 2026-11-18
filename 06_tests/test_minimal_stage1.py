@@ -134,6 +134,61 @@ def test_optimizer_accepts_standard_area_without_synthetic_loads_or_workpoints()
     assert result.placements[0].required_hook_height_m == pytest.approx(39.8)
 
 
+def test_standard_area_unloading_reach_uses_standard_payload_capacity():
+    from crane_plan.optimizer import _logistics_coverage
+
+    project = minimal_project()
+    project.standard_area_case.load_kg = 1700.0
+    project.site.unloading_zone = [(29, 1), (31, 1), (31, 5), (29, 5)]
+
+    covered, _ = _logistics_coverage((0.0, 3.0), catalog().optimizer[0], project)
+
+    assert 0 not in covered
+
+
+def test_standard_optimizer_filters_disconnected_service_region(monkeypatch):
+    from types import SimpleNamespace
+    from crane_plan import optimizer
+
+    monkeypatch.setattr(
+        optimizer,
+        "verify_service_region_coverage",
+        lambda *args, **kwargs: SimpleNamespace(
+            covered=False,
+            uncovered_witnesses=(SimpleNamespace(
+                point=(10.0, 10.0),
+                reason="DISCONNECTED_FROM_UNLOADING",
+            ),),
+        ),
+        raising=False,
+    )
+
+    result = optimize(
+        minimal_project(),
+        list(catalog().optimizer),
+        candidate_points=[(7.0, 15.0)],
+    )[0]
+
+    assert result.status == "BLOCKED"
+
+
+def test_standard_area_pair_does_not_require_fake_operation_assignments():
+    project = minimal_project()
+    bundle = catalog()
+    scenario = optimize(
+        project,
+        list(bundle.optimizer),
+        candidate_points=[(3.0, 15.0), (35.0, 15.0)],
+        allowed_crane_counts=(2,),
+    )[0]
+
+    verification = verify_candidate(project, scenario, (), bundle)
+    checks = verification.engine_result.verification.checks
+
+    assert len(scenario.placements) == 2
+    assert not any(check.code == "PAIR_ASSIGNED_OPERATION_REQUIRED" for check in checks)
+
+
 def test_standard_area_reaches_independent_protocol_without_fake_operations():
     project = minimal_project()
     bundle = catalog()

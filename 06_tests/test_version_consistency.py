@@ -11,11 +11,11 @@ from crane_plan.engine.service import ENGINE_VERSION  # noqa: E402
 
 
 class VersionConsistencyTests(unittest.TestCase):
-    def test_ui_release_can_advance_without_invalidating_unchanged_engine(self):
+    def test_release_and_engine_versions_match_the_calculation_change(self):
         release_version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
-        self.assertEqual(release_version, "3.2.10")
-        self.assertEqual(ENGINE_VERSION, "3.2.6")
+        self.assertEqual(release_version, "3.2.11")
+        self.assertEqual(ENGINE_VERSION, "3.2.7")
         self.assertIn(release_version, APP_TITLE)
 
 

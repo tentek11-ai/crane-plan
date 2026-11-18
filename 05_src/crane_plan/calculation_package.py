@@ -469,7 +469,12 @@ def _validate_ranked_variants(ranked_variants) -> None:
             if total_sections != sum(sections):
                 raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}] tie section total is inconsistent")
             expected_height = free_height + 5.0 * total_sections
-            if abs(accepted_height - expected_height) > 1e-6:
+            height_consistent = (
+                0.0 < accepted_height <= free_height + 1e-6
+                if not levels and not sections
+                else abs(accepted_height - expected_height) <= 1e-6
+            )
+            if not height_consistent:
                 raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}].accepted_crane_height_m is inconsistent with tie sections")
             if levels:
                 if not (0.0 < levels[0] <= free_height - 6.0 + 1e-6):

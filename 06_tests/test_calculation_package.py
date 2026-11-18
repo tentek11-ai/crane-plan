@@ -465,3 +465,27 @@ def test_build_rejects_non_numeric_evidence_and_impossible_tie_height(tmp_path, 
             snapshot, (ranked,), "variant-a", (check,), {"plan": sheet}, "stage1-1.0"
         )
 
+
+def test_build_accepts_untied_height_below_passport_maximum(tmp_path):
+    snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
+    ranked = _ranked()
+    placement = ranked.candidate.placements[0]
+    placement.accepted_crane_height_m = 40.0
+    placement.tie_in_levels_m = []
+    placement.tie_in_stage_sections = []
+    placement.total_additional_sections = 0
+    placement.tie_nearest_floors = []
+    sheet = tmp_path / "plan.pdf"
+    sheet.write_bytes(b"plan")
+
+    package = build_calculation_package(
+        snapshot,
+        (ranked,),
+        "variant-a",
+        ({"code": "CAPACITY", "status": "PASS", "measured": 3500.0, "limit": 6000.0},),
+        {"plan": sheet},
+        "stage1-1.0",
+    )
+
+    assert package.selected_id == "variant-a"
+

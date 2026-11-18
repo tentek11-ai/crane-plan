@@ -32,6 +32,7 @@ from .models import (
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge, required_hook_height
 from .restricted_zones import buffered_zone_polygon, jib_may_overfly, load_may_overfly, tower_is_allowed, validate_zone
 from .route_planner import OtherCraneConstraint, RoutePlannerSettings, plan_lift_route
+from .service_region import verify_service_region_coverage
 from .sozr import build_sozr_plan
 from .tieins import calculate_tie_in_plan
 
@@ -417,17 +418,36 @@ def _logistics_coverage(point: Point, config: CraneConfiguration, project: Proje
     """Вернуть доступные данному крану узлы грузового потока."""
     zones=_logistics_zones(project); covered: set[int]=set()
     warnings: list[str] = []
+    standard_mode = (
+        project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+        and project.standard_area_case.enabled
+    )
     for zone_index,(name, polygon) in enumerate(zones):
         target = polygon_centroid(polygon)
         radius = distance(point, target)
         if radius > config.jib_length_m:
             continue
         zone_ok=True; zone_warnings=[]
-        for load in (item for item in project.loads if item.active):
-            if allowed_capacity_kg(config, radius) + 1e-6 < load.total_kg:
+        payloads = (
+            ((project.standard_area_case.total_kg, project.standard_area_case.element_height_m),)
+            if standard_mode
+            else tuple(
+                (load.total_kg, load.largest_dimension_m)
+                for load in project.loads if load.active
+            )
+        )
+        for payload_kg, largest_dimension_m in payloads:
+            if allowed_capacity_kg(config, radius) + 1e-6 < payload_kg:
                 zone_ok=False; break
+            # The automatic Stage 1 unloading rectangle is intentionally
+            # placed next to the site entrance.  The building-wide standard
+            # case uses it only as a lifting source; applying the destination
+            # danger-zone setback to that source would reject every normal
+            # gate-side proposal.  Capacity at the source remains mandatory.
+            if standard_mode:
+                continue
             try:
-                danger = danger_zone_offset_from_outer_edge(1.0, load.largest_dimension_m)
+                danger = danger_zone_offset_from_outer_edge(1.0, largest_dimension_m)
             except NormativeInputError:
                 zone_ok=False; break
             if distance_to_polygon(target, project.site.boundary) < danger:
@@ -757,7 +777,8 @@ def _prepare_joint_plan(a: Placement, b: Placement, ca: set[int], cb: set[int], 
               for placement, level in zip(placements, levels)]
     wa, wb = tie_warnings
     overlap_area,overlap_polygon=_circle_overlap(centers[0],mounted_jibs[0],centers[1],mounted_jibs[1])
-    plan=JointCranePlan(axis_distance,5.0,sum(tower_radii),levels[higher_index]-levels[lower_index],higher_index+1,higher_index+1,bool(overlap_polygon),overlap_area,overlap_polygon,[
+    vertical_separation = round(levels[higher_index] - levels[lower_index], 6)
+    plan=JointCranePlan(axis_distance,5.0,sum(tower_radii),vertical_separation,higher_index+1,higher_index+1,bool(overlap_polygon),overlap_area,overlap_polygon,[
         f"К{higher_index+1} является высотным и операционным приоритетом в общей зоне.",
         f"Стрела нижнего К{lower_index+1} смонтирована длиной {mounted_jibs[lower_index]:.1f} м и не достигает защитного коридора башни К{higher_index+1}.",
         "Одновременное нахождение двух грузов в общей противоколлизионной зоне запрещено.",
@@ -1127,16 +1148,39 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             source_version=project.standard_area_case.version,
         )
         accepted_scenarios: list[ScenarioResult] = []
+        unloading_sources = (
+            (polygon_centroid(project.site.unloading_zone),)
+            if project.site.unloading_zone
+            else ()
+        )
         for scenario in scenarios:
             proof = verify_capacity_coverage(requirement, scenario, configs)
-            if proof.covered:
+            if not proof.covered:
+                witness = proof.uncovered_witnesses[0]
+                coverage_reasons.append(
+                    "Контур здания непрерывно не покрыт по грузовой характеристике "
+                    f"для {requirement.total_kg:.0f} кг; контрольная точка "
+                    f"({witness.point[0]:.2f}; {witness.point[1]:.2f})."
+                )
+                continue
+            # A source-to-building service proof only exists once an
+            # unloading source has been defined.  Keep the optimizer usable
+            # for the earlier geometry-only stage and let Stage 1 validation
+            # require the source before release.
+            if not unloading_sources:
                 accepted_scenarios.append(scenario)
                 continue
-            witness = proof.uncovered_witnesses[0]
+            service = verify_service_region_coverage(
+                project, requirement, scenario, proof, unloading_sources,
+            )
+            if service.covered:
+                accepted_scenarios.append(scenario)
+                continue
+            witness = service.uncovered_witnesses[0]
             coverage_reasons.append(
-                "Контур здания непрерывно не покрыт по грузовой характеристике "
-                f"для {requirement.total_kg:.0f} кг; контрольная точка "
-                f"({witness.point[0]:.2f}; {witness.point[1]:.2f})."
+                "Рабочая область не соединяет зону разгрузки со всем контуром "
+                f"здания; контрольная точка ({witness.point[0]:.2f}; "
+                f"{witness.point[1]:.2f}), причина {witness.reason}."
             )
         scenarios = accepted_scenarios
 

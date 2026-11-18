@@ -88,7 +88,19 @@ def calculate_tie_in_plan(
         raise ValueError("Длина тяги должна быть положительной")
     required_length = required_pair_tie_length(horizontal_distance_m, tie_angle_deg)
     if required_height_m <= free_standing_height_m + 1e-9:
-        return TieInPlan(required_height_m, free_standing_height_m, free_standing_height_m, [], required_length, True, [])
+        # ``free_standing_height_m`` is the passport maximum, not a mandatory
+        # erected height.  Using that maximum as the selected height can
+        # artificially lift the lower crane in a two-crane arrangement and
+        # force the upper crane into an unnecessary (or impossible) tie-in.
+        return TieInPlan(
+            required_height_m,
+            free_standing_height_m,
+            required_height_m,
+            [],
+            required_length,
+            True,
+            [],
+        )
     if not tie_ins_possible:
         return TieInPlan(required_height_m, free_standing_height_m, free_standing_height_m, [], required_length, False,
                          ["Требуемая высота превышает свободностоящую, но применение пристёжек запрещено пользователем"])

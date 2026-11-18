@@ -258,7 +258,11 @@ def verify_solution(
 
         placement_list=[placements[key] for key in sorted(placements)]
         missing_pair_routes: set[str] = set()
-        if len(placement_list) > 1:
+        # In the standard-area calculation there are deliberately no explicit
+        # lifting operations: the 1.8 t design case covers the whole building.
+        # Route assignments are evidence only for projects that define actual
+        # operations, so do not invent a missing-assignment failure here.
+        if len(placement_list) > 1 and operations:
             for placement in placement_list:
                 if not assignments_by_placement[placement.id]:
                     missing_pair_routes.add(placement.id)
@@ -401,9 +405,15 @@ def verify_solution(
             levels = placement.tie_levels_m
             sections = placement.tie_sections_per_stage
             tie_sources = config_sources + next((stage.sources for stage in project.stages if stage.id == stage_solution.stage_id), ())
+            untied_height_valid = (
+                not levels
+                and not sections
+                and isfinite(accepted_height)
+                and 0 < accepted_height <= free_height + EPS
+            )
             complete = (abs(free_height - config.max_free_standing_hook_height_m) <= EPS
                         and len(levels) == len(sections)
-                        and (bool(levels) or abs(accepted_height - free_height) <= EPS))
+                        and (bool(levels) or untied_height_valid))
             record("TIE_SCHEDULE_COMPLETE", complete, f"{len(levels)} levels / {len(sections)} stages; free={free_height}",
                    f"matching stages; free={config.max_free_standing_hook_height_m}", "", None, placement.id, tie_sources, review_required=not complete)
             schedule_ok = complete
@@ -427,7 +437,11 @@ def verify_solution(
                     schedule_ok &= reached
             numeric_sections = all(isinstance(n, int) and not isinstance(n, bool) for n in sections)
             expected_height = free_height + SECTION_HEIGHT_M * sum(sections) if numeric_sections else free_height
-            height_valid = abs(accepted_height - expected_height) <= EPS
+            height_valid = (
+                untied_height_valid
+                if not levels and not sections
+                else abs(accepted_height - expected_height) <= EPS
+            )
             record("TIE_ACCEPTED_HEIGHT", height_valid, accepted_height, expected_height, "m", None, placement.id, tie_sources, review_required=not complete)
             schedule_ok &= height_valid
             verified_height = accepted_height if schedule_ok else config.max_free_standing_hook_height_m

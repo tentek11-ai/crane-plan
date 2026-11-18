@@ -14,6 +14,7 @@ class TieInAlgorithmTests(unittest.TestCase):
         plan=calculate_tie_in_plan(40,44.4,61,20)
         self.assertEqual(plan.total_sections,0)
         self.assertEqual(plan.stages,[])
+        self.assertAlmostEqual(plan.accepted_height_m,40.0)
 
     def test_user_example_selects_four_five_metre_sections(self):
         plan=calculate_tie_in_plan(61,44.4,61,20,horizontal_distance_m=8)
