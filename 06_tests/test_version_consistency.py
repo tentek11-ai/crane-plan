@@ -14,7 +14,7 @@ class VersionConsistencyTests(unittest.TestCase):
     def test_release_and_engine_versions_match_the_calculation_change(self):
         release_version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
-        self.assertEqual(release_version, "3.2.12")
+        self.assertEqual(release_version, "3.2.13")
         self.assertEqual(ENGINE_VERSION, "3.2.7")
         self.assertIn(release_version, APP_TITLE)
 

@@ -112,12 +112,13 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.unloading_proposals = []
         app.selected_unloading_proposal_id = None
         app.unloading_points = []
-        app._create_entrance_at((15, 2))
+        app._create_entrance_at((15.1234567, 2))
         proposal = app.unloading_proposals[0]
-        center = (
+        exact_center = (
             sum(x for x, _ in proposal.working_polygon) / len(proposal.working_polygon),
             sum(y for _, y in proposal.working_polygon) / len(proposal.working_polygon),
         )
+        center = tuple(float(f"{value:g}") for value in exact_center)
 
         selected = app._apply_unloading_selection(
             proposal.id,

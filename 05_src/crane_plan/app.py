@@ -91,7 +91,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.12"
+APP_VERSION = "3.2.13"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -466,12 +466,19 @@ class CranePlanApp(tk.Tk):
             sum(x for x, _ in proposal.working_polygon) / len(proposal.working_polygon),
             sum(y for _, y in proposal.working_polygon) / len(proposal.working_polygon),
         )
+        def unchanged_display_value(value: float, original: float) -> bool:
+            # The dialog displays values with Python's default ``:g``
+            # precision (six significant digits).  Accept its unavoidable
+            # round-trip loss, while still treating a meaningful user edit
+            # as a geometry change that requires validation.
+            return math.isclose(value, original, rel_tol=5e-6, abs_tol=5e-6)
+
         unchanged = (
-            math.isclose(center[0], current_center[0], abs_tol=1e-6)
-            and math.isclose(center[1], current_center[1], abs_tol=1e-6)
-            and math.isclose(length_m, proposal.working_length_m, abs_tol=1e-6)
-            and math.isclose(width_m, proposal.working_width_m, abs_tol=1e-6)
-            and math.isclose(orientation_deg, proposal.orientation_deg, abs_tol=1e-6)
+            unchanged_display_value(center[0], current_center[0])
+            and unchanged_display_value(center[1], current_center[1])
+            and unchanged_display_value(length_m, proposal.working_length_m)
+            and unchanged_display_value(width_m, proposal.working_width_m)
+            and unchanged_display_value(orientation_deg, proposal.orientation_deg)
         )
         self.selected_unloading_proposal_id = proposal.id
         if unchanged:
