@@ -103,6 +103,36 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(min(x for x, _ in adjusted.working_polygon), 4.0)
         self.assertAlmostEqual(max(x for x, _ in adjusted.working_polygon), 28.0)
 
+    def test_selecting_unchanged_generated_unloading_zone_does_not_revalidate_as_manual_edit(self):
+        app = object.__new__(CranePlanApp)
+        app.site_points = [(0, 0), (60, 0), (60, 50), (0, 50)]
+        app.building_points = [(35, 20), (50, 20), (50, 35), (35, 35)]
+        app.restricted_zones = []
+        app.site_entrances = []
+        app.unloading_proposals = []
+        app.selected_unloading_proposal_id = None
+        app.unloading_points = []
+        app._create_entrance_at((15, 2))
+        proposal = app.unloading_proposals[0]
+        center = (
+            sum(x for x, _ in proposal.working_polygon) / len(proposal.working_polygon),
+            sum(y for _, y in proposal.working_polygon) / len(proposal.working_polygon),
+        )
+
+        selected = app._apply_unloading_selection(
+            proposal.id,
+            center,
+            proposal.working_length_m,
+            proposal.working_width_m,
+            proposal.orientation_deg,
+        )
+
+        self.assertIs(selected, proposal)
+        self.assertEqual(selected.origin.value, "GENERATED")
+        self.assertEqual(app.selected_unloading_proposal_id, proposal.id)
+        self.assertEqual(app.unloading_points, proposal.working_polygon)
+        self.assertTrue(app.unloading_selection_accepted)
+
     def test_low_vector_pdf_is_loaded_as_manual_background(self):
         app = object.__new__(CranePlanApp)
         app.plan_pdf = None

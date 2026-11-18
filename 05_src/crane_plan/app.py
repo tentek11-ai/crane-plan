@@ -91,7 +91,7 @@ from .stage1_workflow import (
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 
 
-APP_VERSION = "3.2.11"
+APP_VERSION = "3.2.12"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
@@ -447,6 +447,41 @@ class CranePlanApp(tk.Tk):
         self.unloading_selection_accepted = True
         return adjusted
 
+    def _apply_unloading_selection(
+        self,
+        proposal_id: str,
+        center: tuple[float, float],
+        length_m: float,
+        width_m: float,
+        orientation_deg: float,
+    ):
+        """Select an unchanged generated proposal without treating it as a manual edit."""
+        proposal = next(
+            (item for item in self.unloading_proposals if item.id == proposal_id),
+            None,
+        )
+        if proposal is None:
+            raise ValueError("Выбрана неизвестная зона разгрузки")
+        current_center = (
+            sum(x for x, _ in proposal.working_polygon) / len(proposal.working_polygon),
+            sum(y for _, y in proposal.working_polygon) / len(proposal.working_polygon),
+        )
+        unchanged = (
+            math.isclose(center[0], current_center[0], abs_tol=1e-6)
+            and math.isclose(center[1], current_center[1], abs_tol=1e-6)
+            and math.isclose(length_m, proposal.working_length_m, abs_tol=1e-6)
+            and math.isclose(width_m, proposal.working_width_m, abs_tol=1e-6)
+            and math.isclose(orientation_deg, proposal.orientation_deg, abs_tol=1e-6)
+        )
+        self.selected_unloading_proposal_id = proposal.id
+        if unchanged:
+            self.unloading_points = list(proposal.working_polygon)
+            self.unloading_selection_accepted = True
+            return proposal
+        return self._adjust_selected_unloading(
+            center, length_m, width_m, orientation_deg,
+        )
+
     def _edit_selected_unloading_dialog(self) -> None:
         if not self.unloading_proposals:
             messagebox.showinfo("Зоны разгрузки", "Сначала укажите точку въезда.")
@@ -483,8 +518,8 @@ class CranePlanApp(tk.Tk):
 
         def apply():
             try:
-                self.selected_unloading_proposal_id = selected_var.get()
-                self._adjust_selected_unloading(
+                self._apply_unloading_selection(
+                    selected_var.get(),
                     (float(fields["x"].get().replace(",", ".")), float(fields["y"].get().replace(",", "."))),
                     float(fields["length"].get().replace(",", ".")),
                     float(fields["width"].get().replace(",", ".")),
