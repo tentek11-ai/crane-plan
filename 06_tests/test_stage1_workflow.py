@@ -243,6 +243,33 @@ def test_service_caps_results_at_three_and_keeps_a_feasible_pair(monkeypatch):
     assert any(len(item.candidate.placements) == 2 for item in run.variants)
 
 
+def test_run_excludes_candidates_that_fail_independent_verification(monkeypatch):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import run_stage1
+
+    good = _candidate()
+    bad = _candidate()
+    bad.placements[0] = replace(bad.placements[0], x=15.0)
+    outcome = SearchOutcome(SearchStatus.COMPLETE, (good, bad), 2, 0.1)
+    monkeypatch.setattr(workflow, "search_candidates", lambda *a, **k: outcome)
+    monkeypatch.setattr(
+        workflow,
+        "rank_balanced",
+        lambda *a, **k: (_ranked(good, "good"), _ranked(bad, "bad")),
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_verification_checks",
+        lambda project, candidate, catalog: _checks(failed=candidate is bad),
+    )
+
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+
+    assert [item.candidate_id for item in run.variants] == ["good"]
+    assert all(check.passed for check in run.protocols["good"])
+    assert any(not check.passed for check in run.protocols["bad"])
+
+
 def test_acceptance_rejects_foreign_or_unverified_variant(monkeypatch, tmp_path):
     import crane_plan.stage1_workflow as workflow
     from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
@@ -287,8 +314,14 @@ def test_critical_failure_cannot_be_overridden_and_warning_ack_is_exact(monkeypa
     critical = run_stage1(_project(), _catalog(), CalculationSettings())
     monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
     acknowledgement = WarningAcknowledgement("Engineer", "accepted", ("CAPACITY",))
-    with pytest.raises(ValueError, match="[Кк]рит"):
-        accept_stage1_variant(critical, critical.variants[0].candidate_id, tmp_path / "critical.pdf", tmp_path, acknowledgement)
+    assert not critical.variants
+    assert any(
+        not check.passed
+        for checks in critical.protocols.values()
+        for check in checks
+    )
+    with pytest.raises(ValueError, match="вариант"):
+        accept_stage1_variant(critical, "failed-candidate", tmp_path / "critical.pdf", tmp_path, acknowledgement)
 
     warning_checks = _checks(warning=True)
     _patch_success(monkeypatch, candidates=(_candidate(warning=True),), checks=warning_checks)

@@ -256,7 +256,18 @@ def run_stage1(
     ranked = rank_balanced(frozen_project, outcome.candidates, settings)
     for item in ranked:
         protocols[item.candidate_id] = _verification_checks(frozen_project, item.candidate, catalog)
-    variants = select_diverse(ranked, limit=3, min_axis_shift_m=5.0, require_two_crane=True)
+    # A candidate shown in the Stage 1 selector must be immediately usable by
+    # preview and acceptance.  The optimizer can return a geometrically
+    # feasible candidate which subsequently fails the independent protocol;
+    # keeping it in the shortlist creates a contradictory "calculation
+    # complete" result that the report generator then has to reject.
+    release_ready = tuple(
+        item for item in ranked
+        if item.candidate.stage1_release_verified
+        and protocols.get(item.candidate_id)
+        and all(check.passed for check in protocols[item.candidate_id])
+    )
+    variants = select_diverse(release_ready, limit=3, min_axis_shift_m=5.0, require_two_crane=True)
     input_warning_codes = tuple(issue.code for issue in warnings_from_inputs)
     warnings = {
         item.candidate_id: tuple(sorted(set((
