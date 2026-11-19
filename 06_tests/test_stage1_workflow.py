@@ -109,12 +109,16 @@ def _patch_success(monkeypatch, *, status=SearchStatus.COMPLETE, candidates=None
     checks = tuple(checks or _checks())
     outcome = SearchOutcome(status, candidates, 7, 0.25)
     monkeypatch.setattr(workflow, "search_candidates", lambda *a, **k: outcome)
-    monkeypatch.setattr(workflow, "expand_stage1_operations", lambda project: ())
     verification = SimpleNamespace(
         release_allowed=True,
         engine_result=SimpleNamespace(verification=VerificationReport(VerificationStatus.VALID, checks)),
     )
-    monkeypatch.setattr(workflow, "verify_candidate", lambda *a, **k: verification)
+    technical = SimpleNamespace(
+        raw_verification=verification,
+        checks=checks,
+        technical_feasible=all(check.passed for check in checks),
+    )
+    monkeypatch.setattr(workflow, "verify_stage1_candidate", lambda *a, **k: technical)
     return outcome
 
 
@@ -487,7 +491,7 @@ def test_standard_height_components_are_hashed_even_when_total_allowance_is_unch
     assert classify_project_change(before, replace(before, standard_area_case=changed_case)) == "ENGINEERING"
 
 
-def test_every_effective_automatic_proposal_is_hashed_when_selection_is_not_accepted():
+def test_automatic_proposals_do_not_change_stage1_hash_when_selection_is_not_accepted():
     from crane_plan.recalculation import classify_project_change
     from crane_plan.models import UnloadingZoneSelection
     from crane_plan.unloading_zones import generate_unloading_proposals, snap_entrance_to_boundary
@@ -508,7 +512,7 @@ def test_every_effective_automatic_proposal_is_hashed_when_selection_is_not_acce
         ),
     ]))
 
-    assert classify_project_change(before, after) == "ENGINEERING"
+    assert classify_project_change(before, after) == "DOCUMENTARY"
 
 
 def test_preview_generates_sheets_without_accepting_or_unlocking(monkeypatch, tmp_path):

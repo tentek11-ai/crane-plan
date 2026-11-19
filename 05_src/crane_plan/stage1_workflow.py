@@ -39,15 +39,9 @@ from .project_io import (
     scenario_result_from_dict,
 )
 from .stage1_report import Stage1ReportMetadata, generate_stage1_report
-from .stage1_search import (
-    classify_stage1_readiness,
-    expand_stage1_operations,
-    is_deferred_stage1_check,
-    search_candidates,
-    verify_candidate,
-)
+from .stage1_search import search_candidates
+from .stage1_verification import verify_stage1_candidate
 from .stage1_validation import validate_stage1_inputs
-from .unloading_zones import resolve_unloading_sources
 from .variant_ranking import rank_balanced, select_diverse
 
 
@@ -115,44 +109,11 @@ def _issue_summary(issues: tuple[Stage1Issue, ...]) -> tuple[str, ...]:
 
 
 def _verification_checks(project, candidate, catalog) -> tuple[VerificationCheck, ...]:
-    verification = _verify_release_candidate(project, candidate, catalog)
-    report = verification.engine_result.verification if verification.engine_result else None
-    if report is None:
-        return ()
-    checks = []
-    for check in report.checks:
-        if check.passed or not is_deferred_stage1_check(check.code):
-            checks.append(check)
-            continue
-        category = (
-            "STAGE2_LOGISTICS_REQUIRED"
-            if "ROUTE" in check.code.upper() or "FEEDER" in check.code.upper()
-            else "STAGE2_EVIDENCE_REQUIRED"
-        )
-        checks.append(replace(
-            check,
-            code=f"{category}:{check.code}",
-            passed=True,
-            conditional=True,
-            review_required=True,
-        ))
-    return tuple(checks)
+    return verify_stage1_candidate(project, candidate, catalog).checks
 
 
 def _verify_release_candidate(project, candidate, catalog):
-    verification_project = deepcopy(project)
-    if not verification_project.site.unloading_zone and candidate.unloading_proposal_ids:
-        proposals = {item.id: item for item in resolve_unloading_sources(verification_project)}
-        selected = proposals.get(candidate.unloading_proposal_ids[0])
-        if selected is None:
-            raise ValueError("Выбранная расчётом зона разгрузки отсутствует в исходных данных")
-        verification_project.site.unloading_zone = list(selected.working_polygon)
-    return verify_candidate(
-        verification_project,
-        candidate,
-        expand_stage1_operations(verification_project),
-        catalog,
-    )
+    return verify_stage1_candidate(project, candidate, catalog)
 
 
 def accepted_stage1_release_inputs(
@@ -167,9 +128,9 @@ def accepted_stage1_release_inputs(
     if run.catalog is None:
         raise ValueError("Каталог принятого расчёта недоступен")
     verification = _verify_release_candidate(run.project, scenario, run.catalog)
-    if not classify_stage1_readiness(verification).technical_feasible:
+    if not verification.technical_feasible:
         raise ValueError("Принятый вариант не прошёл повторную инженерную проверку")
-    return scenario, verification
+    return scenario, verification.raw_verification
 
 
 def load_accepted_stage1_release_inputs(
@@ -187,9 +148,9 @@ def load_accepted_stage1_release_inputs(
         raise ValueError("Принятый расчётный вариант отсутствует в пакете")
     scenario = scenario_result_from_dict(matches[0]["candidate"])
     verification = _verify_release_candidate(project, scenario, catalog)
-    if not classify_stage1_readiness(verification).technical_feasible:
+    if not verification.technical_feasible:
         raise ValueError("Сохранённый вариант не прошёл повторную инженерную проверку")
-    return scenario, verification
+    return scenario, verification.raw_verification
 
 
 def _warning_codes(candidate, checks: tuple[VerificationCheck, ...]) -> tuple[str, ...]:

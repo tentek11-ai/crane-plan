@@ -19,7 +19,7 @@ from .calculation_models import (
     RankedVariant,
     SheetArtifact,
 )
-from .models import ProjectInput, RestrictedZone, UnloadingMode
+from .models import ProjectInput, RestrictedZone
 
 
 PACKAGE_SCHEMA_VERSION = 1
@@ -103,9 +103,9 @@ def _validate_snapshot(snapshot) -> None:
          "work_points", "operation", "tie_inputs", "calibration"),
         "snapshot",
     )
-    if schema not in (1, 2) or not isinstance(snapshot["catalog_digest"], str) or not snapshot["catalog_digest"].strip():
+    if schema not in (1, 2, 3) or not isinstance(snapshot["catalog_digest"], str) or not snapshot["catalog_digest"].strip():
         raise ValueError("snapshot schema/catalog_digest is invalid")
-    if schema == 2:
+    if schema >= 2:
         _require_fields(
             snapshot,
             ("calculation_input_mode", "standard_area_case", "source_files"),
@@ -154,10 +154,12 @@ def _validate_snapshot(snapshot) -> None:
     site = _require_mapping(snapshot["site"], "snapshot.site")
     _require_fields(
         site,
-        ("boundary", "building", "restricted_zones", "unloading_zone", "storage_zones",
+        ("boundary", "building", "restricted_zones",
          "min_crane_to_building_m", "max_crane_to_building_m"),
         "snapshot.site",
     )
+    if schema <= 2:
+        _require_fields(site, ("unloading_zone", "storage_zones"), "snapshot.site")
     if schema == 2:
         _require_fields(
             site,
@@ -168,13 +170,14 @@ def _validate_snapshot(snapshot) -> None:
             raise ValueError("snapshot.site.unloading_mode is invalid")
         _require_sequence(site["entrances"], "snapshot.site.entrances")
         _require_sequence(site["selected_unloading_proposals"], "snapshot.site.selected_unloading_proposals")
-    for key in ("boundary", "building", "restricted_zones", "unloading_zone", "storage_zones"):
+    for key in ("boundary", "building", "restricted_zones"):
         _require_sequence(site[key], f"snapshot.site.{key}")
     _require_polygon(site["boundary"], "snapshot.site.boundary")
     _require_polygon(site["building"], "snapshot.site.building")
-    _require_polygon(site["unloading_zone"], "snapshot.site.unloading_zone", allow_empty=True)
-    for index, storage in enumerate(site["storage_zones"]):
-        _require_polygon(storage, f"snapshot.site.storage_zones[{index}]")
+    if schema <= 2:
+        _require_polygon(site["unloading_zone"], "snapshot.site.unloading_zone", allow_empty=True)
+        for index, storage in enumerate(site["storage_zones"]):
+            _require_polygon(storage, f"snapshot.site.storage_zones[{index}]")
     minimum_distance = _require_number(site["min_crane_to_building_m"], "snapshot.site.min_crane_to_building_m", minimum=0.0)
     maximum_distance = _require_number(site["max_crane_to_building_m"], "snapshot.site.max_crane_to_building_m", positive=True)
     if maximum_distance < minimum_distance:
@@ -223,12 +226,14 @@ def _validate_snapshot(snapshot) -> None:
             if load_position >= len(loads):
                 raise ValueError(f"snapshot.work_points[{index}] references an unknown load")
     operation = _require_mapping(snapshot["operation"], "snapshot.operation")
-    _require_fields(operation, ("hours_per_day", "utilization", "route_angle_step_deg", "route_radius_step_m", "vertical_clearance_m"), "snapshot.operation")
+    _require_fields(operation, ("hours_per_day", "utilization", "vertical_clearance_m"), "snapshot.operation")
     _require_number(operation["hours_per_day"], "snapshot.operation.hours_per_day", positive=True)
     utilization = _require_number(operation["utilization"], "snapshot.operation.utilization", positive=True)
     if utilization > 1.0:
         raise ValueError("snapshot.operation.utilization must not exceed 1")
-    for key in ("route_angle_step_deg", "route_radius_step_m", "vertical_clearance_m"):
+    if schema <= 2:
+        _require_fields(operation, ("route_angle_step_deg", "route_radius_step_m"), "snapshot.operation")
+    for key in (("route_angle_step_deg", "route_radius_step_m", "vertical_clearance_m") if schema <= 2 else ("vertical_clearance_m",)):
         _require_number(operation[key], f"snapshot.operation.{key}", positive=True)
     for key in ("protective_screen_possible", "commercial_offer_present", "restricted_zones_confirmed", "loads_verified"):
         if key in operation:
@@ -710,7 +715,7 @@ def _settings_snapshot(settings: CalculationSettings) -> dict[str, object]:
     }
 
 
-def canonical_input_snapshot(
+def canonical_stage1_input_snapshot(
     project: ProjectInput,
     settings: CalculationSettings,
     catalog_digest: str,
@@ -719,19 +724,12 @@ def canonical_input_snapshot(
     if not str(catalog_digest).strip():
         raise ValueError("catalog_digest is required")
     site = project.site
-    selected_ids = set(site.unloading_selection.selected_proposal_ids)
-    if not site.unloading_selection.accepted:
-        selected_ids = {item.id for item in site.unloading_proposals}
-    selected_proposals = [
-        asdict(item) for item in site.unloading_proposals if item.id in selected_ids
-    ]
-
     def source_sha(path: str) -> str:
         source = Path(path) if path else None
         return _sha256_file(source) if source is not None and source.is_file() else ""
 
     snapshot = {
-        "snapshot_schema": 2,
+        "snapshot_schema": 3,
         "catalog_digest": str(catalog_digest),
         "calculation_input_mode": project.calculation_input_mode.value,
         "standard_area_case": {
@@ -760,11 +758,6 @@ def canonical_input_snapshot(
             "boundary": site.boundary,
             "building": site.building,
             "restricted_zones": [_zone_snapshot(zone) for zone in site.restricted_zones],
-            "unloading_zone": site.unloading_zone,
-            "unloading_mode": UnloadingMode(site.unloading_mode).value,
-            "entrances": [asdict(item) for item in site.entrances],
-            "selected_unloading_proposals": selected_proposals,
-            "storage_zones": site.storage_zones,
             "min_crane_to_building_m": site.min_crane_to_building_m,
             "max_crane_to_building_m": site.max_crane_to_building_m,
         },
@@ -778,8 +771,6 @@ def canonical_input_snapshot(
             "commercial_offer_daily_cost": project.commercial_offer_daily_cost,
             "restricted_zones_confirmed": project.restricted_zones_confirmed,
             "loads_verified": project.loads_verified,
-            "route_angle_step_deg": project.route_angle_step_deg,
-            "route_radius_step_m": project.route_radius_step_m,
             "vertical_clearance_m": project.vertical_clearance_m,
         },
         "tie_inputs": {
@@ -805,6 +796,28 @@ def canonical_input_snapshot(
     normalized = _plain(snapshot)
     _validate_snapshot(normalized)
     return normalized
+
+
+def canonical_input_snapshot(
+    project: ProjectInput,
+    settings: CalculationSettings,
+    catalog_digest: str,
+) -> dict[str, object]:
+    """Compatibility name for the canonical Stage 1 engineering snapshot."""
+    return canonical_stage1_input_snapshot(project, settings, catalog_digest)
+
+
+def stage1_engineering_sha256(
+    project: ProjectInput,
+    catalog_digest: str = "",
+) -> str:
+    """Hash project engineering inputs while excluding settings and logistics."""
+    sentinel = catalog_digest or "PROJECT-ENGINEERING-SNAPSHOT"
+    snapshot = canonical_stage1_input_snapshot(project, CalculationSettings(), sentinel)
+    snapshot.pop("settings", None)
+    if not catalog_digest:
+        snapshot.pop("catalog_digest", None)
+    return _sha256_bytes(_canonical_bytes(snapshot))
 
 
 def _ranked_snapshot(item: RankedVariant) -> dict[str, object]:

@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Iterable
 
 from .calculation_models import CalculationSettings
-from .calculation_package import canonical_input_snapshot
+from .calculation_package import canonical_stage1_input_snapshot, stage1_engineering_sha256
 from .models import ProjectInput, WarningAcceptance
 
 
@@ -24,7 +22,7 @@ class CalculationState(str, Enum):
 
 def canonical_engineering_snapshot(project: ProjectInput) -> dict[str, object]:
     """Return the project data that can change the Stage 1 engineering result."""
-    snapshot = canonical_input_snapshot(
+    snapshot = canonical_stage1_input_snapshot(
         project,
         CalculationSettings(),
         "PROJECT-ENGINEERING-SNAPSHOT",
@@ -35,13 +33,7 @@ def canonical_engineering_snapshot(project: ProjectInput) -> dict[str, object]:
 
 
 def engineering_input_sha256(project: ProjectInput) -> str:
-    payload = json.dumps(
-        canonical_engineering_snapshot(project),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return stage1_engineering_sha256(project)
 
 
 def classify_project_change(before: ProjectInput, after: ProjectInput) -> str:
