@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from .calculation_models import CalculationPackage
 from .calculation_package import load_calculation_package, save_calculation_package
+from .stability.serialization import StabilityProtocol, read_stability_protocol
 from .models import (
     CalculationInputMode,
     Load,
@@ -154,6 +155,12 @@ def save_project_calculation_package(folder: str | Path, package: CalculationPac
 
 def load_project_calculation_package(folder: str | Path) -> CalculationPackage:
     return load_calculation_package(Path(folder) / "calculation" / "accepted-package.json")
+
+
+def load_project_stability_protocol(folder: str | Path) -> StabilityProtocol | None:
+    """Discover the optional sidecar without adding it to project.json."""
+    target = Path(folder) / "reports" / "stability_analysis.json"
+    return read_stability_protocol(target) if target.is_file() else None
 
 
 def load_project(path: str | Path) -> ProjectInput:
