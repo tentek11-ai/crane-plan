@@ -43,6 +43,7 @@ from .stage1_search import search_candidates
 from .stage1_verification import verify_stage1_candidate
 from .stage1_validation import validate_stage1_inputs
 from .variant_ranking import rank_balanced, select_diverse
+from .zone_postprocessor import attach_logistics_suggestions, accept_logistics_suggestions
 
 
 ALGORITHM_VERSION = f"stage1-workflow-1.0/{ENGINE_VERSION}"
@@ -228,7 +229,18 @@ def run_stage1(
         and protocols.get(item.candidate_id)
         and all(check.passed for check in protocols[item.candidate_id])
     )
-    variants = select_diverse(release_ready, limit=3, min_axis_shift_m=5.0, require_two_crane=True)
+    technical_variants = select_diverse(
+        release_ready, limit=3, min_axis_shift_m=5.0, require_two_crane=True,
+    )
+    variants = tuple(
+        replace(
+            item,
+            candidate=attach_logistics_suggestions(
+                frozen_project, item.candidate_id, item.candidate,
+            ),
+        )
+        for item in technical_variants
+    )
     input_warning_codes = tuple(issue.code for issue in warnings_from_inputs)
     warnings = {
         item.candidate_id: tuple(sorted(set((
@@ -538,7 +550,11 @@ def accept_stage1_variant(
         save_project_calculation_package(staged_project, package)
         load_project_calculation_package(staged_project)
         _publish_report(staged_report, report_path)
-        return _publish_calculation_tree(staged_project, project_dir)
+        published = _publish_calculation_tree(staged_project, project_dir)
+        # Only a successfully published selection may promote transient zone
+        # proposals into the editable project model.
+        accept_logistics_suggestions(accepted_project, variant_id, selected.candidate)
+        return published
     finally:
         shutil.rmtree(transaction, ignore_errors=True)
 

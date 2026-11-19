@@ -166,6 +166,53 @@ def test_run_ignores_blank_pprk_identity_and_uses_actual_search_metadata(monkeyp
     assert not run.issues
 
 
+def test_run_attaches_preview_zones_without_changing_variant_fingerprint(monkeypatch):
+    from crane_plan.calculation_package import ranked_variant_fingerprint
+    from crane_plan.stage1_workflow import run_stage1
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    selected = run.variants[0]
+
+    assert selected.candidate.suggested_logistics_zones
+    assert all(
+        zone.stage1_variant_id == selected.candidate_id
+        for zone in selected.candidate.suggested_logistics_zones
+    )
+    technical = replace(
+        selected,
+        candidate=replace(selected.candidate, suggested_logistics_zones=[]),
+    )
+    assert ranked_variant_fingerprint(selected) == ranked_variant_fingerprint(technical)
+
+
+def test_acceptance_persists_selected_zones_outside_calculation_package(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.project_io import scenario_result_from_dict
+    from crane_plan.recalculation import engineering_input_sha256
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    _patch_success(monkeypatch)
+    project = _project()
+    run = run_stage1(project, _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    before_hash = engineering_input_sha256(project)
+
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "zones.pdf", tmp_path,
+        current_project=project,
+    )
+
+    assert project.site.logistics_zones
+    assert all(zone.stage1_variant_id == package.selected_id for zone in project.site.logistics_zones)
+    assert engineering_input_sha256(project) == before_hash
+    selected_snapshot = next(
+        item for item in package.ranked_variants if item["candidate_id"] == package.selected_id
+    )
+    packaged = scenario_result_from_dict(selected_snapshot["candidate"])
+    assert packaged.suggested_logistics_zones == []
+
+
 def test_engineering_blockers_skip_search_and_keep_five_item_summary(monkeypatch):
     import crane_plan.stage1_workflow as workflow
     from crane_plan.stage1_workflow import run_stage1
@@ -370,12 +417,15 @@ def test_acceptance_persists_ack_report_hashes_and_unlocks_only_current(monkeypa
         item for item in package.ranked_variants if item["candidate_id"] == package.selected_id
     )
     restored = scenario_result_from_dict(selected_snapshot["candidate"])
-    assert restored == run.variants[0].candidate
+    technical_candidate = replace(
+        run.variants[0].candidate, suggested_logistics_zones=[],
+    )
+    assert restored == technical_candidate
     from crane_plan.stage1_workflow import load_accepted_stage1_release_inputs
     loaded_scenario, loaded_verification = load_accepted_stage1_release_inputs(
         tmp_path, _project(), _catalog(),
     )
-    assert loaded_scenario == run.variants[0].candidate
+    assert loaded_scenario == technical_candidate
     assert loaded_verification.release_allowed
 
     author_only = replace(_project(), author="Other", organization="Other")

@@ -823,9 +823,14 @@ def stage1_engineering_sha256(
 def _ranked_snapshot(item: RankedVariant) -> dict[str, object]:
     if not isinstance(item, RankedVariant):
         raise ValueError("ranked variant must be RankedVariant")
+    candidate = _plain(item.candidate)
+    # Logistics proposals are a transient Stage 2 convenience.  They must not
+    # alter the identity or the tamper-evident package of the technical crane
+    # placement selected at Stage 1.
+    candidate.pop("suggested_logistics_zones", None)
     return _plain({
         "candidate_id": item.candidate_id,
-        "candidate": item.candidate,
+        "candidate": candidate,
         "metrics": item.metrics,
         "rank": item.rank,
         "selection_explanation": item.selection_explanation,

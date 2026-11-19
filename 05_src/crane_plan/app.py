@@ -302,6 +302,7 @@ class CranePlanApp(tk.Tk):
         self.unloading_points: list[tuple[float, float]] = []
         self.current_storage_points: list[tuple[float, float]] = []
         self.storage_zones: list[list[tuple[float, float]]] = []
+        self.logistics_zones = []
         self.contour_pixels: dict[str, list[tuple[float, float]]] = {"site": [], "building": [], "restricted": [], "unloading": [], "storage": []}
         self.closed_contours: set[str] = set()
         self.work_points: list[WorkPoint] = []
@@ -1940,6 +1941,7 @@ class CranePlanApp(tk.Tk):
             ): var.set(str(value))
             self.priority.set(project.priority); self.screen_possible.set(project.protective_screen_possible); self.commercial_offer.set(project.commercial_offer_present); self.tie_ins_possible.set(project.tie_ins_possible); self.loads_verified.set(project.loads_verified)
             self.site_points=list(project.site.boundary); self.building_points=list(project.site.building); self.restricted_zones=list(project.site.restricted_zones)
+            self.logistics_zones=deepcopy(project.site.logistics_zones)
             self.unloading_points=list(project.site.unloading_zone); self.storage_zones=[list(z) for z in project.site.storage_zones]; self.work_points=list(project.work_points)
             self.site_entrances=list(project.site.entrances)
             self.unloading_proposals=list(project.site.unloading_proposals)
@@ -3092,6 +3094,9 @@ class CranePlanApp(tk.Tk):
         self._current_project_folder = project_dir
         self._stage1_project_dir = project_dir
         self._stage1_restored_settings = current_settings
+        self.logistics_zones = deepcopy(current_project.site.logistics_zones)
+        self.unloading_points = list(current_project.site.unloading_zone)
+        self.storage_zones = [list(zone) for zone in current_project.site.storage_zones]
         self.workflow_stage = WorkflowStage.PPRK
         self.accepted_stage1_sha256 = package.envelope["engineering_input_sha256"]
         scenario, verification = accepted_stage1_release_inputs(
@@ -3573,6 +3578,7 @@ class CranePlanApp(tk.Tk):
                 restricted_zones=self.restricted_zones,
                 unloading_zone=self.unloading_points,
                 storage_zones=self.storage_zones,
+                logistics_zones=deepcopy(self.__dict__.get("logistics_zones", [])),
                 min_crane_to_building_m=float(self.min_distance.get()),
                 max_crane_to_building_m=float(self.max_distance.get()),
                 entrances=list(self.site_entrances),

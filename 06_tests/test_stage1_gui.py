@@ -406,8 +406,17 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     )
     release_scenario = SimpleNamespace(name="accepted-scenario")
     release_verification = SimpleNamespace(status=SimpleNamespace(value="VERIFIED"))
+    accepted_zone = SimpleNamespace(id="ZONE-UNLOADING-1")
+
+    def accept_and_promote(*_args, **kwargs):
+        accepted_project = kwargs["current_project"]
+        accepted_project.site.logistics_zones = [accepted_zone]
+        accepted_project.site.unloading_zone = [(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]
+        accepted_project.site.storage_zones = [[(3.0, 3.0), (4.0, 3.0), (4.0, 4.0)]]
+        return package
+
     with (
-        patch("crane_plan.app.accept_stage1_variant", return_value=package) as accept,
+        patch("crane_plan.app.accept_stage1_variant", side_effect=accept_and_promote) as accept,
         patch(
             "crane_plan.app.accepted_stage1_release_inputs",
             return_value=(release_scenario, release_verification),
@@ -424,6 +433,9 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     assert app.scenario_verifications == [release_verification]
     assert app.selected_release_index == 0
     assert app._current_project_folder == tmp_path / "project"
+    assert app.logistics_zones == [accepted_zone]
+    assert app.unloading_points == current.site.unloading_zone
+    assert app.storage_zones == current.site.storage_zones
 
 
 def test_accept_without_live_stage1_run_starts_calculation_and_continues_after_finish():
