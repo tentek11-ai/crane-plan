@@ -34,7 +34,6 @@ from .stage1_validation import build_standard_area_requirement
 from .models import CalculationInputMode, ProjectInput, ScenarioResult
 from .optimizer import optimize, recalculate_operation_metrics
 from .service_region import verify_service_region_coverage
-from .unloading_zones import resolve_unloading_sources
 
 
 _EVIDENCE_CHECK_CODES = {"SOURCE_EVIDENCE", "LOAD_DATA_EVIDENCE", "RIGGING_EVIDENCE"}
@@ -43,9 +42,16 @@ _DEFERRED_LOGISTICS_CHECK_TOKENS = ("ROUTE", "FEEDER")
 _HARD_ROUTE_CHECK_TOKENS = ("DANGER", "CONTINUOUS_SERVICE_REGION", "SERVICE_REGION")
 
 
-def is_deferred_stage1_check(code: object) -> bool:
+def is_deferred_stage1_check(check_or_code: object) -> bool:
     """Return whether a failed check belongs to evidence/logistics for Stage 2."""
+    code = getattr(check_or_code, "code", check_or_code)
     normalized = str(code).upper()
+    if normalized == "SECOND_CRANE_CONFLICT":
+        measured = str(getattr(check_or_code, "measured_value", "")).lower()
+        return bool(getattr(check_or_code, "review_required", False)) and measured.endswith("; clear")
+    if normalized == "CONTINUOUS_SERVICE_REGION":
+        measured = str(getattr(check_or_code, "measured_value", "")).upper()
+        return measured == "UNLOADING_SOURCE_MISSING"
     return normalized in _EVIDENCE_CHECK_CODES or any(
         token in normalized for token in _DEFERRED_LOGISTICS_CHECK_TOKENS
     )
@@ -67,10 +73,10 @@ def classify_stage1_readiness(verification: ScenarioVerificationV21) -> Stage1Re
             continue
         if not failed:
             continue
-        if any(token in code for token in _HARD_ROUTE_CHECK_TOKENS):
-            routes_ok = False
-        elif is_deferred_stage1_check(code):
+        if is_deferred_stage1_check(check):
             evidence_ok = False
+        elif any(token in code for token in _HARD_ROUTE_CHECK_TOKENS):
+            routes_ok = False
         elif any(token in code for token in _CAPACITY_CHECK_TOKENS):
             capacity_ok = False
         else:
@@ -197,10 +203,17 @@ def _search_fixed_unloading(
     accepted: dict[tuple, ScenarioResult] = {}
     diagnostics: list[Stage1Issue] = []
     legacy_candidate_points = tuple(getattr(project, "_legacy_candidate_points", ()))
-    search_project = replace(project, priority=settings.priority)
-    search_project._defer_stage1_logistics = bool(
-        legacy_candidate_points or not project.site.unloading_zone
-    )
+    search_project = deepcopy(project)
+    search_project.priority = settings.priority
+    search_project.site.unloading_zone = []
+    search_project.site.storage_zones = []
+    search_project.site.entrances = []
+    search_project.site.unloading_proposals = []
+    search_project._defer_stage1_logistics = True
+    # A failed one-crane phase is not a final no-solution result.  Skip its
+    # expensive exhaustive diagnostics so the same user time budget remains
+    # available for the mandatory two-crane fallback.
+    search_project._suppress_no_solution_diagnostics = allowed_crane_counts == (1,)
     operations = expand_stage1_operations(search_project)
     passport_dimensions = {
         item.id: (item.tower_width_m, item.jib_structural_height_m)
@@ -293,7 +306,7 @@ def _search_fixed_unloading(
 
     if legacy_candidate_points:
         seed_kwargs = dict(
-            max_variants=64, step_m=settings.local_step_m,
+            max_variants=6, step_m=settings.local_step_m,
             candidate_points=legacy_candidate_points, passport_dimensions=passport_dimensions,
             checkpoint=lambda: stop_status(elapsed()) is not None,
             progress=lambda phase, _count: emit(f"legacy-{phase}", elapsed()),
@@ -317,7 +330,7 @@ def _search_fixed_unloading(
             checked = max(checked, global_base + local_checked)
             emit(f"global-{phase}", elapsed())
         global_kwargs = dict(
-            max_variants=64, step_m=settings.grid_step_m,
+            max_variants=6, step_m=settings.grid_step_m,
             candidate_points=None, passport_dimensions=passport_dimensions,
             checkpoint=lambda: stop_status(elapsed()) is not None,
             progress=global_progress,
@@ -340,7 +353,7 @@ def _search_fixed_unloading(
             checked = max(checked, local_base + local_checked)
             emit(f"local-{phase}", elapsed())
         local_kwargs = dict(
-            max_variants=64, step_m=settings.local_step_m,
+            max_variants=3, step_m=settings.local_step_m,
             candidate_points=points, passport_dimensions=passport_dimensions,
             checkpoint=lambda: stop_status(elapsed()) is not None,
             progress=local_progress,
@@ -366,76 +379,31 @@ def _search_fixed_unloading(
 def search_candidates(project: ProjectInput, catalog: CatalogBundle, settings: CalculationSettings,
                       *, progress: Callable[[SearchProgress], None] | None = None,
                       cancelled: Callable[[], bool] | None = None) -> SearchOutcome:
-    """Search a fixed legacy project or phase standard-area proposals one crane first."""
-    if project.calculation_input_mode is not CalculationInputMode.STANDARD_AREA:
-        return _search_fixed_unloading(
-            project, catalog, settings, allowed_crane_counts=(1, 2),
-            progress=progress, cancelled=cancelled,
-        )
-
-    proposals = resolve_unloading_sources(project)
-    if not proposals:
-        return SearchOutcome(
-            SearchStatus.NO_FEASIBLE, (), 0, 0.0,
-            (Stage1Issue(
-                "UNLOAD_ZONE_REQUIRED",
-                "No usable unloading-zone proposal is available",
-                "site.unloading_proposals",
-            ),),
-        )
-
+    """Search technical crane placement once, independently from site logistics."""
     started = monotonic()
-    deadline = started + settings.time_limit_s
-    collected: dict[tuple, ScenarioResult] = {}
-    issues: list[Stage1Issue] = []
-    checked = 0
-
-    def run_phase(counts: tuple[int, ...]) -> SearchStatus | None:
-        nonlocal checked
-        for proposal in proposals:
-            if cancelled is not None and cancelled():
-                return SearchStatus.CANCELLED
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                return SearchStatus.TIME_LIMITED
-            materialized = deepcopy(project)
-            materialized.site.unloading_zone = list(proposal.working_polygon)
-            outcome = _search_fixed_unloading(
-                materialized,
-                catalog,
-                replace(settings, time_limit_s=max(remaining, 1e-6)),
-                allowed_crane_counts=counts,
-                progress=progress,
-                cancelled=cancelled,
-            )
-            checked += outcome.checked
-            issues.extend(outcome.issues)
-            for candidate in outcome.candidates:
-                tagged = replace(
-                    candidate,
-                    unloading_proposal_ids=[proposal.id],
-                    operation_source_zone_ids={
-                        operation_id: proposal.id
-                        for operation_id in candidate.operation_assignment_slots
-                    },
-                )
-                linked_key = (_candidate_key(tagged), tuple(tagged.unloading_proposal_ids))
-                collected.setdefault(linked_key, tagged)
-            if outcome.status in {SearchStatus.CANCELLED, SearchStatus.TIME_LIMITED}:
-                return outcome.status
-        return None
-
-    stopped = run_phase((1,))
-    if stopped is None and not collected:
-        stopped = run_phase((2,))
-    elapsed = max(0.0, monotonic() - started)
-    status = stopped or (SearchStatus.COMPLETE if collected else SearchStatus.NO_FEASIBLE)
+    single = _search_fixed_unloading(
+        project, catalog, settings, allowed_crane_counts=(1,),
+        progress=progress, cancelled=cancelled,
+    )
+    if single.candidates or single.status in {SearchStatus.CANCELLED, SearchStatus.TIME_LIMITED}:
+        return single
+    remaining = settings.time_limit_s - (monotonic() - started)
+    if remaining <= 0:
+        return replace(single, status=SearchStatus.TIME_LIMITED)
+    pair = _search_fixed_unloading(
+        project,
+        catalog,
+        replace(settings, time_limit_s=remaining),
+        allowed_crane_counts=(2,),
+        progress=progress,
+        cancelled=cancelled,
+    )
     return SearchOutcome(
-        status,
-        tuple(sorted(collected.values(), key=_candidate_key)),
-        checked,
-        elapsed,
-        tuple(dict.fromkeys(issues)),
+        pair.status,
+        pair.candidates,
+        single.checked + pair.checked,
+        max(0.0, monotonic() - started),
+        tuple(dict.fromkeys((*single.issues, *pair.issues))),
     )
 
 

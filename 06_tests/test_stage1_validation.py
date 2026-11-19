@@ -78,7 +78,6 @@ def test_calibration_requires_source_identity(project, catalog, kind, source):
 @pytest.mark.parametrize("attribute,code", [
     ("boundary", "SITE_BOUNDARY_MISSING"),
     ("building", "BUILDING_CONTOUR_MISSING"),
-    ("unloading_zone", "UNLOAD_ZONE_MISSING"),
 ])
 @pytest.mark.parametrize("points", [[], [(0, 0)], [(0, 0), (1, 1)]])
 def test_geometry_needs_three_points(project, catalog, attribute, code, points):
@@ -250,7 +249,7 @@ def test_all_readiness_issues_are_returned_in_deterministic_order(project, catal
     issues = validate(project, catalog)
     assert {issue.code for issue in issues} == {
         "PLAN_SCALE_MISSING", "SECTION_SCALE_MISSING", "SITE_BOUNDARY_MISSING",
-        "BUILDING_CONTOUR_MISSING", "UNLOAD_ZONE_MISSING", "POINT_HEIGHT_MISSING",
+        "BUILDING_CONTOUR_MISSING", "POINT_HEIGHT_MISSING",
         "LOAD_INDEX_INVALID", "CRANE_SOURCE_UNVERIFIED", "RULE_SOURCE_UNVERIFIED",
     }
     keys = [(issue.object_ref or "", issue.code, issue.message) for issue in issues]

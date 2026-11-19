@@ -150,8 +150,11 @@ def scenario(x: float, *, cranes: int = 1, jib: float = 15, assigned: bool = Tru
 
 def install_batches(monkeypatch, batches):
     calls = []
-    def run(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
-        calls.append((step_m, candidate_points, passport_dimensions))
+    def run(
+        project, configs, *, max_variants, step_m, candidate_points,
+        passport_dimensions, checkpoint, progress, allowed_crane_counts=(1, 2),
+    ):
+        calls.append((step_m, candidate_points, passport_dimensions, allowed_crane_counts))
         return list(batches[len(calls) - 1])
     monkeypatch.setattr(search_module, "_run_optimizer_batch", run)
     monkeypatch.setattr(search_module, "verify_candidate", lambda *args, **kwargs: SimpleNamespace(release_allowed=True))
@@ -161,20 +164,26 @@ def install_batches(monkeypatch, batches):
 def test_search_uses_settings_priority_without_mutating_project(monkeypatch):
     original = project()
     seen = []
-    def run(candidate_project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
+    def run(
+        candidate_project, configs, *, max_variants, step_m, candidate_points,
+        passport_dimensions, checkpoint, progress, allowed_crane_counts=(1, 2),
+    ):
         seen.append(candidate_project.priority)
         return []
     monkeypatch.setattr(search_module, "_run_optimizer_batch", run)
 
     search_candidates(original, bundle(), CalculationSettings(priority="speed"))
 
-    assert seen == ["speed"]
+    assert seen == ["speed", "speed"]
     assert original.priority != "speed"
 
 
 def test_cancel_callback_is_forwarded_into_the_optimizer_batch(monkeypatch):
     observed = []
-    def run(project, configs, *, max_variants, step_m, candidate_points, passport_dimensions, checkpoint, progress):
+    def run(
+        project, configs, *, max_variants, step_m, candidate_points,
+        passport_dimensions, checkpoint, progress, allowed_crane_counts=(1, 2),
+    ):
         observed.append(checkpoint())
         return []
     monkeypatch.setattr(search_module, "_run_optimizer_batch", run)
@@ -192,9 +201,9 @@ def test_settings_defaults_are_the_agreed_reproducible_values():
     assert settings.fixed_assignments == ()
 
 
-def test_search_is_deterministic_runs_one_and_two_crane_and_refines(monkeypatch):
-    global_batch = (scenario(2), scenario(1, cranes=2), scenario(1))
-    local_batch = (scenario(0.75), scenario(1, cranes=2))
+def test_search_is_deterministic_stops_after_verified_one_crane_and_refines(monkeypatch):
+    global_batch = (scenario(2), scenario(1))
+    local_batch = (scenario(0.75),)
     calls = install_batches(monkeypatch, (global_batch, local_batch, global_batch, local_batch))
 
     first = search_candidates(project(), bundle(), CalculationSettings())
@@ -202,8 +211,9 @@ def test_search_is_deterministic_runs_one_and_two_crane_and_refines(monkeypatch)
 
     assert first.status is SearchStatus.COMPLETE
     assert [item.to_dict() for item in first.candidates] == [item.to_dict() for item in second.candidates]
-    assert {len(item.placements) for item in first.candidates} == {1, 2}
+    assert {len(item.placements) for item in first.candidates} == {1}
     assert [call[0] for call in calls] == [1.0, 0.25, 1.0, 0.25]
+    assert [call[3] for call in calls] == [(1,), (1,), (1,), (1,)]
     assert calls[1][1] and all(point[0] % 0.25 == 0 and point[1] % 0.25 == 0 for point in calls[1][1])
 
 
@@ -269,7 +279,7 @@ def test_search_filters_non_passport_jibs_and_unverified_results(monkeypatch):
 
 def test_progress_is_monotonic_and_fixed_assignment_is_honoured(monkeypatch):
     batches = ((scenario(0, cranes=2), scenario(1, cranes=2, assigned=False)), ())
-    install_batches(monkeypatch, batches)
+    install_batches(monkeypatch, ((), *batches))
     progress: list[SearchProgress] = []
 
     result = search_candidates(
@@ -291,7 +301,7 @@ def test_fixed_assignments_bind_two_load_operations_at_one_point_to_different_cr
     p.loads.append(replace(p.loads[0], name="Load 2"))
     p.work_points[0].critical_load_indices = [0, 1]
     candidate = scenario(0, cranes=2)
-    install_batches(monkeypatch, ((candidate,), ()))
+    install_batches(monkeypatch, ((), (candidate,), ()))
     seen = []
     def verify(project, mapped, operations, catalog):
         seen.append(dict(mapped.operation_assignment_slots))
@@ -325,7 +335,7 @@ def test_fixed_load_assignments_recompute_each_cranes_hours_and_capacity_reserve
         Placement("CFG-B", "130 EC-B 6 B", 0, -8, [0], 8, 15, 15,
                   max_free_standing_height_m=44.4, accepted_crane_height_m=44.4),
     ], [], ["joint work"])
-    install_batches(monkeypatch, ((candidate,), ()))
+    install_batches(monkeypatch, ((), (candidate,), ()))
 
     result = search_candidates(
         p, catalog, CalculationSettings(fixed_assignments=((0, 0, 1), (0, 1, 2))),
@@ -419,17 +429,19 @@ def test_search_preserves_structured_rejection_diagnostics(monkeypatch):
 def test_cancel_and_timeout_keep_only_already_verified_candidates(monkeypatch, mode, expected):
     install_batches(monkeypatch, ((scenario(0), scenario(1)), (scenario(0.75),)))
     verification_count = 0
+    clock = [0.0]
     def verify(*args, **kwargs):
         nonlocal verification_count
         verification_count += 1
+        if mode == "timeout" and verification_count == 1:
+            clock[0] = 2.0
         return SimpleNamespace(release_allowed=verification_count == 1)
     monkeypatch.setattr(search_module, "verify_candidate", verify)
     if mode == "cancel":
         checks = iter((False, False, True, True))
         outcome = search_candidates(project(), bundle(), CalculationSettings(), cancelled=lambda: next(checks, True))
     else:
-        times = iter((0.0, 0.0, 2.0, 2.0, 2.0))
-        monkeypatch.setattr(search_module, "monotonic", lambda: next(times, 2.0))
+        monkeypatch.setattr(search_module, "monotonic", lambda: clock[0])
         outcome = search_candidates(project(), bundle(), CalculationSettings(time_limit_s=1.0))
 
     assert outcome.status is expected
@@ -438,7 +450,7 @@ def test_cancel_and_timeout_keep_only_already_verified_candidates(monkeypatch, m
 
 
 def test_no_verified_candidate_has_explicit_no_feasible_status(monkeypatch):
-    install_batches(monkeypatch, ((),))
+    install_batches(monkeypatch, ((), ()))
     result = search_candidates(project(), bundle(), CalculationSettings())
     assert result.status is SearchStatus.NO_FEASIBLE
 

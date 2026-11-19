@@ -115,6 +115,35 @@ def test_verifier_keeps_unknown_and_capacity_height_failures_mandatory(monkeypat
         assert result.checks == (failed,), code
 
 
+def test_pair_collision_is_deferred_only_when_routes_are_missing_but_geometry_is_clear(monkeypatch):
+    from crane_plan import stage1_verification
+
+    monkeypatch.setattr(stage1_verification, "expand_stage1_operations", lambda project: ())
+    missing_routes = VerificationCheck(
+        "SECOND_CRANE_CONFLICT", False,
+        "horizontal=inf; vertical=1; clear", "pair clearance", "", None, "K1/K2", (),
+        review_required=True,
+    )
+    collision = VerificationCheck(
+        "SECOND_CRANE_CONFLICT", False,
+        "horizontal=0; vertical=0; jib K1-jib K2", "pair clearance", "", None, "K1/K2", (),
+    )
+
+    monkeypatch.setattr(
+        stage1_verification, "verify_candidate", lambda *args: _raw_verification(missing_routes)
+    )
+    deferred = verify_stage1_candidate(_project(), _scenario(), _catalog())
+    assert deferred.technical_feasible
+    assert deferred.deferred_codes == ("SECOND_CRANE_CONFLICT",)
+
+    monkeypatch.setattr(
+        stage1_verification, "verify_candidate", lambda *args: _raw_verification(collision)
+    )
+    mandatory = verify_stage1_candidate(_project(), _scenario(), _catalog())
+    assert not mandatory.technical_feasible
+    assert mandatory.deferred_codes == ()
+
+
 def test_stage1_snapshot_and_hash_ignore_logistics_and_documentary_fields():
     base = _project()
     settings = CalculationSettings()

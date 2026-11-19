@@ -12,8 +12,8 @@ from numbers import Real
 
 from .calculation_models import CatalogBundle, Stage1Issue
 from .engine.domain import SourceKind, SourceLocator
-from .geometry import EPS, distance_to_polygon, section_contour_height
-from .models import AreaCoverageRequirement, CalculationInputMode, ProjectInput, UnloadingMode
+from .geometry import section_contour_height
+from .models import AreaCoverageRequirement, CalculationInputMode, ProjectInput
 
 
 def _nonblank(value: object) -> bool:
@@ -64,34 +64,14 @@ def validate_stage1_inputs(project: ProjectInput, catalog: CatalogBundle) -> tup
         ("boundary", "SITE_BOUNDARY_MISSING"),
         ("building", "BUILDING_CONTOUR_MISSING"),
     ]
-    if project.site.unloading_mode is UnloadingMode.MANUAL:
-        geometry_requirements.append(("unloading_zone", "UNLOAD_ZONE_MISSING"))
     for attribute, code in geometry_requirements:
         if len(getattr(project.site, attribute)) < 3:
             issues.append(Stage1Issue(
                 code, "At least three geometry points are required.", f"site.{attribute}",
-                severity=("warning" if code == "UNLOAD_ZONE_MISSING" else "error"),
+                severity="error",
             ))
 
     standard_mode = project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
-    if project.site.unloading_mode is UnloadingMode.AUTOMATIC:
-        enabled_entrances = [item for item in project.site.entrances if item.enabled]
-        if not enabled_entrances:
-            issues.append(Stage1Issue(
-                "SITE_ENTRANCE_MISSING",
-                "Для автоматического размещения зоны разгрузки укажите хотя бы один въезд.",
-                "site.entrances",
-            ))
-        for index, entrance in enumerate(enabled_entrances):
-            if (
-                entrance.boundary_segment_index >= len(project.site.boundary)
-                or distance_to_polygon(entrance.point, project.site.boundary) > EPS
-            ):
-                issues.append(Stage1Issue(
-                    "ENTRANCE_NOT_ON_BOUNDARY",
-                    "Точка въезда должна находиться на границе строительной площадки.",
-                    f"site.entrances[{index}]",
-                ))
     if not standard_mode and not project.work_points:
         issues.append(Stage1Issue(
             "POINT_LOAD_MISSING", "At least one delivery point with an active load is required.",

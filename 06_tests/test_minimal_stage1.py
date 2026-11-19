@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import replace
 
 import pytest
@@ -14,7 +15,7 @@ from crane_plan.models import (
     UnloadingMode,
 )
 from crane_plan.optimizer import optimize
-from crane_plan.stage1_search import expand_stage1_operations, verify_candidate
+from crane_plan.stage1_search import expand_stage1_operations, search_candidates, verify_candidate
 from crane_plan.unloading_zones import generate_unloading_proposals, snap_entrance_to_boundary
 from crane_plan.stage1_validation import build_standard_area_requirement, validate_stage1_inputs
 
@@ -94,7 +95,7 @@ def test_section_contour_mismatch_warns_and_uses_reference_height():
     assert build_standard_area_requirement(project).level_m == pytest.approx(39.8)
 
 
-def test_automatic_unloading_requires_entrance_instead_of_manual_polygon():
+def test_stage1_does_not_require_entrance_or_unloading_polygon():
     project = minimal_project()
     project.site.unloading_zone = []
     project.site.unloading_mode = UnloadingMode.AUTOMATIC
@@ -102,7 +103,34 @@ def test_automatic_unloading_requires_entrance_instead_of_manual_polygon():
     issues = validate_stage1_inputs(project, catalog())
 
     assert "UNLOAD_ZONE_MISSING" not in {item.code for item in issues}
-    assert "SITE_ENTRANCE_MISSING" in {item.code for item in issues}
+    assert "SITE_ENTRANCE_MISSING" not in {item.code for item in issues}
+
+
+def test_standard_area_candidates_are_identical_for_empty_invalid_and_valid_logistics():
+    projects = []
+    empty = minimal_project()
+    empty.site.unloading_zone = []
+    projects.append(empty)
+    invalid = deepcopy(empty)
+    invalid.site.unloading_zone = [(100, 100), (105, 100), (105, 105), (100, 105)]
+    projects.append(invalid)
+    valid = deepcopy(empty)
+    valid.site.unloading_zone = [(1, 1), (5, 1), (5, 5), (1, 5)]
+    projects.append(valid)
+
+    snapshots = []
+    for project in projects:
+        outcome = search_candidates(project, catalog(), CalculationSettings(time_limit_s=5))
+        snapshots.append((
+            outcome.status,
+            [
+                (placement.crane_id, placement.x, placement.y, placement.jib_length_m)
+                for candidate in outcome.candidates
+                for placement in candidate.placements
+            ],
+        ))
+
+    assert snapshots[0] == snapshots[1] == snapshots[2]
 
 
 def test_stage1_warnings_are_carried_without_preventing_search(monkeypatch):
@@ -207,7 +235,7 @@ def test_standard_area_reaches_independent_protocol_without_fake_operations():
     assert verification.release_allowed
 
 
-def test_standard_search_finishes_all_one_crane_proposals_before_pair_phase(monkeypatch):
+def test_standard_search_runs_one_crane_once_then_pair_without_logistics(monkeypatch):
     from crane_plan import stage1_search
 
     project = minimal_project()
@@ -240,12 +268,11 @@ def test_standard_search_finishes_all_one_crane_proposals_before_pair_phase(monk
 
     result = stage1_search.search_candidates(project, catalog(), CalculationSettings())
 
-    assert [item[0] for item in phase_log[:2]] == [(1,), (1,)]
-    assert phase_log[2][0] == (2,)
-    assert result.candidates[0].unloading_proposal_ids
+    assert [item[0] for item in phase_log] == [(1,), (2,)]
+    assert result.candidates[0].unloading_proposal_ids == []
 
 
-def test_equal_crane_placements_keep_distinct_unloading_proposals(monkeypatch):
+def test_equal_crane_placement_is_not_duplicated_by_unloading_proposals(monkeypatch):
     from crane_plan import stage1_search
 
     project = minimal_project()
@@ -268,7 +295,4 @@ def test_equal_crane_placements_keep_distinct_unloading_proposals(monkeypatch):
 
     result = stage1_search.search_candidates(project, catalog(), CalculationSettings())
 
-    assert [item.unloading_proposal_ids for item in result.candidates] == [
-        [generated.id],
-        [f"{generated.id}-ALT"],
-    ]
+    assert [item.unloading_proposal_ids for item in result.candidates] == [[]]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pypdf import PdfReader
+import pytest
 
 from crane_plan.calculation_models import CalculationSettings, CatalogBundle, SearchStatus
 from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint
@@ -59,7 +60,13 @@ def test_real_joint_optimizer_uses_supported_mast_heights_for_jib_levels():
                 for item in pairs]
     assert any(item.release_allowed for item in verified), [item.messages for item in verified]
     accepted = next(item for item, result in zip(pairs, verified) if result.release_allowed)
-    assert sorted(item.jib_level_m for item in accepted.placements) == [27.9, 37.9]
+    levels = sorted(item.jib_level_m for item in accepted.placements)
+    assert levels[1] - levels[0] >= accepted.joint_plan.vertical_separation_m
+    assert all(
+        item.accepted_crane_height_m - item.jib_level_m
+        == pytest.approx(accepted.joint_plan.jib_structural_height_m)
+        for item in accepted.placements
+    )
 
 
 def test_deferred_storage_does_not_destroy_preliminary_two_crane_arrangement():
@@ -85,7 +92,7 @@ def test_deferred_storage_does_not_destroy_preliminary_two_crane_arrangement():
     assert all(not item.routes for item in pairs)
 
 
-def test_real_two_crane_search_verifies_five_operations_and_previews_three_pages(tmp_path):
+def test_real_two_crane_search_verifies_five_operations_and_defers_routes(tmp_path):
     project, catalog = joint_project(), joint_catalog()
     settings = CalculationSettings(grid_step_m=20, local_step_m=20, time_limit_s=30, seed=17)
     run = run_stage1(project, catalog, settings)
@@ -96,7 +103,16 @@ def test_real_two_crane_search_verifies_five_operations_and_previews_three_pages
     selected = run.variants[0]
     checks = run.protocols[selected.candidate_id]
     assert checks and all(item.passed for item in checks)
-    assert len({item.operation_id for item in checks if item.code == "ROUTE_EXACT_CLEAR"}) == 5
+    deferred_routes = {
+        item.operation_id for item in checks
+        if item.code == "STAGE2_LOGISTICS_REQUIRED:PAIR_ROUTE_EVIDENCE_REQUIRED"
+    }
+    assert len(deferred_routes) == 5
+    assert all(
+        item.passed
+        for item in checks
+        if item.code in {"REACH", "CAPACITY_INSUFFICIENT", "HEIGHT"}
+    )
     report = tmp_path / "reports" / "joint.pdf"
     preview_stage1_variant(run, selected.candidate_id, report, project_dir=tmp_path,
                           current_project=project, current_settings=settings)

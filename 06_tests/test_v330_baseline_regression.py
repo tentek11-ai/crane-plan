@@ -89,8 +89,10 @@ def test_stage1_baseline_snapshot_without_postprocessors():
         )
         for variant in run.variants
     ] == [
-        ("VAR-2A85E41B39C65BC1", [("CFG", 18.0, 6.5, 20.0)]),
-        ("VAR-72E1E5CAB5877DA9", [("CFG", 6.0, 11.0, 20.0)]),
+        # 3.3 deliberately removes the legacy unloading-zone tie-breaker;
+        # this is the locked logistics-neutral technical baseline.
+        ("VAR-2B728800947EAFDF", [("CFG", 7.0, 21.0, 20.0)]),
+        ("VAR-B3F5DB2613100133", [("CFG", 27.0, 16.0, 20.0)]),
         ("VAR-E8D6462AE18A4B61", [("CFG", 15.0, 9.0, 15.0)]),
     ]
 
