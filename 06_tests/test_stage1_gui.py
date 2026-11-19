@@ -68,6 +68,99 @@ class Coordinator:
         self.shutdown_calls += 1
 
 
+class BuildWidget:
+    instances = []
+
+    def __init__(self, master=None, *args, **options):
+        self.master = master
+        self.options = dict(options)
+        self.children = []
+        if isinstance(master, BuildWidget):
+            master.children.append(self)
+        type(self).instances.append(self)
+
+    def pack(self, **_options):
+        return None
+
+    def grid(self, **_options):
+        return None
+
+    def bind(self, *_args, **_options):
+        return None
+
+    def configure(self, **options):
+        self.options.update(options)
+
+    def columnconfigure(self, *_args, **_options):
+        return None
+
+    def pack_propagate(self, *_args):
+        return None
+
+    def add_command(self, **_options):
+        return None
+
+
+class BuildButton(BuildWidget):
+    instances = []
+
+
+def test_calculation_tab_builds_every_result_inside_scrollable_body():
+    app = object.__new__(CranePlanApp)
+    tab = object()
+    body = BuildWidget()
+    app.tabs = {"5. Расчёт": tab}
+    app.standard_case_summary = "1800 кг"
+    app.release_variant_var = Var("")
+    requested = []
+    app._scrollable_tab_body = lambda parent: requested.append(parent) or body
+
+    widget_names = (
+        "LabelFrame", "Label", "Button", "Radiobutton", "Entry", "Checkbutton",
+        "Frame", "Progressbar", "Combobox",
+    )
+    patches = [patch(f"crane_plan.app.ttk.{name}", BuildWidget) for name in widget_names]
+    patches.extend((
+        patch("crane_plan.app.tk.StringVar", Var),
+        patch("crane_plan.app.tk.BooleanVar", Var),
+        patch("crane_plan.app.tk.Text", BuildWidget),
+    ))
+    for active_patch in patches:
+        active_patch.start()
+    try:
+        app._build_calculation_tab()
+    finally:
+        for active_patch in reversed(patches):
+            active_patch.stop()
+
+    assert requested == [tab]
+    assert app.stage1_cards_frame.master is body
+    assert app.results.master is body
+
+
+def test_ribbon_uses_half_height_without_losing_commands():
+    app = object.__new__(CranePlanApp)
+    BuildWidget.instances = []
+    BuildButton.instances = []
+    with (
+        patch("crane_plan.app.tk.Frame", BuildWidget),
+        patch("crane_plan.app.tk.Label", BuildWidget),
+        patch("crane_plan.app.tk.Menubutton", BuildWidget),
+        patch("crane_plan.app.tk.Menu", BuildWidget),
+        patch("crane_plan.app.ttk.Button", BuildButton),
+    ):
+        app._build_title_and_ribbon()
+
+    ribbons = [widget for widget in BuildWidget.instances if widget.options.get("height") == 46]
+    assert len(ribbons) == 1
+    button_labels = {str(widget.options.get("text")) for widget in BuildButton.instances}
+    assert {
+        "Открыть", "План PDF", "Разрез PDF", "Стройгенплан", "Разрез", "Грузы",
+        "Граница", "Здание", "Запретная зона", "Рассчитать", "Результаты",
+        "Каталог кранов", "Нормативы", "Предпросмотр", "Сформировать ППРк",
+    } <= button_labels
+
+
 def project() -> ProjectInput:
     return ProjectInput(
         "", "", 2026, "", "", -3.0, 30.0,

@@ -837,19 +837,19 @@ class CranePlanApp(tk.Tk):
             button.pack(side="left", fill="y")
             self.top_menu_buttons[label] = button
 
-        ribbon = tk.Frame(self, bg=UI["ribbon"], height=91, highlightthickness=0)
+        ribbon = tk.Frame(self, bg=UI["ribbon"], height=46, highlightthickness=0)
         ribbon.pack(fill="x")
         ribbon.pack_propagate(False)
 
         def group(title, commands):
-            box = tk.Frame(ribbon, bg=UI["ribbon"], padx=6, pady=5)
+            box = tk.Frame(ribbon, bg=UI["ribbon"], padx=6, pady=2)
             box.pack(side="left", fill="y")
             body = tk.Frame(box, bg=UI["ribbon"])
             body.pack(fill="both", expand=True)
             for text, command in commands:
                 ttk.Button(body, text=text, command=command, style="Ribbon.TButton").pack(side="left", padx=2, fill="y")
             tk.Label(box, text=title, bg=UI["ribbon"], fg=UI["muted"], font=("Segoe UI", 8)).pack(side="bottom")
-            tk.Frame(ribbon, bg=UI["border"], width=1).pack(side="left", fill="y", pady=7)
+            tk.Frame(ribbon, bg=UI["border"], width=1).pack(side="left", fill="y", pady=3)
 
         group("Проект", (("Открыть", self.open_project), ("План PDF", self.choose_plan), ("Разрез PDF", self.choose_section)))
         group("Виды", (("Стройгенплан", lambda: self._show_tab(1)), ("Разрез", lambda: self._show_tab(2)), ("Грузы", lambda: self._show_tab(3))))
@@ -1443,7 +1443,7 @@ class CranePlanApp(tk.Tk):
         ).pack(anchor="w", padx=10, pady=(4, 10))
 
     def _build_calculation_tab(self):
-        frame = self.tabs["5. Расчёт"]
+        frame = self._scrollable_tab_body(self.tabs["5. Расчёт"])
         stage = ttk.LabelFrame(frame, text="ЭТАП 1 — РАСЧЁТ И ВЫБОР РАССТАНОВКИ")
         stage.pack(fill="x", padx=10, pady=(10, 2))
         ttk.Label(
