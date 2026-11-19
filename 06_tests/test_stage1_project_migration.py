@@ -119,7 +119,7 @@ def test_loading_legacy_project_preserves_assignments_and_every_activity_value(
     assert restored.workflow_stage is WorkflowStage.ARRANGEMENT
     saved_path = save_project(tmp_path / "resaved", restored)
     resaved = json.loads(saved_path.read_text(encoding="utf-8"))
-    assert resaved["schema_version"] == 5
+    assert resaved["schema_version"] == 6
     assert [load["active"] for load in resaved["loads"]] == [True, False, True, False, True]
 
 

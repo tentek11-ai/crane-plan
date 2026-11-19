@@ -50,6 +50,56 @@ class ProposalOrigin(str, Enum):
     MANUAL_LEGACY = "MANUAL_LEGACY"
 
 
+class LogisticsZoneKind(str, Enum):
+    UNLOADING = "UNLOADING"
+    STORAGE = "STORAGE"
+
+
+class LogisticsZoneOrigin(str, Enum):
+    GENERATED = "GENERATED"
+    USER_ADJUSTED = "USER_ADJUSTED"
+    MANUAL = "MANUAL"
+    LEGACY = "LEGACY"
+
+
+class LogisticsZoneState(str, Enum):
+    PREVIEW = "PREVIEW"
+    VALID = "VALID"
+    WARNING = "WARNING"
+
+
+@dataclass
+class LogisticsZone:
+    id: str
+    kind: LogisticsZoneKind
+    polygon: list[Point]
+    assigned_crane_slots: tuple[int, ...] = ()
+    stage1_variant_id: str = ""
+    origin: LogisticsZoneOrigin = LogisticsZoneOrigin.MANUAL
+    profile_id: str = ""
+    vehicle_polygon: list[Point] = field(default_factory=list)
+    orientation_deg: float = 0.0
+    state: LogisticsZoneState = LogisticsZoneState.VALID
+    warnings: list[str] = field(default_factory=list)
+    algorithm_version: str = "LOGISTICS-POST-1.0"
+
+    def __post_init__(self) -> None:
+        self.kind = LogisticsZoneKind(self.kind)
+        self.origin = LogisticsZoneOrigin(self.origin)
+        self.state = LogisticsZoneState(self.state)
+        self.polygon = [tuple(point) for point in self.polygon]
+        self.vehicle_polygon = [tuple(point) for point in self.vehicle_polygon]
+        self.assigned_crane_slots = tuple(
+            dict.fromkeys(int(slot) for slot in self.assigned_crane_slots)
+        )
+        if not str(self.id).strip():
+            raise ValueError("Идентификатор логистической зоны не может быть пустым")
+        if any(slot <= 0 for slot in self.assigned_crane_slots):
+            raise ValueError("Номера кранов в назначении зоны должны быть положительными")
+        if not math.isfinite(float(self.orientation_deg)):
+            raise ValueError("Ориентация логистической зоны должна быть конечным числом")
+
+
 class AccessCheckStatus(str, Enum):
     PRELIMINARY = "PRELIMINARY"
     FAILED = "FAILED"
@@ -303,6 +353,7 @@ class SiteInput:
     unloading_mode: UnloadingMode = UnloadingMode.MANUAL
     unloading_proposals: list[UnloadingZoneProposal] = field(default_factory=list)
     unloading_selection: UnloadingZoneSelection = field(default_factory=UnloadingZoneSelection)
+    logistics_zones: list[LogisticsZone] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.unloading_mode = UnloadingMode(self.unloading_mode)
@@ -316,6 +367,13 @@ class SiteInput:
         ]
         if not isinstance(self.unloading_selection, UnloadingZoneSelection):
             self.unloading_selection = UnloadingZoneSelection(**self.unloading_selection)
+        self.logistics_zones = [
+            item if isinstance(item, LogisticsZone) else LogisticsZone(**item)
+            for item in self.logistics_zones
+        ]
+        logistics_ids = [item.id for item in self.logistics_zones]
+        if len(logistics_ids) != len(set(logistics_ids)):
+            raise ValueError("Повторяющийся идентификатор логистической зоны")
         entrance_ids = [item.id for item in self.entrances]
         proposal_ids = [item.id for item in self.unloading_proposals]
         if len(entrance_ids) != len(set(entrance_ids)) or len(proposal_ids) != len(set(proposal_ids)):
@@ -387,7 +445,7 @@ class ProjectInput:
     project_stage: str = "ППРк"
     checked_by: str = ""
     approved_by: str = ""
-    schema_version: int = 5
+    schema_version: int = 6
     restricted_zones_confirmed: bool = False
     loads_verified: bool = False
     route_angle_step_deg: float = 1.0
@@ -641,6 +699,9 @@ class ScenarioResult:
     # Stage 1 logistics evidence used to reproduce the selected arrangement.
     unloading_proposal_ids: list[str] = field(default_factory=list)
     operation_source_zone_ids: dict[str, str] = field(default_factory=dict)
+    # Transient Stage 2 proposals. They do not participate in Stage 1 status,
+    # scoring or the accepted technical fingerprint.
+    suggested_logistics_zones: list[LogisticsZone] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return _plain_value(asdict(self))

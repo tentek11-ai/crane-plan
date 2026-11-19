@@ -43,7 +43,7 @@ class ProjectIOTests(unittest.TestCase):
 
             restored = load_project(path)
 
-        self.assertEqual(restored.schema_version, 5)
+        self.assertEqual(restored.schema_version, 6)
         self.assertEqual(restored.pprk_release.status, ReleaseStatus.PRELIMINARY)
         self.assertEqual(len(restored.pprk_release.approvals), 8)
 
@@ -63,7 +63,7 @@ class ProjectIOTests(unittest.TestCase):
             payload = json.loads(path.read_text(encoding="utf-8"))
             restored = load_project(path)
 
-        self.assertEqual(payload["schema_version"], 5)
+        self.assertEqual(payload["schema_version"], 6)
         self.assertEqual(payload["pprk_release"]["status"], "REVIEW")
         self.assertEqual(restored.pprk_release, project.pprk_release)
 

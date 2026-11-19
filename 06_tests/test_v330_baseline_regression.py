@@ -109,14 +109,14 @@ def test_base_report_page_count_without_optional_stability_sheet(tmp_path):
     assert "stability_analysis" not in project.to_dict()
 
 
-def test_schema5_project_round_trip_before_v330(tmp_path):
+def test_schema6_project_round_trip_preserves_legacy_site_projection(tmp_path):
     source = save_project(tmp_path / "source", _report_project())
     source_payload = json.loads(source.read_text(encoding="utf-8"))
     restored = load_project(source)
     saved = save_project(tmp_path / "round-trip", restored)
     saved_payload = json.loads(saved.read_text(encoding="utf-8"))
 
-    assert source_payload["schema_version"] == 5
-    assert saved_payload["schema_version"] == 5
+    assert source_payload["schema_version"] == 6
+    assert saved_payload["schema_version"] == 6
     assert saved_payload["site"] == source_payload["site"]
     assert "stability_analysis" not in saved_payload

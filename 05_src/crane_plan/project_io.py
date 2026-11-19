@@ -30,6 +30,7 @@ from .models import (
     WorkflowStage,
     WorkPoint,
 )
+from .logistics_zones import canonicalize_legacy_logistics, sync_legacy_logistics
 from .pprk_models import PPRKReleaseConfig
 
 
@@ -114,8 +115,13 @@ def save_project(
 ) -> Path:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    if not project.site.logistics_zones and (
+        project.site.unloading_zone or project.site.storage_zones
+    ):
+        project.site.logistics_zones = canonicalize_legacy_logistics(project.site)
+    sync_legacy_logistics(project.site)
     payload = project.to_dict()
-    payload["schema_version"] = 5
+    payload["schema_version"] = 6
     payload["saved_at"] = datetime.now().isoformat(timespec="seconds")
     payload["scenarios"] = scenarios or []
     payload["selected_scenario_index"] = selected_scenario_index
@@ -160,7 +166,7 @@ def load_project(path: str | Path) -> ProjectInput:
         raise ValueError("project.json превышает допустимый размер 20 МБ")
     data = json.loads(source.read_text(encoding="utf-8"))
     source_schema_version = data.get("schema_version")
-    if source_schema_version not in (None, 1, 2, 3, 4, 5):
+    if source_schema_version not in (None, 1, 2, 3, 4, 5, 6):
         raise ValueError(f"Неподдерживаемая версия проекта: {data.get('schema_version')}")
     for key in ("site", "loads", "work_points"):
         if key not in data:
@@ -205,7 +211,14 @@ def load_project(path: str | Path) -> ProjectInput:
         unloading_mode=site_data.get("unloading_mode", "MANUAL"),
         unloading_proposals=site_data.get("unloading_proposals", []),
         unloading_selection=site_data.get("unloading_selection", {}),
+        logistics_zones=site_data.get("logistics_zones", []),
     )
+    if "logistics_zones" not in site_data:
+        site.logistics_zones = canonicalize_legacy_logistics(site)
+    else:
+        # In schema 6 the canonical list is authoritative, including an
+        # intentionally empty list. Remove any stale compatibility polygons.
+        sync_legacy_logistics(site)
     fields = {key: value for key, value in data.items() if key in ProjectInput.__dataclass_fields__}
     fields["site"] = site
     fields["loads"] = [Load(**item) for item in data["loads"]]
@@ -214,7 +227,7 @@ def load_project(path: str | Path) -> ProjectInput:
         point_fields = dict(item)
         point_fields.setdefault("critical_load_indices", [])
         fields["work_points"].append(WorkPoint(**point_fields))
-    fields["schema_version"] = 5
+    fields["schema_version"] = 6
     if source_schema_version in (None, 1, 2, 3, 4):
         fields["workflow_stage"] = WorkflowStage.ARRANGEMENT
         fields["calculation_input_mode"] = CalculationInputMode.EXPLICIT_OPERATIONS
