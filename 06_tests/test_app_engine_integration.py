@@ -12,7 +12,10 @@ sys.path.insert(0, str(ROOT / "05_src"))
 from crane_plan.app import CranePlanApp  # noqa: E402
 import crane_plan.app as app_module  # noqa: E402
 from crane_plan.engine import IntegrationStatus  # noqa: E402
-from crane_plan.models import Load, Placement, ProjectInput, RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint  # noqa: E402
+from crane_plan.models import (  # noqa: E402
+    Load, LogisticsZone, LogisticsZoneKind, Placement, ProjectInput,
+    RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint,
+)
 from crane_plan.zone_editor import ZoneEditorResult  # noqa: E402
 
 
@@ -69,6 +72,92 @@ class DummyEngineResult:
 
 
 class AppEngineIntegrationTests(unittest.TestCase):
+    def _zone_edit_app(self):
+        class Canvas:
+            def delete(self, *_args): pass
+            def create_polygon(self, *_args, **_kwargs): return 1
+            def create_oval(self, *_args, **_kwargs): return 2
+            def create_rectangle(self, *_args, **_kwargs): return 3
+            def create_text(self, *_args, **_kwargs): return 4
+
+        app = object.__new__(CranePlanApp)
+        zone = LogisticsZone(
+            "ZONE-1", LogisticsZoneKind.UNLOADING,
+            [(10, 30), (24, 30), (24, 36), (10, 36)],
+            assigned_crane_slots=(1,), stage1_variant_id="V1",
+            profile_id="RIGID",
+            vehicle_polygon=[(11, 31.7), (23, 31.7), (23, 34.3), (11, 34.3)],
+        )
+        scenario = ScenarioResult(
+            "PASS", [Placement("C1", "Crane", 5, 25, [], 20, 35, jib_length_m=50)],
+            [], [], routes=[object()], stage1_release_verified=True,
+        )
+        project = ProjectInput(
+            "Object", "City", 2026, "", "", -3, 30,
+            SiteInput(
+                [(0, 0), (60, 0), (60, 50), (0, 50)],
+                [(25, 10), (40, 10), (40, 25), (25, 25)],
+                logistics_zones=[zone],
+            ), [], [],
+        )
+        app.canvas = Canvas()
+        app.logistics_zones = [zone]
+        app.selected_logistics_zone_id = None
+        app._stage1_run = None
+        app.scenarios = [scenario]
+        app.selected_release_index = 0
+        app._zone_drag_handle = None
+        app._zone_drag_start_world = None
+        app._zone_drag_original = None
+        app._zone_drag_preview = None
+        app._zone_drag_validation = None
+        app.origin_px = (0, 0)
+        app.m_per_pixel = 1.0
+        app.image_scale = 1.0
+        app._world_to_canvas = lambda point: point
+        app._canvas_world = lambda point: point
+        app._project = lambda **_kwargs: project
+        app._redraw_loaded_markup = lambda: None
+        app._mark_logistics_changed = lambda: setattr(app, "logistics_changed", True)
+        app.status = FakeBooleanVar("")
+        app.unloading_points = []
+        app.storage_zones = []
+        return app, zone
+
+    def test_zone_center_drag_and_corner_resize_save_without_resetting_stage1(self):
+        app, zone = self._zone_edit_app()
+        self.assertTrue(app._zone_edit_press((17, 33)))
+        self.assertTrue(app._zone_edit_drag((20, 35)))
+        self.assertTrue(app._zone_edit_release())
+        self.assertEqual(zone.polygon[0], (13.0, 32.0))
+        self.assertTrue(app.logistics_changed)
+        self.assertEqual(app.scenarios[0].status, "PASS")
+
+        self.assertTrue(app._zone_edit_press((27, 38)))
+        app._zone_drag_handle = 2
+        self.assertTrue(app._zone_edit_drag((33, 42)))
+        self.assertTrue(app._zone_edit_release())
+        self.assertEqual(zone.polygon[2], (33.0, 42.0))
+
+    def test_hard_invalid_zone_drag_reverts_and_escape_cancels_preview(self):
+        app, zone = self._zone_edit_app()
+        original = list(zone.polygon)
+        app._zone_edit_press((17, 33))
+        app._zone_edit_drag((-20, 33))
+        self.assertFalse(app._zone_edit_release())
+        self.assertEqual(zone.polygon, original)
+
+        app._zone_edit_press((17, 33))
+        app._zone_edit_drag((20, 35))
+        app._cancel_zone_edit()
+        self.assertEqual(zone.polygon, original)
+
+    def test_overlapping_zone_hit_test_prefers_topmost_then_stable_identity(self):
+        app, first = self._zone_edit_app()
+        second = replace(first, id="ZONE-2")
+        app.logistics_zones = [first, second]
+        self.assertEqual(app._hit_test_logistics_zone((17, 33)), "ZONE-2")
+
     def test_entrance_click_snaps_to_boundary_and_generates_numbered_proposals(self):
         app = object.__new__(CranePlanApp)
         app.site_points = [(0, 0), (60, 0), (60, 50), (0, 50)]

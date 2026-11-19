@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from .models import Point, SOZRPlan
+from .logistics_zones import zone_assignment_label
+from .models import LogisticsZone, Point, SOZRPlan
+from .zone_editing import editing_frame
 
 
 @dataclass(frozen=True)
@@ -107,3 +109,68 @@ def draw_sozr_canvas(canvas, primitives: list[CanvasPrimitive], tag: str = "sozr
             else:
                 xs=item.coords[0::2]; ys=item.coords[1::2]; x=sum(xs)/len(xs); y=sum(ys)/len(ys)
             canvas.create_text(x,y,text=item.label,fill=item.color,anchor="nw",tags=tags)
+
+
+def build_logistics_zone_canvas_primitives(
+    zone: LogisticsZone,
+    transform: Callable[[Point], Point],
+    *,
+    preview: bool = False,
+    selected: bool = False,
+) -> list[CanvasPrimitive]:
+    """Create plan-zone graphics with fixed-pixel selection handles."""
+    color = "#56d6ff" if preview else ("#ffb74d" if zone.warnings else "#65d46e")
+    label = f"{'предложение ' if preview else ''}{zone.id}"
+    assignment = zone_assignment_label(zone)
+    if assignment:
+        label += f" · {assignment}"
+    result = [CanvasPrimitive(
+        "polygon", "logistics_preview" if preview else "logistics_zone",
+        _flat(tuple(zone.polygon), transform), color, 2,
+        dash=(6, 4) if preview else (), label=label,
+    )]
+    if not selected or preview:
+        return result
+    frame = editing_frame(zone)
+    center = transform(frame.center)
+    result.append(CanvasPrimitive(
+        "center_handle", "logistics_handle",
+        (center[0] - 5, center[1] - 5, center[0] + 5, center[1] + 5),
+        "#ffffff", 2, fill="#263238",
+    ))
+    for corner in frame.corners:
+        x, y = transform(corner)
+        result.append(CanvasPrimitive(
+            "corner_handle", "logistics_handle",
+            (x - 5, y - 5, x + 5, y + 5),
+            "#ffffff", 2, fill="#263238",
+        ))
+    return result
+
+
+def draw_logistics_zone_canvas(canvas, primitives: list[CanvasPrimitive], tag: str) -> None:
+    canvas.delete(tag)
+    for item in primitives:
+        tags = ("logistics", tag, f"logistics_{item.layer}")
+        if item.kind == "polygon":
+            canvas.create_polygon(
+                *item.coords, outline=item.color, fill="", width=item.width,
+                dash=item.dash, tags=tags,
+            )
+        elif item.kind == "center_handle":
+            canvas.create_oval(
+                *item.coords, outline=item.color, fill=item.fill,
+                width=item.width, tags=tags,
+            )
+        elif item.kind == "corner_handle":
+            canvas.create_rectangle(
+                *item.coords, outline=item.color, fill=item.fill,
+                width=item.width, tags=tags,
+            )
+        if item.label:
+            xs = item.coords[0::2]
+            ys = item.coords[1::2]
+            canvas.create_text(
+                sum(xs) / len(xs), sum(ys) / len(ys), text=item.label,
+                fill=item.color, anchor="center", tags=tags,
+            )

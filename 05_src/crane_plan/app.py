@@ -21,7 +21,7 @@ from uuid import uuid4
 from PIL import ImageTk
 
 from .catalog import load_catalog
-from .geometry import point_in_polygon, polygon_inside_polygon, section_contour_height, validate_polygon
+from .geometry import distance, distance_point_to_segment, point_in_polygon, polygon_inside_polygon, section_contour_height, validate_polygon
 from .engine import (
     IntegrationStatus,
     ScenarioVerificationV21,
@@ -36,6 +36,8 @@ from .models import (
     CalculationInputMode,
     CraneConfiguration,
     Load,
+    LogisticsZoneOrigin,
+    LogisticsZoneState,
     ProjectInput,
     RestrictedZone,
     RestrictedZoneKind,
@@ -73,7 +75,12 @@ from .pprk_release_workflow import (
 from .report import generate_report
 from .restricted_zones import validate_zone
 from .runtime_paths import writable_temp_root
-from .sozr_canvas import build_sozr_canvas_primitives, draw_sozr_canvas
+from .sozr_canvas import (
+    build_logistics_zone_canvas_primitives,
+    build_sozr_canvas_primitives,
+    draw_logistics_zone_canvas,
+    draw_sozr_canvas,
+)
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
 from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
 from .calculation_models import CatalogBundle, CalculationSettings, SearchProgress
@@ -89,6 +96,7 @@ from .stage1_workflow import (
     stage2_gate,
 )
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
+from .zone_editing import editing_frame, resize_zone_from_corner, translate_polygon, validate_zone_edit
 
 
 APP_VERSION = "3.2.14"
@@ -303,6 +311,12 @@ class CranePlanApp(tk.Tk):
         self.current_storage_points: list[tuple[float, float]] = []
         self.storage_zones: list[list[tuple[float, float]]] = []
         self.logistics_zones = []
+        self.selected_logistics_zone_id: str | None = None
+        self._zone_drag_handle: str | int | None = None
+        self._zone_drag_start_world = None
+        self._zone_drag_original = None
+        self._zone_drag_preview = None
+        self._zone_drag_validation = None
         self.contour_pixels: dict[str, list[tuple[float, float]]] = {"site": [], "building": [], "restricted": [], "unloading": [], "storage": []}
         self.closed_contours: set[str] = set()
         self.work_points: list[WorkPoint] = []
@@ -1336,6 +1350,7 @@ class CranePlanApp(tk.Tk):
         ttk.Button(zones, text="Ручная зона разгрузки", command=lambda: self.set_mode("unloading")).pack(side="left", padx=3)
         ttk.Button(zones, text="Выбрать / изменить предложенную", command=self._edit_selected_unloading_dialog).pack(side="left", padx=3)
         ttk.Button(zones, text="Зона складирования (необязательно)", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
+        ttk.Button(zones, text="Переместить / изменить зоны", command=lambda: self.set_mode("zone_edit")).pack(side="left", padx=3)
         self.no_restricted_confirmed=tk.BooleanVar(value=False)
         ttk.Checkbutton(zones,text="Запретных зон нет (проверено)",variable=self.no_restricted_confirmed).pack(side="left",padx=8)
         ttk.Label(zones, text="Точка подачи — место на здании, куда кран должен доставить груз. Для зон укажите вершины и замкните контур.").pack(side="left", padx=10)
@@ -1361,6 +1376,7 @@ class CranePlanApp(tk.Tk):
         self.canvas.bind("<MouseWheel>", self._on_plan_wheel)
         self.canvas.bind("<ButtonPress-2>", lambda e:self.canvas.scan_mark(e.x,e.y))
         self.canvas.bind("<B2-Motion>", lambda e:self.canvas.scan_dragto(e.x,e.y,gain=1))
+        self.bind("<Escape>", self._cancel_zone_edit)
 
     def _build_section_tab(self):
         frame = self.tabs["3. Разрез"]
@@ -1988,6 +2004,7 @@ class CranePlanApp(tk.Tk):
         return px*self.image_scale,py*self.image_scale
 
     def _redraw_loaded_markup(self):
+        self.canvas.delete("logistics")
         for px,py in self.calibration_points:
             x,y=px*self.image_scale,py*self.image_scale
             self.canvas.create_oval(x-4,y-4,x+4,y+4,fill="#ff8800",tags="markup")
@@ -1999,7 +2016,8 @@ class CranePlanApp(tk.Tk):
             self.canvas.create_polygon(*coords,outline=color,fill="",width=2,tags=("markup",tag)); return pixels
         self.contour_pixels["site"]=draw_polygon(self.site_points,DRAW_COLORS["site"],"draw_site") or []
         self.contour_pixels["building"]=draw_polygon(self.building_points,DRAW_COLORS["building"],"draw_building") or []
-        self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
+        if not self.__dict__.get("logistics_zones"):
+            self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
         for index, entrance in enumerate(self.__dict__.get("site_entrances", ()), 1):
             x, y = self._world_to_canvas(entrance.point)
             self.canvas.create_oval(
@@ -2022,7 +2040,13 @@ class CranePlanApp(tk.Tk):
             if selected.access_corridor:
                 draw_polygon(selected.access_corridor, DRAW_COLORS["entrance"], "draw_access")
         for i,zone in enumerate(self.restricted_zones): self._draw_restricted_zone(zone,i)
-        for i,zone in enumerate(self.storage_zones): draw_polygon(zone,DRAW_COLORS["storage"],f"draw_storage_{i}")
+        if not self.__dict__.get("logistics_zones"):
+            for i,zone in enumerate(self.storage_zones): draw_polygon(zone,DRAW_COLORS["storage"],f"draw_storage_{i}")
+        for zone, preview in self._visible_logistics_zones():
+            self._draw_logistics_zone(
+                zone, preview=preview,
+                selected=(not preview and zone.id == self.__dict__.get("selected_logistics_zone_id")),
+            )
         for i,wp in enumerate(self.work_points,1):
             x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
         self._draw_selected_sozr()
@@ -2030,9 +2054,13 @@ class CranePlanApp(tk.Tk):
 
     def _on_release_variant_selected(self,_event=None) -> None:
         if self._selected_stage1_variant_id() is not None:
+            if "canvas" in self.__dict__ and self.origin_px and self.m_per_pixel:
+                self._redraw_loaded_markup()
             return
         self._selected_release_index()
         self._draw_selected_sozr()
+        if "canvas" in self.__dict__ and self.origin_px and self.m_per_pixel:
+            self._redraw_loaded_markup()
 
     def _draw_selected_sozr(self) -> None:
         if "canvas" not in self.__dict__:
@@ -2069,6 +2097,208 @@ class CranePlanApp(tk.Tk):
         label=zone.name
         label+=f"\nH={zone.height_m:g} м"
         self.canvas.create_text(cx,cy,text=label,fill=color,justify="center",tags=("markup",tag))
+
+    def _visible_logistics_zones(self):
+        accepted = list(self.__dict__.get("logistics_zones", ()))
+        result = [(zone, False) for zone in accepted]
+        accepted_variants = {zone.stage1_variant_id for zone in accepted}
+        run = self.__dict__.get("_stage1_run")
+        selected_id = self._selected_stage1_variant_id() if run is not None else None
+        if run is not None and selected_id not in accepted_variants:
+            selected = next(
+                (item for item in run.variants if item.candidate_id == selected_id), None,
+            )
+            if selected is not None:
+                result.extend(
+                    (zone, True)
+                    for zone in selected.candidate.suggested_logistics_zones
+                )
+        return result
+
+    def _draw_logistics_zone(self, zone, *, preview, selected):
+        if not zone.polygon or not self.origin_px or not self.m_per_pixel:
+            return
+        primitives = build_logistics_zone_canvas_primitives(
+            zone, self._world_to_canvas, preview=preview, selected=selected,
+        )
+        draw_logistics_zone_canvas(
+            self.canvas, primitives,
+            f"logistics_{'preview' if preview else 'accepted'}_{zone.id}",
+        )
+
+    def _hit_test_logistics_zone(self, canvas_point):
+        candidates = []
+        for index, (zone, _preview) in enumerate(self._visible_logistics_zones()):
+            pixels = [self._world_to_canvas(point) for point in zone.polygon]
+            if len(pixels) < 3:
+                continue
+            boundary_distance = min(
+                distance_point_to_segment(
+                    canvas_point, pixels[edge], pixels[(edge + 1) % len(pixels)],
+                )
+                for edge in range(len(pixels))
+            )
+            if point_in_polygon(canvas_point, pixels) or boundary_distance <= 8.0:
+                candidates.append((boundary_distance, -index, zone.id))
+        return min(candidates)[2] if candidates else None
+
+    def _zone_edit_scenario(self):
+        run = self.__dict__.get("_stage1_run")
+        selected_id = self._selected_stage1_variant_id() if run is not None else None
+        if run is not None:
+            selected = next(
+                (item for item in run.variants if item.candidate_id == selected_id), None,
+            )
+            if selected is not None:
+                return selected.candidate
+        scenarios = self.__dict__.get("scenarios", ())
+        index = self.__dict__.get("selected_release_index")
+        if index is not None and 0 <= index < len(scenarios):
+            return scenarios[index]
+        return scenarios[0] if scenarios else None
+
+    def _canvas_world(self, canvas_point):
+        point_px = (
+            canvas_point[0] / self.image_scale,
+            canvas_point[1] / self.image_scale,
+        )
+        return pixel_to_world(point_px, self.origin_px, self.m_per_pixel)
+
+    def _zone_edit_press(self, canvas_point):
+        identity = self._hit_test_logistics_zone(canvas_point)
+        accepted = {
+            zone.id: zone for zone in self.__dict__.get("logistics_zones", ())
+        }
+        if identity not in accepted:
+            self.selected_logistics_zone_id = None
+            self._cancel_zone_edit()
+            return False
+        self.selected_logistics_zone_id = identity
+        zone = accepted[identity]
+        frame = editing_frame(zone)
+        handles = [self._world_to_canvas(point) for point in frame.corners]
+        center = self._world_to_canvas(frame.center)
+        if distance(center, canvas_point) <= 8.0:
+            self._zone_drag_handle = "center"
+        else:
+            corner = next(
+                (index for index, point in enumerate(handles)
+                 if distance(point, canvas_point) <= 8.0),
+                None,
+            )
+            self._zone_drag_handle = corner if corner is not None else "center"
+        self._zone_drag_start_world = self._canvas_world(canvas_point)
+        self._zone_drag_original = list(zone.polygon)
+        self._zone_drag_preview = list(zone.polygon)
+        self._zone_drag_validation = None
+        self.canvas.delete("zone_edit_preview")
+        self._redraw_loaded_markup()
+        return True
+
+    def _zone_edit_drag(self, canvas_point):
+        if self._zone_drag_handle is None or self._zone_drag_original is None:
+            return False
+        zone = next(
+            (item for item in self.logistics_zones
+             if item.id == self.selected_logistics_zone_id),
+            None,
+        )
+        scenario = self._zone_edit_scenario()
+        if zone is None or scenario is None:
+            return False
+        target = self._canvas_world(canvas_point)
+        if self._zone_drag_handle == "center":
+            start = self._zone_drag_start_world
+            polygon = translate_polygon(
+                self._zone_drag_original,
+                (target[0] - start[0], target[1] - start[1]),
+            )
+        else:
+            original = replace(zone, polygon=list(self._zone_drag_original))
+            try:
+                polygon = resize_zone_from_corner(
+                    original, int(self._zone_drag_handle), target,
+                )
+            except ValueError:
+                return False
+        validation = validate_zone_edit(
+            self._project(require_geometry=False), zone, polygon, scenario,
+        )
+        self._zone_drag_preview = polygon
+        self._zone_drag_validation = validation
+        preview = replace(zone, polygon=polygon)
+        primitives = build_logistics_zone_canvas_primitives(
+            preview, self._world_to_canvas, selected=True,
+        )
+        if validation.hard_errors:
+            primitives = [replace(item, color="#ef5350") for item in primitives]
+        elif validation.warnings:
+            primitives = [replace(item, color="#ffb74d") for item in primitives]
+        draw_logistics_zone_canvas(self.canvas, primitives, "zone_edit_preview")
+        return True
+
+    def _sync_logistics_legacy_state(self):
+        unloading = next(
+            (zone for zone in self.logistics_zones if zone.kind.value == "UNLOADING"),
+            None,
+        )
+        self.unloading_points = list(unloading.polygon) if unloading is not None else []
+        self.storage_zones = [
+            list(zone.polygon) for zone in self.logistics_zones
+            if zone.kind.value == "STORAGE"
+        ]
+
+    def _zone_edit_release(self):
+        if self._zone_drag_handle is None:
+            return False
+        zone = next(
+            (item for item in self.logistics_zones
+             if item.id == self.selected_logistics_zone_id),
+            None,
+        )
+        validation = self._zone_drag_validation
+        polygon = self._zone_drag_preview
+        if zone is None or validation is None or polygon is None:
+            self._cancel_zone_edit()
+            return False
+        if validation.hard_errors:
+            self.status.set("Зона не изменена: недопустимое положение или размер.")
+            self._cancel_zone_edit()
+            self._redraw_loaded_markup()
+            return False
+        old_center = editing_frame(zone).center
+        new_center = editing_frame(replace(zone, polygon=polygon)).center
+        zone.polygon = list(polygon)
+        if zone.vehicle_polygon:
+            zone.vehicle_polygon = translate_polygon(
+                zone.vehicle_polygon,
+                (new_center[0] - old_center[0], new_center[1] - old_center[1]),
+            )
+        zone.origin = LogisticsZoneOrigin.USER_ADJUSTED
+        zone.warnings = list(validation.warnings)
+        zone.state = (
+            LogisticsZoneState.WARNING if validation.warnings
+            else LogisticsZoneState.VALID
+        )
+        self._sync_logistics_legacy_state()
+        self._mark_logistics_changed()
+        self.status.set(
+            "Зона изменена с предупреждением." if validation.warnings
+            else "Положение и размер зоны сохранены."
+        )
+        self._cancel_zone_edit()
+        self._redraw_loaded_markup()
+        return True
+
+    def _cancel_zone_edit(self, _event=None):
+        if "canvas" in self.__dict__:
+            self.canvas.delete("zone_edit_preview")
+        self._zone_drag_handle = None
+        self._zone_drag_start_world = None
+        self._zone_drag_original = None
+        self._zone_drag_preview = None
+        self._zone_drag_validation = None
+        return "break"
 
     def _refresh_zone_table(self) -> None:
         if not hasattr(self,"zone_tree"):
@@ -2260,6 +2490,7 @@ class CranePlanApp(tk.Tk):
         self.calibration_points.clear(); self.m_per_pixel=None; self.origin_px=None
         self.site_points.clear(); self.building_points.clear(); self.current_zone_points.clear(); self.restricted_zones.clear(); self.work_points.clear()
         self.unloading_points.clear(); self.current_storage_points.clear(); self.storage_zones.clear()
+        self.logistics_zones.clear(); self.selected_logistics_zone_id=None; self._cancel_zone_edit()
         self.site_entrances.clear(); self.unloading_proposals.clear(); self.selected_unloading_proposal_id=None
         self.unloading_mode=UnloadingMode.AUTOMATIC
         self.contour_pixels={"site":[],"building":[],"restricted":[],"unloading":[],"storage":[]}; self.closed_contours.clear(); self.scenarios=[]
@@ -2329,16 +2560,22 @@ class CranePlanApp(tk.Tk):
             self.plan_crop_box=new_box
 
     def _on_plan_press(self,event):
-        if self.plan_crop_active: self._crop_press(self.canvas,event)
+        if self.mode == "zone_edit" and not self.plan_crop_active:
+            self._zone_edit_press((self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)))
+        elif self.plan_crop_active: self._crop_press(self.canvas,event)
         else:
             self.on_canvas_click(event)
             self._mark_calculation_changed()
 
     def _on_plan_drag(self,event):
-        if self.plan_crop_active: self._crop_drag(self.canvas,event)
+        if self.mode == "zone_edit" and not self.plan_crop_active:
+            self._zone_edit_drag((self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)))
+        elif self.plan_crop_active: self._crop_drag(self.canvas,event)
 
     def _on_plan_release(self,event):
-        if self.plan_crop_active:
+        if self.mode == "zone_edit" and not self.plan_crop_active:
+            self._zone_edit_release()
+        elif self.plan_crop_active:
             self._finish_crop(event)
             self._mark_calculation_changed()
 
@@ -2456,8 +2693,16 @@ class CranePlanApp(tk.Tk):
         if mode != "calibration" and self.m_per_pixel is None:
             messagebox.showwarning("Сначала масштаб", "Сначала выберите две точки масштаба.")
             return
+        if self.mode == "zone_edit" and mode != "zone_edit":
+            self._cancel_zone_edit()
+        if mode == "zone_edit" and not self.__dict__.get("logistics_zones"):
+            messagebox.showinfo(
+                "Нет закреплённых зон",
+                "Сначала примите рассчитанный вариант или создайте зоны вручную.",
+            )
+            return
         self.mode = mode
-        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "entrance":"точка въезда", "restricted":"запретная зона", "workpoint":"точки подачи особых грузов", "unloading":"ручная зона разгрузки", "storage":"зона складирования"}
+        names = {"calibration":"масштаб", "site":"граница площадки", "building":"контур здания", "entrance":"точка въезда", "restricted":"запретная зона", "workpoint":"точки подачи особых грузов", "unloading":"ручная зона разгрузки", "storage":"зона складирования", "zone_edit":"перемещение и изменение размеров зон"}
         instruction = " Щёлкайте вершины по порядку: линии строятся автоматически, затем нажмите «Замкнуть контур»." if mode in self.contour_pixels else " Щёлкните требуемые точки."
         self.status.set(f"Режим: {names[mode]}.{instruction}")
         self._update_properties()
@@ -3186,6 +3431,15 @@ class CranePlanApp(tk.Tk):
         self._invalidate_release()
         if "recalculation" in self.__dict__:
             self.recalculation.mark_changed()
+        if "stage2_gate_var" in self.__dict__:
+            self.after_idle(self._refresh_stage2_gate)
+
+    def _mark_logistics_changed(self) -> None:
+        """Invalidate only Stage 2 publication; the accepted crane calculation stays current."""
+        self._invalidate_release()
+        self.report_page_order = None
+        if "report_excluded_pages" in self.__dict__:
+            self.report_excluded_pages.clear()
         if "stage2_gate_var" in self.__dict__:
             self.after_idle(self._refresh_stage2_gate)
 

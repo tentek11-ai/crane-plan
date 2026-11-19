@@ -7,6 +7,8 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.models import (  # noqa: E402
+    LogisticsZone,
+    LogisticsZoneKind,
     LiftRoute,
     RouteAlternative,
     RouteWaypoint,
@@ -15,7 +17,11 @@ from crane_plan.models import (  # noqa: E402
     SOZRPoint,
     SOZRRestrictionClass,
 )
-from crane_plan.sozr_canvas import SOZRCanvasStyle, build_sozr_canvas_primitives  # noqa: E402
+from crane_plan.sozr_canvas import (  # noqa: E402
+    SOZRCanvasStyle,
+    build_logistics_zone_canvas_primitives,
+    build_sozr_canvas_primitives,
+)
 
 
 def plan(crane_id="K1", x=10.0, y=20.0):
@@ -44,6 +50,28 @@ def plan(crane_id="K1", x=10.0, y=20.0):
 
 
 class SOZRCanvasPrimitiveTests(unittest.TestCase):
+    def test_logistics_preview_label_and_selected_handles_have_fixed_pixel_size(self):
+        zone = LogisticsZone(
+            "ZONE-1", LogisticsZoneKind.UNLOADING,
+            [(10, 20), (24, 20), (24, 26), (10, 26)],
+            assigned_crane_slots=(1, 2),
+        )
+        preview = build_logistics_zone_canvas_primitives(
+            zone, lambda point: (point[0] * 2, point[1] * 2), preview=True,
+        )
+        self.assertIn("предложение", preview[0].label)
+        self.assertIn("К1/К2", preview[0].label)
+        self.assertTrue(preview[0].dash)
+
+        selected = build_logistics_zone_canvas_primitives(
+            zone, lambda point: (point[0] * 7, point[1] * 7), selected=True,
+        )
+        self.assertEqual([item.kind for item in selected].count("center_handle"), 1)
+        self.assertEqual([item.kind for item in selected].count("corner_handle"), 4)
+        for handle in selected[1:]:
+            self.assertEqual(handle.coords[2] - handle.coords[0], 10)
+            self.assertEqual(handle.coords[3] - handle.coords[1], 10)
+
     def test_snapshot_contains_base_circle_cutouts_route_points_and_labels(self):
         style = SOZRCanvasStyle()
         primitives = build_sozr_canvas_primitives(plan(), lambda p: (p[0] * 2, p[1] * 3), style)
