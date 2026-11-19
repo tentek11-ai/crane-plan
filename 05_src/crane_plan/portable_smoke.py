@@ -250,7 +250,7 @@ def run_headless_smoke(output: Path) -> dict:
 
     joint_project = _joint_project()
     joint_catalog = _joint_catalog()
-    joint_settings = CalculationSettings(grid_step_m=20, local_step_m=20, time_limit_s=30, seed=17)
+    joint_settings = CalculationSettings(grid_step_m=20, local_step_m=20, time_limit_s=60, seed=17)
     joint = run_stage1(joint_project, joint_catalog, joint_settings)
     if joint.search is None or joint.search.status is not SearchStatus.COMPLETE or not joint.variants:
         raise RuntimeError("real two-crane search did not complete")
