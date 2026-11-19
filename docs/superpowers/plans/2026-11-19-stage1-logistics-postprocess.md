@@ -1,5 +1,7 @@
 # Post-calculation Logistics Zones Implementation Plan
 
+> **SUPERSEDED:** This plan is replaced by `docs/superpowers/plans/2026-11-19-craneplan-3-3-integrated-postanalysis.md`. Do not execute it independently.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Подбирать один или два крана независимо от въезда и логистических зон, затем предлагать, закреплять и редактировать мышью зоны разгрузки и складирования без автоматического пересчёта принятой расстановки.
