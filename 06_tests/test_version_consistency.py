@@ -7,6 +7,7 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from crane_plan.app import APP_TITLE  # noqa: E402
+from crane_plan import __version__  # noqa: E402
 from crane_plan.engine.service import ENGINE_VERSION  # noqa: E402
 
 
@@ -14,7 +15,8 @@ class VersionConsistencyTests(unittest.TestCase):
     def test_release_and_engine_versions_match_the_calculation_change(self):
         release_version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
-        self.assertEqual(release_version, "3.2.14")
+        self.assertEqual(release_version, "3.3.0")
+        self.assertEqual(__version__, release_version)
         self.assertEqual(ENGINE_VERSION, "3.2.7")
         self.assertIn(release_version, APP_TITLE)
 

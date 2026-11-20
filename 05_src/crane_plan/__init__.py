@@ -1,5 +1,7 @@
 """Расчётное ядро Crane Plan."""
 
+__version__ = "3.3.0"
+
 from .normative import (
     NormativeInputError,
     danger_zone_offset_from_outer_edge,
@@ -9,6 +11,7 @@ from .normative import (
 )
 
 __all__ = [
+    "__version__",
     "NormativeInputError",
     "danger_zone_offset_from_outer_edge",
     "fall_distance",
