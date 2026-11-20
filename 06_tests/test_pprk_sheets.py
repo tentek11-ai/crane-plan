@@ -17,6 +17,10 @@ from crane_plan.models import (  # noqa: E402
     JointCranePlan,
     LiftRoute,
     Load,
+    LogisticsZone,
+    LogisticsZoneKind,
+    LogisticsZoneOrigin,
+    LogisticsZoneState,
     Placement,
     ProjectInput,
     ScenarioResult,
@@ -68,6 +72,23 @@ def _project():
         floors=12,
     )
     return project
+
+
+def test_calculated_plan_bounds_use_canonical_accepted_logistics_zones():
+    from crane_plan.pprk_sheets import calculated_plan_world_bounds
+
+    project = _project()
+    project.site.unloading_zone = []
+    project.site.storage_zones = []
+    project.site.logistics_zones = [LogisticsZone(
+        "STORE-K1", LogisticsZoneKind.STORAGE,
+        [(80, 10), (90, 10), (90, 20), (80, 20)], (1,), "variant-one",
+        LogisticsZoneOrigin.USER_ADJUSTED, "STORAGE", state=LogisticsZoneState.VALID,
+    )]
+
+    bounds = calculated_plan_world_bounds(project, _scenario())
+
+    assert bounds[2] >= 92.0
 
 
 def _sozr(crane_id, x):

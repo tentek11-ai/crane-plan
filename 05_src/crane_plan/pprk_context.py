@@ -15,7 +15,7 @@ from typing import Any, Mapping
 
 from .engine.integration import ScenarioVerificationV21
 from .engine.protocol import canonical_json, sha256_hex
-from .models import ProjectInput, ScenarioResult
+from .models import LogisticsZoneKind, LogisticsZoneState, ProjectInput, ScenarioResult
 from .pprk_models import CompletenessIssue, meaningful_evidence_text
 
 
@@ -145,12 +145,31 @@ def build_pprk_context(
     project: ProjectInput,
     scenario: ScenarioResult,
     verification: ScenarioVerificationV21,
+    *,
+    stability_result=None,
 ) -> PPRKContext:
     """Build the reporting boundary without recomputing engineering decisions."""
 
     protocol = verification.protocol
     algorithm_version = str(getattr(protocol, "algorithm_version", "") or "UNAVAILABLE")
     verified_result = bool(verification.release_allowed and protocol is not None)
+    accepted_logistics = tuple(
+        zone for zone in project.site.logistics_zones
+        if zone.state is LogisticsZoneState.VALID
+    )
+    accepted_unloading = tuple(
+        zone for zone in accepted_logistics if zone.kind is LogisticsZoneKind.UNLOADING
+    )
+    accepted_storage = tuple(
+        zone for zone in accepted_logistics if zone.kind is LogisticsZoneKind.STORAGE
+    )
+    report_unloading_zone = (
+        tuple(accepted_unloading[0].polygon)
+        if accepted_unloading else tuple(project.site.unloading_zone)
+    )
+    report_storage_count = (
+        len(accepted_storage) if accepted_logistics else len(project.site.storage_zones)
+    )
     traces: list[PPRKValueTrace] = []
     issues: list[CompletenessIssue] = []
 
@@ -191,7 +210,7 @@ def build_pprk_context(
     building_height_m = project.parapet_m - project.pit_bottom_m
     add("project.building_height_m", building_height_m, "m", "ProjectInput.pit_bottom_m + ProjectInput.parapet_m", "parapet elevation - pit-bottom elevation", "PROJECT-SCHEMA-4", verified=True)
     add("project.floors", project.floors, "count", "ProjectInput.floors", "User-entered floor count", "PROJECT-SCHEMA-4", verified=True)
-    add("site.storage_zone_count", len(project.site.storage_zones), "count", "ProjectInput.site.storage_zones", "Count of user-drawn storage polygons", "PROJECT-SCHEMA-4", verified=True)
+    add("site.storage_zone_count", report_storage_count, "count", "ProjectInput.site.logistics_zones", "Count of accepted storage polygons", "PROJECT-SCHEMA-6", verified=True)
 
     operation_ids_by_load: dict[int, list[str]] = {}
     protocol_project = getattr(protocol, "project", None)
@@ -569,9 +588,9 @@ def build_pprk_context(
     tie_levels = tuple(level for placement in scenario.placements for level in placement.tie_in_levels_m)
     tower_sections = tuple(count for placement in scenario.placements for count in placement.tie_in_stage_sections)
     sozr_labels = tuple(point.label for placement in scenario.placements if placement.sozr_plan for point in placement.sozr_plan.points)
-    for point_index, (x_m, y_m) in enumerate(project.site.unloading_zone):
-        add("site.unloading_zone.x_m", x_m, "m", f"ProjectInput.site.unloading_zone[{point_index}]", "User-drawn unloading-zone coordinate", "PROJECT-SCHEMA-4", verified=True)
-        add("site.unloading_zone.y_m", y_m, "m", f"ProjectInput.site.unloading_zone[{point_index}]", "User-drawn unloading-zone coordinate", "PROJECT-SCHEMA-4", verified=True)
+    for point_index, (x_m, y_m) in enumerate(report_unloading_zone):
+        add("site.unloading_zone.x_m", x_m, "m", f"ProjectInput.site.logistics_zones[{point_index}]", "Accepted unloading-zone coordinate", "PROJECT-SCHEMA-6", verified=True)
+        add("site.unloading_zone.y_m", y_m, "m", f"ProjectInput.site.logistics_zones[{point_index}]", "Accepted unloading-zone coordinate", "PROJECT-SCHEMA-6", verified=True)
     values: dict[str, object] = {
         "object_name": project.name,
         "object_address": project.pprk_release.object_address,
@@ -591,8 +610,12 @@ def build_pprk_context(
         "rigging_masses_kg": tuple(load.rigging_kg for load in active_loads),
         "lift_counts": tuple(load.lifts for load in active_loads),
         "max_load_length_m": max((load.length_m for load in active_loads), default=None),
-        "storage_zone_count": len(project.site.storage_zones),
-        "unloading_zone": tuple(project.site.unloading_zone),
+        "storage_zone_count": report_storage_count,
+        "unloading_zone": report_unloading_zone,
+        "logistics_zone_assignments": tuple(
+            (zone.id, zone.kind.value, zone.assigned_crane_slots)
+            for zone in accepted_logistics
+        ),
         "tie_levels_m": tie_levels,
         "tower_sections": tower_sections,
         "work_radii_m": tuple(work_radii),
@@ -618,6 +641,11 @@ def build_pprk_context(
         "receiving_platform_ids": tuple(project.pprk_release.receiving_platform_ids),
         "opening_ids": tuple(project.pprk_release.opening_ids),
         "bucket_volume_m3": project.pprk_release.bucket_volume_m3,
+        "stability_variant_id": stability_result.variant_id if stability_result is not None else "",
+        "stability_status": stability_result.status.value if stability_result is not None else "",
+        "stability_algorithm_version": (
+            stability_result.algorithm_version if stability_result is not None else ""
+        ),
     }
     add("crane.count", len(scenario.placements), "count", "ScenarioResult.placements", "Count of accepted crane placements")
     if passport_capacities:

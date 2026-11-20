@@ -19,7 +19,7 @@ from reportlab.platypus import Paragraph, Table, TableStyle
 from .calculation_models import RankedVariant, SearchOutcome, SearchStatus
 from .engine.service import ENGINE_VERSION
 from .engine.verification import VerificationCheck
-from .models import CalculationInputMode, ProjectInput, SOZRRestrictionClass
+from .models import CalculationInputMode, LogisticsZoneKind, ProjectInput, SOZRRestrictionClass
 from .report import (
     NAVY,
     RED,
@@ -286,6 +286,24 @@ def _plan_overlay(
             canvas.circle(x, y, 2.2 * mm, stroke=1, fill=1)
             canvas.setFont(font, 7)
             canvas.drawString(x + 3 * mm, y + 2 * mm, f"В{index}")
+        for zone in variant.candidate.suggested_logistics_zones:
+            stroke = (
+                colors.HexColor("#E67E00")
+                if zone.kind is LogisticsZoneKind.UNLOADING
+                else colors.HexColor("#7A1FA2")
+            )
+            fill = (
+                colors.HexColor("#FDEBD0")
+                if zone.kind is LogisticsZoneKind.UNLOADING
+                else colors.HexColor("#E8DAEF")
+            )
+            _draw_polygon(canvas, zone.polygon, transform, stroke, fill, 1.0)
+            cx = sum(point[0] for point in zone.polygon) / len(zone.polygon)
+            cy = sum(point[1] for point in zone.polygon) / len(zone.polygon)
+            x, y = transform((cx, cy))
+            canvas.setFillColor(stroke)
+            canvas.setFont(font, 6)
+            canvas.drawCentredString(x, y, f"{zone.id} — ПРЕДВАРИТЕЛЬНО")
         selected_ids = set(project.site.unloading_selection.selected_proposal_ids)
         for proposal in project.site.unloading_proposals:
             if proposal.id not in selected_ids:
@@ -421,10 +439,15 @@ def _with_preliminary_banner(project: ProjectInput, overlay):
         canvas.setFont(_font(), 8)
         canvas.setFillColor(RED)
         canvas.drawCentredString(width / 2, height - 7 * mm, "ПРЕДВАРИТЕЛЬНО — ЭТАП 1")
+        canvas.drawCentredString(
+            width / 2,
+            height - 12 * mm,
+            "ЛОГИСТИЧЕСКИЕ ЗОНЫ НЕ УЧАСТВОВАЛИ В ВЫБОРЕ КРАНА",
+        )
         if not project.restricted_zones_confirmed:
             canvas.drawCentredString(
                 width / 2,
-                height - 12 * mm,
+                height - 17 * mm,
                 "ЗАПРЕТНЫЕ И ОПАСНЫЕ ЗОНЫ НЕ ПОДТВЕРЖДЕНЫ",
             )
         canvas.restoreState()
@@ -510,6 +533,8 @@ def generate_stage1_report(
     protocol: Sequence[VerificationCheck],
     *,
     metadata: Stage1ReportMetadata,
+    stability_protocol=None,
+    include_stability_sheet: bool = False,
 ) -> Path:
     """Generate the compact, calculation-only Stage 1 sheet set."""
 
@@ -519,6 +544,20 @@ def generate_stage1_report(
     temporary = target.with_name(f".{target.stem}.stage1.tmp.pdf")
     if temporary.exists():
         temporary.unlink()
+    stability_result = None
+    if include_stability_sheet and stability_protocol is not None:
+        from .calculation_package import ranked_variant_fingerprint, stage1_engineering_sha256
+        from .stability.reporting import select_current_stability_result
+
+        stability_result = select_current_stability_result(
+            stability_protocol,
+            variant.candidate_id,
+            stage1_sha256=stage1_engineering_sha256(project, metadata.catalog_digest),
+            catalog_digest=metadata.catalog_digest,
+            variant_fingerprint=ranked_variant_fingerprint(variant),
+        )
+    base_sheet_count = 2 if len(variant.candidate.placements) == 1 else 3
+    total_sheet_count = base_sheet_count + (1 if stability_result is not None else 0)
     plan_points = sum(len(item.sozr_plan.points) for item in variant.candidate.placements if item.sozr_plan)
     plan_size = landscape(A1 if plan_points > 24 else A2)
     try:
@@ -534,7 +573,7 @@ def generate_stage1_report(
             ),
             variant_label=variant.candidate_id,
             variant_rank=variant.rank,
-            total_sheets=2 if len(variant.candidate.placements) == 1 else 3,
+            total_sheets=total_sheet_count,
             draw_pprk_stamp=False,
         )
         canvas.setPageSize(landscape(A3))
@@ -548,7 +587,7 @@ def generate_stage1_report(
             ),
             variant_label=variant.candidate_id,
             variant_rank=variant.rank,
-            total_sheets=2 if len(variant.candidate.placements) == 1 else 3,
+            total_sheets=total_sheet_count,
             draw_pprk_stamp=False,
         )
         if len(variant.candidate.placements) == 2:
@@ -565,12 +604,16 @@ def generate_stage1_report(
                 verified_stage_labels=variant.candidate.joint_plan.schedule_stages,
                 variant_label=variant.candidate_id,
                 variant_rank=variant.rank,
-                total_sheets=3,
+                total_sheets=total_sheet_count,
                 draw_pprk_stamp=False,
                 operation_owners=route_slots,
             )
         canvas.save()
-        expected = 2 if len(variant.candidate.placements) == 1 else 3
+        if stability_result is not None:
+            from .stability.reporting import append_stability_sheet
+
+            append_stability_sheet(temporary, stability_protocol, stability_result)
+        expected = total_sheet_count
         generated = PdfReader(str(temporary))
         if len(generated.pages) != expected:
             raise ValueError(f"Ожидалось {expected} расчётных листа, сформировано {len(generated.pages)}")

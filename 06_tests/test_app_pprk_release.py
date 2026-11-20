@@ -7,7 +7,13 @@ from unittest.mock import MagicMock, patch
 
 import crane_plan.pprk_release_workflow as app
 from crane_plan.app import CranePlanApp
-from crane_plan.models import WarningAcceptance
+from crane_plan.models import (
+    LogisticsZone,
+    LogisticsZoneKind,
+    LogisticsZoneOrigin,
+    LogisticsZoneState,
+    WarningAcceptance,
+)
 from crane_plan.pprk_models import PPRKReleaseConfig, ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride
 from test_pprk_context import _fixture
 
@@ -129,6 +135,36 @@ class ReleaseEditorTests(unittest.TestCase):
         self.assertIn("routes", blocking_fields)
         with self.assertRaises(ValueError):
             release.require_requested_status()
+
+    def test_canonical_logistics_are_checked_only_at_stage2_release(self):
+        project, scenario, verification = ready_project()
+        project.site.logistics_zones = [
+            LogisticsZone(
+                "UNLOAD-K1", LogisticsZoneKind.UNLOADING,
+                list(project.site.unloading_zone), (1,), "variant-one",
+                LogisticsZoneOrigin.GENERATED, "A20", state=LogisticsZoneState.PREVIEW,
+            ),
+            LogisticsZone(
+                "STORE-K1", LogisticsZoneKind.STORAGE,
+                list(project.site.storage_zones[0]), (1,), "variant-one",
+                LogisticsZoneOrigin.GENERATED, "STORAGE", state=LogisticsZoneState.VALID,
+            ),
+        ]
+
+        release = app.prepare_release(project, scenario, verification)
+
+        logistics = [item for item in release.issues if item.field_id.startswith("site.logistics_zones")]
+        self.assertTrue(any(item.code == "PPRK_LOGISTICS_ZONE_UNCONFIRMED" for item in logistics))
+        self.assertTrue(all(item.blocking for item in logistics))
+        with self.assertRaises(ValueError):
+            release.require_requested_status()
+
+        project.site.logistics_zones[0].state = LogisticsZoneState.VALID
+        accepted = app.prepare_release(project, scenario, verification)
+        self.assertFalse(any(
+            item.field_id.startswith("site.logistics_zones") and item.blocking
+            for item in accepted.issues
+        ))
 
     def test_replaced_plan_bytes_make_engine_result_stale(self):
         project, _, _ = _fixture()

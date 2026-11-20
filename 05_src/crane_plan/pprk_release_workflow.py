@@ -21,7 +21,14 @@ from .pprk_sheets import plan_calculated_sheets
 from .pprk_models import ApprovalSlot, CompletenessIssue, PPRKReleaseConfig, ReleaseStatus
 from .pprk_templates import DEFAULT_REGISTRY_PATH, TemplateCatalogError, load_template_catalog
 from .report import generate_report
-from .pprk_release_validation import ForbiddenReferenceError, UnsafePDFMetadataError, validate_release_inputs, validate_release_pdf, validate_underlays
+from .pprk_release_validation import (
+    ForbiddenReferenceError,
+    UnsafePDFMetadataError,
+    stage2_logistics_issues,
+    validate_release_inputs,
+    validate_release_pdf,
+    validate_underlays,
+)
 from .runtime_paths import writable_temp_root
 
 
@@ -126,6 +133,8 @@ class ReleaseView:
     sections: tuple
     issues: tuple[CompletenessIssue, ...]
     document_status: str | None
+    stability_protocol: object | None = None
+    stability_variant_id: str = ""
 
     def require_requested_status(self):
         if self.bundle.requested_status != self.bundle.effective_status or any(i.blocking for i in self.issues):
@@ -240,7 +249,10 @@ def _preflight_internal_text(bundle, appendices, documents):
         render_pprk_text_report(Path(directory) / "proof.pdf", replace(bundle, contents=()))
 
 
-def prepare_release(project, scenario, verification):
+def prepare_release(
+    project, scenario, verification, *,
+    stability_protocol=None, stability_variant_id: str = "",
+):
     validate_release_inputs(project, scenario)
     validate_underlays(project)
     if scenario.joint_plan is not None:
@@ -264,7 +276,21 @@ def prepare_release(project, scenario, verification):
             external_issues.extend(issues)
             config.external_documents[i] = replace(doc, present=False, attachment_path="",
                                                    verification_status="UNVERIFIED")
-    context = build_pprk_context(project, scenario, verification)
+    stability_result = None
+    if stability_protocol is not None and stability_variant_id:
+        from .stability.reporting import select_current_stability_result
+
+        stability_result = select_current_stability_result(
+            stability_protocol,
+            stability_variant_id,
+            stage1_sha256=project.accepted_stage1_sha256,
+        )
+        if stability_result is None:
+            stability_protocol = None
+            stability_variant_id = ""
+    context = build_pprk_context(
+        project, scenario, verification, stability_result=stability_result,
+    )
     try:
         templates = load_template_catalog()
         assets = load_asset_manifest()
@@ -286,7 +312,11 @@ def prepare_release(project, scenario, verification):
     )
     engineering_issues = tuple(CompletenessIssue("PPRK_PROJECT_DATA_REQUIRED", message, True, field)
                                for valid, field, message in checks if not valid)
-    technical_issues = (*drawing_issues, *engineering_issues)
+    logistics_issues = tuple(
+        CompletenessIssue(code, message, True, field)
+        for code, field, message in stage2_logistics_issues(project, scenario)
+    )
+    technical_issues = (*drawing_issues, *engineering_issues, *logistics_issues)
     issues = list(bundle.completeness_issues)
     technical = config.status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION)
     issues.extend(replace(i, blocking=technical) for i in technical_issues)
@@ -307,7 +337,10 @@ def prepare_release(project, scenario, verification):
     if (bundle.effective_status == ReleaseStatus.PRELIMINARY
             or verification.status.value not in ("VERIFIED", "VERIFIED_WITH_CONDITIONS")):
         status = "НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
-    return ReleaseView(project, scenario, bundle, sections, tuple(issues), status)
+    return ReleaseView(
+        project, scenario, bundle, sections, tuple(issues), status,
+        stability_protocol, stability_variant_id,
+    )
 
 
 def issue_action(issue):
@@ -331,8 +364,16 @@ def publish_release(output, release, fingerprint, current_fingerprint, *, render
     release.require_requested_status()
     with TemporaryDirectory(dir=output.parent, prefix=".pprk-release-") as directory:
         staged = Path(directory) / "report.pdf"
-        (render or generate_report)(staged, release.project, [release.scenario],
-                                    document_status=release.document_status, bundle=release.bundle)
+        render_kwargs = {
+            "document_status": release.document_status,
+            "bundle": release.bundle,
+        }
+        if release.stability_protocol is not None and release.stability_variant_id:
+            render_kwargs.update(
+                stability_protocol=release.stability_protocol,
+                stability_variant_id=release.stability_variant_id,
+            )
+        (render or generate_report)(staged, release.project, [release.scenario], **render_kwargs)
         if fingerprint != current_fingerprint():
             raise ValueError("Данные изменились во время формирования. Обновите предпросмотр и повторите выпуск.")
         validate_release_pdf(staged)

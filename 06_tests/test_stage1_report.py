@@ -19,6 +19,10 @@ from crane_plan.models import (
     JointCranePlan,
     LiftRoute,
     Load,
+    LogisticsZone,
+    LogisticsZoneKind,
+    LogisticsZoneOrigin,
+    LogisticsZoneState,
     Placement,
     ProjectInput,
     RouteAlternative,
@@ -188,6 +192,35 @@ def test_one_crane_report_has_exactly_plan_and_section_pages(tmp_path):
     assert "TIME_LIMITED" in "\n".join(pages)
     assert "CranePlan Stage 1" in "\n".join(pages)
     assert "LIEBHERR-130-ECB-6-1" in "\n".join(pages)
+
+
+def test_stage1_report_marks_logistics_as_provisional_and_non_blocking(tmp_path):
+    from crane_plan.stage1_report import generate_stage1_report
+
+    variant = _variant(two=False)
+    suggestion = LogisticsZone(
+        "UNLOAD-K1",
+        LogisticsZoneKind.UNLOADING,
+        [(-18, -12), (-8, -12), (-8, -5), (-18, -5)],
+        (1,),
+        variant.candidate_id,
+        LogisticsZoneOrigin.GENERATED,
+        "A20",
+        state=LogisticsZoneState.PREVIEW,
+    )
+    variant = replace(
+        variant,
+        candidate=replace(variant.candidate, suggested_logistics_zones=[suggestion]),
+    )
+
+    output = generate_stage1_report(
+        tmp_path / "logistics.pdf", _project(), variant, _protocol(), metadata=_metadata(),
+    )
+    _, pages = _text(output)
+    text = "\n".join(pages)
+
+    assert "UNLOAD-K1 — ПРЕДВАРИТЕЛЬНО" in pages[0]
+    assert "ЛОГИСТИЧЕСКИЕ ЗОНЫ НЕ УЧАСТВОВАЛИ В ВЫБОРЕ КРАНА" in text
 
 
 def test_minimal_report_needs_no_fake_operations_and_warns_on_every_sheet(tmp_path):

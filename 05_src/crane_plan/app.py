@@ -56,6 +56,7 @@ from .project_io import (
     create_project_folder,
     load_project,
     load_project_calculation_package,
+    load_project_stability_protocol,
     save_project,
 )
 from .recalculation import (
@@ -465,6 +466,7 @@ class CranePlanApp(tk.Tk):
         self._stability_results = ()
         self._stability_protocol = None
         self._stability_input_stale = True
+        self._accepted_stage1_variant_id = ""
         self.loads_verified = tk.BooleanVar(value=False)
         self.warning_acceptances = []
         self.release_variant_var = tk.StringVar(value="")
@@ -512,6 +514,15 @@ class CranePlanApp(tk.Tk):
         self.scenarios = [scenario]
         self.scenario_verifications = [verification]
         self.selected_release_index = 0
+        try:
+            package = load_project_calculation_package(self._stage1_project_dir)
+            self._accepted_stage1_variant_id = package.selected_id
+        except (OSError, ValueError):
+            self._accepted_stage1_variant_id = ""
+        try:
+            self._stability_protocol = load_project_stability_protocol(self._stage1_project_dir)
+        except (OSError, ValueError):
+            self._stability_protocol = None
         if "release_variant_combo" in self.__dict__:
             self._refresh_release_variant_choices()
 
@@ -1682,10 +1693,17 @@ class CranePlanApp(tk.Tk):
         self.release_vars = {}
         self.report_selection_var = tk.StringVar(value="Предпросмотр ещё не сформирован")
         self.report_path_var = tk.StringVar()
+        self.include_stability_sheet_var = tk.BooleanVar(value=False)
         buttons = ttk.Frame(frame)
         buttons.pack(fill="x", padx=6, pady=4)
         self.stage2_preview_button = ttk.Button(buttons, text="Предпросмотр", command=self.preview_report_pages, state="disabled")
         self.stage2_preview_button.pack(side="left")
+        ttk.Checkbutton(
+            buttons,
+            text="Включить лист оценки устойчивости",
+            variable=self.include_stability_sheet_var,
+            command=self._invalidate_release,
+        ).pack(side="left", padx=8)
         self.stage2_save_button = ttk.Button(buttons, text="Сохранить проект и PDF", command=self.save_and_report, state="disabled")
         self.stage2_save_button.pack(side="left", padx=4)
         ttk.Label(frame, textvariable=self.report_selection_var).pack(anchor="w", padx=8)
@@ -1813,7 +1831,9 @@ class CranePlanApp(tk.Tk):
             else:
                 scenario = ScenarioResult("BLOCKED", [], [], [])
                 verification = ScenarioVerificationV21(-1, IntegrationStatus.REJECTED, False, (), None, None)
-            view = prepare_release(project, scenario, verification)
+            view = prepare_release(
+                project, scenario, verification, **self._release_stability_kwargs(),
+            )
             self.release_summary.configure(text=f"Запрошен {view.bundle.requested_status.value}  •  Доступен {view.bundle.effective_status.value}")
             for key, title, included, reason in view.sections:
                 self.section_tree.insert("", "end", values=(key, title, "да" if included else "нет", reason))
@@ -1996,6 +2016,20 @@ class CranePlanApp(tk.Tk):
         if "release_vars" in self.__dict__:
             project.pprk_release = self._editor_config()
         return project, self.scenarios[index], self.scenario_verifications[index], index
+
+    def _release_stability_kwargs(self) -> dict[str, object]:
+        include = (
+            self.include_stability_sheet_var.get()
+            if "include_stability_sheet_var" in self.__dict__ else False
+        )
+        protocol = self.__dict__.get("_stability_protocol")
+        variant_id = self.__dict__.get("_accepted_stage1_variant_id", "")
+        if not include or protocol is None or not variant_id:
+            return {}
+        return {
+            "stability_protocol": protocol,
+            "stability_variant_id": variant_id,
+        }
 
     def _current_release_fingerprint(self):
         return release_fingerprint(*self._current_release_inputs())
@@ -3693,6 +3727,7 @@ class CranePlanApp(tk.Tk):
         self.storage_zones = [list(zone) for zone in current_project.site.storage_zones]
         self.workflow_stage = WorkflowStage.PPRK
         self.accepted_stage1_sha256 = package.envelope["engineering_input_sha256"]
+        self._accepted_stage1_variant_id = variant_id
         scenario, verification = accepted_stage1_release_inputs(
             self._stage1_run, variant_id,
         )
@@ -3750,11 +3785,15 @@ class CranePlanApp(tk.Tk):
         self._set_stage2_gate(gate)
 
     def _recalculation_excluded_variables(self) -> tuple[tk.Variable, ...]:
-        return (
+        values = [
             self.status, self.release_variant_var, self.report_selection_var,
             self.report_path_var, self.calculation_state_var, self.release_status_var,
             self.stage1_progress_var, self.stage2_gate_var,
-        )
+        ]
+        optional = self.__dict__.get("include_stability_sheet_var")
+        if optional is not None:
+            values.append(optional)
+        return tuple(values)
 
     def _configure_recalculation(self) -> None:
         self._calculation_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="crane-plan-calculation")
@@ -4327,11 +4366,13 @@ class CranePlanApp(tk.Tk):
                 self.run_calculation()
             inputs = self._current_release_inputs()
             fingerprint = release_fingerprint(*inputs)
-            view = prepare_release(*inputs[:3])
+            view = prepare_release(*inputs[:3], **self._release_stability_kwargs())
             if view.bundle.requested_status != view.bundle.effective_status:
                 project, scenario, verification, _ = inputs
                 draft = replace(project, pprk_release=replace(project.pprk_release, status=ReleaseStatus.PRELIMINARY))
-                view = prepare_release(draft, scenario, verification)
+                view = prepare_release(
+                    draft, scenario, verification, **self._release_stability_kwargs(),
+                )
             temp = TemporaryDirectory(dir=writable_temp_root(), prefix="craneplan_preview_")
             preview_path = Path(temp.name) / "preview.pdf"
             self.status.set("Формируется предпросмотр полного ППРк…")
@@ -4388,7 +4429,9 @@ class CranePlanApp(tk.Tk):
             inputs = self._current_release_inputs()
             project, scenario, verification, index = inputs
             fingerprint = release_fingerprint(*inputs)
-            view = prepare_release(project, scenario, verification)
+            view = prepare_release(
+                project, scenario, verification, **self._release_stability_kwargs(),
+            )
             require_saveable_release(view, verification)
             folder = create_project_folder(self.project_root, project)
             self._current_project_folder = folder
@@ -4419,6 +4462,13 @@ class CranePlanApp(tk.Tk):
                         copied = copy_source_pdf(source, directory, role)
                         setattr(saved, key, str(folder / copied.relative_to(directory)))
                 save_protocol_atomic(directory / "reports" / "calculation_protocol_v21.json", verification.protocol)
+                if view.stability_protocol is not None:
+                    write_stability_protocol(
+                        directory / "reports" / "stability_analysis.json",
+                        view.stability_protocol.settings,
+                        view.stability_protocol.results,
+                        view.stability_protocol.metadata,
+                    )
                 save_project(directory, saved, [s.to_dict() for s in self.scenarios], selected_scenario_index=index,
                              scenario_verifications=[v.to_dict() for v in self.scenario_verifications])
                 return [(p, folder / p.relative_to(directory)) for p in directory.rglob("*") if p.is_file()]

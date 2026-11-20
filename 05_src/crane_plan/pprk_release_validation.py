@@ -27,6 +27,66 @@ class UnsafePDFMetadataError(ForbiddenReferenceError):
     """Unsafe XML is fatal source evidence, including in preliminary releases."""
 
 
+def stage2_logistics_issues(project, scenario) -> tuple[tuple[str, str, str], ...]:
+    """Validate canonical accepted zones only at the full-PPRk boundary."""
+
+    from .models import LogisticsZoneKind, LogisticsZoneState
+    from .zone_editing import validate_zone_edit
+
+    zones = tuple(project.site.logistics_zones)
+    if not zones:
+        return ()
+    issues: list[tuple[str, str, str]] = []
+    crane_slots = set(range(1, len(scenario.placements) + 1))
+    coverage = {
+        LogisticsZoneKind.UNLOADING: set(),
+        LogisticsZoneKind.STORAGE: set(),
+    }
+    for zone in zones:
+        field = f"site.logistics_zones/{zone.id}"
+        if zone.state is not LogisticsZoneState.VALID or zone.warnings:
+            issues.append((
+                "PPRK_LOGISTICS_ZONE_UNCONFIRMED",
+                field,
+                f"Подтвердите или исправьте замечания логистической зоны {zone.id}.",
+            ))
+        validation = validate_zone_edit(project, zone, list(zone.polygon), scenario)
+        if validation.hard_errors:
+            issues.append((
+                "PPRK_LOGISTICS_ZONE_INVALID",
+                field,
+                f"Логистическая зона {zone.id} имеет недопустимую геометрию: "
+                + ", ".join(validation.hard_errors),
+            ))
+        if validation.warnings:
+            issues.append((
+                "PPRK_LOGISTICS_ZONE_WARNING",
+                field,
+                f"Для логистической зоны {zone.id} не устранены замечания: "
+                + ", ".join(validation.warnings),
+            ))
+        assigned = set(zone.assigned_crane_slots)
+        if not assigned or not assigned <= crane_slots:
+            issues.append((
+                "PPRK_LOGISTICS_ASSIGNMENT_REQUIRED",
+                field,
+                f"Назначьте зоне {zone.id} существующий кран.",
+            ))
+        coverage[zone.kind].update(assigned & crane_slots)
+    for kind, label in (
+        (LogisticsZoneKind.UNLOADING, "разгрузки"),
+        (LogisticsZoneKind.STORAGE, "складирования"),
+    ):
+        missing = sorted(crane_slots - coverage[kind])
+        if missing:
+            issues.append((
+                "PPRK_LOGISTICS_CRANE_COVERAGE",
+                f"site.logistics_zones/{kind.value}",
+                f"Для кранов {', '.join(map(str, missing))} отсутствует принятая зона {label}.",
+            ))
+    return tuple(issues)
+
+
 def _normalized(value):
     return "".join(c for c in unicodedata.normalize("NFKC", value).casefold().replace("\\", "/")
                    if not c.isspace() and unicodedata.category(c) not in {"Cc", "Cf"})

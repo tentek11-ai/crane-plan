@@ -24,7 +24,7 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, 
 from reportlab.lib.utils import ImageReader, simpleSplit
 
 from .geometry import distance_to_polygon, offset_polygon, polygon_bounds, polygon_centroid, normalize_angular_sector
-from .models import ProjectInput, ScenarioResult
+from .models import LogisticsZoneKind, LogisticsZoneState, ProjectInput, ScenarioResult
 from .normative import NormativeInputError, danger_zone_offset_from_outer_edge
 from .pdf_workspace import render_page
 from .sozr_report import build_route_explanation, draw_sozr_sheet
@@ -307,8 +307,22 @@ def _plan_page(
     _draw_polygon(canvas,project.site.boundary,transform,colors.black)
     _draw_polygon(canvas,project.site.building,transform,colors.HexColor("#0066CC"),colors.HexColor("#DCE6F1"),1.6)
     for zone in project.site.restricted_zones: _draw_polygon(canvas,zone,transform,RED,colors.HexColor("#FADBD8"),1.5)
-    _draw_polygon(canvas,project.site.unloading_zone,transform,colors.HexColor("#E67E00"),colors.HexColor("#FDEBD0"),1.5)
-    for zone in project.site.storage_zones: _draw_polygon(canvas,zone,transform,colors.HexColor("#7A1FA2"),colors.HexColor("#E8DAEF"),1.5)
+    accepted_logistics = [
+        zone for zone in project.site.logistics_zones
+        if zone.state is LogisticsZoneState.VALID
+    ]
+    unloading = [
+        zone.polygon for zone in accepted_logistics
+        if zone.kind is LogisticsZoneKind.UNLOADING
+    ] or ([project.site.unloading_zone] if project.site.unloading_zone else [])
+    storage = [
+        zone.polygon for zone in accepted_logistics
+        if zone.kind is LogisticsZoneKind.STORAGE
+    ] or list(project.site.storage_zones)
+    for zone in unloading:
+        _draw_polygon(canvas,zone,transform,colors.HexColor("#E67E00"),colors.HexColor("#FDEBD0"),1.5)
+    for zone in storage:
+        _draw_polygon(canvas,zone,transform,colors.HexColor("#7A1FA2"),colors.HexColor("#E8DAEF"),1.5)
     danger_offset = verified_danger_zone_offset_m
     if require_verified_danger_zone and danger_offset is None and project.work_points:
         raise ValueError("Для графического листа отсутствует подтверждённый вылет опасной зоны")
@@ -1153,6 +1167,8 @@ def generate_report(
     *,
     document_status: str | None = None,
     bundle: "PPRKBundle | None" = None,
+    stability_protocol=None,
+    stability_variant_id: str = "",
 ) -> Path:
     """Publish only a scanned PDF; preserve legacy API and prior destinations."""
     from tempfile import TemporaryDirectory
@@ -1178,13 +1194,36 @@ def generate_report(
     with TemporaryDirectory(dir=writable_temp_root(), prefix=".pprk-underlays-") as snapshots:
         rendering_project = snapshot_underlays(project, snapshots)
         if bundle is not None:
-            return _generate_report(output, rendering_project, scenarios, selected_pages,
-                                    document_status=document_status, bundle=bundle)
+            generated = _generate_report(
+                output, rendering_project, scenarios, selected_pages,
+                document_status=document_status, bundle=bundle,
+            )
+            if stability_protocol is not None and stability_variant_id:
+                from .stability.reporting import append_stability_sheet, select_current_stability_result
+
+                result = select_current_stability_result(
+                    stability_protocol,
+                    stability_variant_id,
+                    stage1_sha256=project.accepted_stage1_sha256,
+                )
+                if result is not None:
+                    append_stability_sheet(generated, stability_protocol, result)
+            return generated
         with TemporaryDirectory(dir=output.parent, prefix=".pprk-legacy-") as directory:
             staged = Path(directory) / "report.pdf"
             _generate_report(staged, rendering_project, scenarios, selected_pages, document_status=document_status)
             validate_release_pdf(staged)
             staged.replace(output)
+            if stability_protocol is not None and stability_variant_id:
+                from .stability.reporting import append_stability_sheet, select_current_stability_result
+
+                result = select_current_stability_result(
+                    stability_protocol,
+                    stability_variant_id,
+                    stage1_sha256=project.accepted_stage1_sha256,
+                )
+                if result is not None:
+                    append_stability_sheet(output, stability_protocol, result)
     return output
 
 

@@ -15,7 +15,7 @@ from reportlab.lib.pagesizes import A1, A2, A3, landscape
 from reportlab.lib.units import mm
 
 from .geometry import distance_to_polygon, offset_polygon
-from .models import ProjectInput, ScenarioResult
+from .models import LogisticsZoneState, ProjectInput, ScenarioResult
 from .pprk_composer import PPRKBundle, PPRKContentsEntry, PPRKDocumentPart, PPRKSheet
 from .pprk_context import scenario_render_sha256
 from .pprk_context import PPRKActiveLoad
@@ -334,11 +334,15 @@ def calculated_plan_world_bounds(
     """Return the exact world envelope consumed by the site-plan primitive."""
 
     points: list[tuple[float, float]] = []
+    accepted_logistics = [
+        zone.polygon for zone in project.site.logistics_zones
+        if zone.state is LogisticsZoneState.VALID
+    ]
+    legacy_logistics = [project.site.unloading_zone, *project.site.storage_zones]
     for polygon in (
         project.site.boundary,
         project.site.building,
-        project.site.unloading_zone,
-        *project.site.storage_zones,
+        *(accepted_logistics or legacy_logistics),
     ):
         points.extend(polygon or ())
     for zone in project.site.restricted_zones:
