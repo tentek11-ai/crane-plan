@@ -12,7 +12,7 @@ import tkinter as tk
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -84,6 +84,7 @@ from .sozr_canvas import (
 from .user_cranes import add_user_crane, build_user_crane_payload, delete_user_crane, load_user_cranes
 from .zone_editor import ZONE_KIND_LABELS, edit_restricted_zone
 from .calculation_models import CatalogBundle, CalculationSettings, SearchProgress
+from .calculation_package import ranked_variant_fingerprint, stage1_engineering_sha256
 from .stage1_workflow import (
     ALGORITHM_VERSION as STAGE1_ALGORITHM_VERSION,
     WarningAcknowledgement,
@@ -97,6 +98,19 @@ from .stage1_workflow import (
 )
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 from .zone_editing import editing_frame, resize_zone_from_corner, translate_polygon, validate_zone_edit
+from .stability.domain import (
+    AnalysisStatus,
+    StabilityParameter,
+    StabilitySettings,
+    StabilitySourceKind,
+    StabilityTolerance,
+)
+from .stability.serialization import (
+    StabilityProtocolMetadata,
+    read_stability_protocol,
+    write_stability_protocol,
+)
+from .stability.service import analyse_variants_stability
 
 
 APP_VERSION = "3.2.14"
@@ -218,6 +232,112 @@ class _Stage1WarningDialog(simpledialog.Dialog):
             self.comment_text.get("1.0", "end").strip(),
         )
 
+
+_STABILITY_PARAMETER_LABELS = {
+    StabilityParameter.AXIS_POSITION: "Смещение оси крана",
+    StabilityParameter.LOAD_MASS: "Увеличение массы груза",
+    StabilityParameter.RIGGING_MASS: "Увеличение массы оснастки",
+    StabilityParameter.PLAN_SCALE: "Погрешность масштаба плана",
+    StabilityParameter.VERTICAL_INPUTS: "Изменение высотных данных",
+    StabilityParameter.SITE_BOUNDARY: "Уточнение границы площадки",
+    StabilityParameter.BUILDING_CONTOUR: "Уточнение контура здания",
+    StabilityParameter.RESTRICTED_ZONES: "Расширение запретных зон",
+    StabilityParameter.PAIR_RELATIVE_POSITION: "Взаимное положение двух кранов",
+    StabilityParameter.PAIR_VERTICAL_SEPARATION: "Высотное разделение двух кранов",
+}
+
+
+def _stability_settings_from_rows(rows, *, alpha_max=2.0, alpha_tolerance=0.01, max_iterations=24):
+    tolerances = []
+    for row in rows:
+        if not row.get("enabled", False):
+            continue
+        try:
+            value = float(str(row.get("value", "")).replace(",", "."))
+        except ValueError as exc:
+            raise ValueError(f"{_STABILITY_PARAMETER_LABELS[StabilityParameter(row['parameter'])]}: укажите величину") from exc
+        tolerances.append(StabilityTolerance(
+            StabilityParameter(row["parameter"]), value, str(row.get("unit", "")),
+            StabilitySourceKind(row.get("source_kind", "")), str(row.get("source_note", "")),
+        ))
+    if not tolerances:
+        raise ValueError("Включите хотя бы один параметр оценки устойчивости")
+    return StabilitySettings(
+        tuple(tolerances), alpha_max=float(alpha_max),
+        alpha_tolerance=float(alpha_tolerance), max_iterations=int(max_iterations),
+    )
+
+
+class _StabilitySettingsDialog(simpledialog.Dialog):
+    def __init__(self, parent):
+        self.rows = []
+        self.result = None
+        super().__init__(parent, "Исходные диапазоны оценки устойчивости")
+
+    def body(self, master):
+        ttk.Label(
+            master,
+            text=("Значения не являются нормативными. Для каждого включённого "
+                  "параметра укажите величину, единицу, вид источника и пояснение."),
+            wraplength=980,
+        ).pack(anchor="w", padx=6, pady=6)
+        notebook = ttk.Notebook(master)
+        notebook.pack(fill="both", expand=True, padx=4)
+        parameters = list(StabilityParameter)
+        for page_number, subset in enumerate((parameters[:5], parameters[5:]), 1):
+            page = ttk.Frame(notebook)
+            notebook.add(page, text=f"Параметры {page_number}")
+            for column, label in enumerate(("Вкл.", "Параметр", "Величина", "Ед.", "Источник", "Пояснение / ссылка")):
+                ttk.Label(page, text=label).grid(row=0, column=column, padx=3, pady=3, sticky="w")
+            page.columnconfigure(5, weight=1)
+            for row_number, parameter in enumerate(subset, 1):
+                enabled = tk.BooleanVar(value=False)
+                value = tk.StringVar()
+                unit = tk.StringVar(value="%" if parameter is StabilityParameter.PLAN_SCALE else "м")
+                if parameter in {StabilityParameter.LOAD_MASS, StabilityParameter.RIGGING_MASS}:
+                    unit.set("кг")
+                source = tk.StringVar()
+                note = tk.StringVar()
+                ttk.Checkbutton(page, variable=enabled).grid(row=row_number, column=0)
+                ttk.Label(page, text=_STABILITY_PARAMETER_LABELS[parameter]).grid(row=row_number, column=1, sticky="w")
+                ttk.Entry(page, textvariable=value, width=9).grid(row=row_number, column=2, padx=2)
+                ttk.Entry(page, textvariable=unit, width=7).grid(row=row_number, column=3, padx=2)
+                ttk.Combobox(
+                    page, textvariable=source, state="readonly", width=18,
+                    values=tuple(item.value for item in StabilitySourceKind),
+                ).grid(row=row_number, column=4, padx=2)
+                ttk.Entry(page, textvariable=note, width=36).grid(row=row_number, column=5, padx=2, sticky="ew")
+                self.rows.append((parameter, enabled, value, unit, source, note))
+        limits = ttk.Frame(master)
+        limits.pack(fill="x", padx=6, pady=6)
+        self.alpha_max = tk.StringVar(value="2.0")
+        self.alpha_tolerance = tk.StringVar(value="0.01")
+        self.max_iterations = tk.StringVar(value="24")
+        for label, variable in (
+            ("Максимум α", self.alpha_max),
+            ("Точность α", self.alpha_tolerance),
+            ("Максимум итераций", self.max_iterations),
+        ):
+            ttk.Label(limits, text=label).pack(side="left", padx=(4, 2))
+            ttk.Entry(limits, textvariable=variable, width=8).pack(side="left")
+        return None
+
+    def validate(self):
+        rows = [dict(
+            parameter=parameter, enabled=enabled.get(), value=value.get(),
+            unit=unit.get(), source_kind=source.get(), source_note=note.get(),
+        ) for parameter, enabled, value, unit, source, note in self.rows]
+        try:
+            self.result = _stability_settings_from_rows(
+                rows, alpha_max=self.alpha_max.get(),
+                alpha_tolerance=self.alpha_tolerance.get(),
+                max_iterations=self.max_iterations.get(),
+            )
+        except (ValueError, TypeError) as exc:
+            messagebox.showwarning("Недостаточно данных", str(exc), parent=self)
+            return False
+        return True
+
 UI = {
     "window": "#20252b",
     "chrome": "#252b31",
@@ -337,6 +457,14 @@ class CranePlanApp(tk.Tk):
         self._stage1_poll_job = None
         self._stage1_results_owned = False
         self._stage1_restored_settings: CalculationSettings | None = None
+        self._stability_revision = 0
+        self._stability_cancel_event = None
+        self._stability_event_queue = None
+        self._stability_future = None
+        self._stability_poll_job = None
+        self._stability_results = ()
+        self._stability_protocol = None
+        self._stability_input_stale = True
         self.loads_verified = tk.BooleanVar(value=False)
         self.warning_acceptances = []
         self.release_variant_var = tk.StringVar(value="")
@@ -1501,6 +1629,18 @@ class CranePlanApp(tk.Tk):
             calculation_bar, text="Отменить", command=self._cancel_stage1_calculation, state="disabled",
         )
         self.stage1_cancel_button.pack(side="left", padx=6)
+        self.stability_button = ttk.Button(
+            calculation_bar,
+            text="ОЦЕНИТЬ ЗАПАС УСТОЙЧИВОСТИ",
+            command=self._configure_stability_analysis,
+            state="disabled",
+        )
+        self.stability_button.pack(side="left", padx=6)
+        self.stability_cancel_button = ttk.Button(
+            calculation_bar, text="Остановить оценку",
+            command=self._cancel_stability_analysis, state="disabled",
+        )
+        self.stability_cancel_button.pack(side="left", padx=3)
         self.calculation_state_var=tk.StringVar(value="Нет актуального расчёта")
         ttk.Label(calculation_bar,textvariable=self.calculation_state_var).pack(side="left",padx=12)
         ttk.Button(calculation_bar,text="Игнорировать предупреждение",command=self.accept_selected_warning).pack(side="right")
@@ -2998,6 +3138,8 @@ class CranePlanApp(tk.Tk):
             self.status.set(f"Расчёт не запущен: {exc}")
             return False
         self._stage1_restored_settings = settings
+        if "_stability_revision" in self.__dict__:
+            self._invalidate_stability_analysis()
 
         if self._stage1_cancel_event is not None:
             self._stage1_cancel_event.set()
@@ -3083,12 +3225,14 @@ class CranePlanApp(tk.Tk):
                 messagebox.showerror("Расчёт не выполнен", str(exc))
             return
         self._stage1_run = run
+        self._stability_input_stale = False
         self._render_stage1_results(run)
         self._refresh_stage1_variant_choices(run)
         status = run.search.status.value if run.search is not None else "BLOCKED"
         self.stage1_progress_var.set(f"Расчёт завершён: {status}")
         self.calculation_state_var.set("Расчёт этапа 1 завершён")
         self._refresh_stage2_gate()
+        self._refresh_stability_availability()
         if not run.variants and "tk" in self.__dict__:
             title, text = self._stage1_problem_dialog(run)
             messagebox.showwarning(title, text)
@@ -3096,6 +3240,211 @@ class CranePlanApp(tk.Tk):
             self._pending_stage1_accept = False
             if run.variants:
                 self.after_idle(self._accept_selected_stage1_variant)
+
+    def _stability_available(self) -> bool:
+        run = self.__dict__.get("_stage1_run")
+        active = self.__dict__.get("_stability_future")
+        return bool(
+            run is not None
+            and run.variants
+            and not self.__dict__.get("_stability_input_stale", True)
+            and all(item.candidate.stage1_release_verified for item in run.variants)
+            and not (active is not None and not active.done())
+        )
+
+    def _refresh_stability_availability(self) -> None:
+        if "stability_button" in self.__dict__:
+            self.stability_button.configure(
+                state="normal" if self._stability_available() else "disabled",
+            )
+
+    def _configure_stability_analysis(self) -> None:
+        if not self._stability_available():
+            messagebox.showinfo(
+                "Оценка недоступна",
+                "Сначала выполните актуальный расчёт этапа 1.",
+            )
+            return
+        dialog = _StabilitySettingsDialog(self)
+        if dialog.result is not None:
+            self._run_stability_analysis(dialog.result)
+
+    def _run_stability_analysis(self, settings: StabilitySettings) -> bool:
+        if not self._stability_available():
+            return False
+        run = self._stage1_run
+        project = deepcopy(run.project)
+        variants = tuple(run.variants)
+        catalog = run.catalog
+        identity = (
+            stage1_engineering_sha256(project, catalog.digest),
+            catalog.digest,
+            tuple((item.candidate_id, ranked_variant_fingerprint(item)) for item in variants),
+        )
+        if self._stability_cancel_event is not None:
+            self._stability_cancel_event.set()
+        self._stability_revision += 1
+        revision = self._stability_revision
+        cancellation = threading.Event()
+        events: queue.SimpleQueue = queue.SimpleQueue()
+        self._stability_cancel_event = cancellation
+        self._stability_event_queue = events
+        self.stability_button.configure(state="disabled")
+        self.stability_cancel_button.configure(state="normal")
+        self.stage1_progress_var.set("Запуск оценки устойчивости…")
+
+        def worker():
+            return analyse_variants_stability(
+                project, variants, catalog, settings,
+                cancelled=cancellation.is_set,
+                progress=lambda item: events.put(("progress", item)),
+            )
+
+        self._stability_future = self._calculation_executor.submit(worker)
+        self._stability_future.add_done_callback(
+            lambda future: events.put(("done", (future, settings, identity))),
+        )
+        self._stability_poll_job = self.after(0, self._poll_stability_worker, revision)
+        return True
+
+    def _poll_stability_worker(self, revision: int) -> None:
+        self._stability_poll_job = None
+        if revision != self._stability_revision:
+            return
+        completed = False
+        while True:
+            try:
+                kind, payload = self._stability_event_queue.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                self.stage1_progress_var.set(
+                    f"{payload.variant_id}: {payload.parameter.value}; "
+                    f"проверок {payload.completed_checks} — {payload.message}"
+                )
+            else:
+                completed = True
+                self._finish_stability_analysis(revision, *payload)
+        if not completed and revision == self._stability_revision:
+            self._stability_poll_job = self.after(
+                50, self._poll_stability_worker, revision,
+            )
+
+    @staticmethod
+    def _stability_category(result) -> str:
+        if result.status is AnalysisStatus.BLOCKED:
+            return "анализ заблокирован"
+        if result.status in {AnalysisStatus.INDETERMINATE, AnalysisStatus.ERROR}:
+            return "требуется дополнительное исследование"
+        if result.status is AnalysisStatus.CANCELLED:
+            return "анализ остановлен"
+        limit = result.joint_limit
+        if limit is None:
+            return "требуется дополнительное исследование"
+        if limit.lower_bound_only:
+            return "высокий запас"
+        if limit.first_fail_alpha is not None and limit.first_fail_alpha < 1.0:
+            return "пограничное решение"
+        return "достаточный запас"
+
+    @staticmethod
+    def _stability_limit_text(limit) -> str:
+        if limit.lower_bound_only:
+            value = f"ρ ≥ {limit.last_pass_alpha:g}"
+        elif limit.last_pass_alpha is not None and limit.first_fail_alpha is not None:
+            value = f"ρ ∈ [{limit.last_pass_alpha:.3f}; {limit.first_fail_alpha:.3f}]"
+        else:
+            value = "предел не определён"
+        evidence = []
+        if limit.critical_code:
+            evidence.append(f"условие {limit.critical_code}")
+        if limit.critical_operation_id:
+            evidence.append(f"операция {limit.critical_operation_id}")
+        if limit.critical_crane_id:
+            evidence.append(f"кран {limit.critical_crane_id}")
+        if evidence:
+            value += "; " + "; ".join(evidence)
+        return value
+
+    @classmethod
+    def _stability_result_lines(cls, result) -> tuple[str, ...]:
+        lines = [
+            f"  {result.variant_id}: {cls._stability_category(result)}; "
+            f"уровень {result.guarantee_level.value}; алгоритм {result.algorithm_version}",
+        ]
+        if result.joint_limit is not None:
+            lines.append(f"    Совместный предел: {cls._stability_limit_text(result.joint_limit)}")
+        for limit in result.individual_limits:
+            label = _STABILITY_PARAMETER_LABELS.get(limit.parameter, limit.parameter.value)
+            lines.append(f"    {label}: {cls._stability_limit_text(limit)}")
+        lines.extend(f"    Примечание: {message}" for message in result.messages)
+        return tuple(lines)
+
+    def _finish_stability_analysis(self, revision, future, settings, identity) -> None:
+        if revision != self._stability_revision:
+            return
+        self._stability_future = None
+        self.stability_cancel_button.configure(state="disabled")
+        try:
+            results = tuple(future.result())
+        except Exception as exc:
+            self.stage1_progress_var.set(f"Ошибка оценки устойчивости: {exc}")
+            self._refresh_stability_availability()
+            return
+        run = self.__dict__.get("_stage1_run")
+        current_identity = None
+        if run is not None and run.variants:
+            current_identity = (
+                stage1_engineering_sha256(run.project, run.catalog.digest),
+                run.catalog.digest,
+                tuple((item.candidate_id, ranked_variant_fingerprint(item)) for item in run.variants),
+            )
+        if current_identity != identity:
+            self.stage1_progress_var.set("Результат оценки устарел и не опубликован")
+            self._refresh_stability_availability()
+            return
+        self._stability_results = results
+        cancelled = any(item.status is AnalysisStatus.CANCELLED for item in results)
+        if not cancelled and self.__dict__.get("_stage1_project_dir") is not None:
+            try:
+                metadata = StabilityProtocolMetadata(
+                    identity[0], identity[1], identity[2], "STABILITY-1.0",
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                )
+                target = Path(self._stage1_project_dir) / "reports" / "stability_analysis.json"
+                write_stability_protocol(target, settings, results, metadata)
+                self._stability_protocol = read_stability_protocol(target)
+            except (OSError, ValueError) as exc:
+                self._stability_protocol = None
+                self.stage1_progress_var.set(
+                    f"Оценка выполнена, но протокол не сохранён: {exc}"
+                )
+        self.results.insert("end", "\nОЦЕНКА ЗАПАСА УСТОЙЧИВОСТИ\n")
+        for item in results:
+            for line in self._stability_result_lines(item):
+                self.results.insert("end", line + "\n")
+        if not str(self.stage1_progress_var.get()).startswith("Оценка выполнена, но"):
+            self.stage1_progress_var.set(
+                "Оценка устойчивости остановлена" if cancelled
+                else "Оценка устойчивости завершена"
+            )
+        self._refresh_stability_availability()
+
+    def _cancel_stability_analysis(self) -> None:
+        if self._stability_cancel_event is not None:
+            self._stability_cancel_event.set()
+        if "stability_cancel_button" in self.__dict__:
+            self.stability_cancel_button.configure(state="disabled")
+        self.stage1_progress_var.set("Остановка оценки запрошена…")
+
+    def _invalidate_stability_analysis(self) -> None:
+        if self._stability_cancel_event is not None:
+            self._stability_cancel_event.set()
+        self._stability_revision += 1
+        self._stability_results = ()
+        self._stability_protocol = None
+        self._stability_input_stale = True
+        self._refresh_stability_availability()
 
     @staticmethod
     def _stage1_result_cards(run) -> tuple[dict[str, object], ...]:
@@ -3428,6 +3777,8 @@ class CranePlanApp(tk.Tk):
                 self._recalculation_traces.append((value,token))
 
     def _mark_calculation_changed(self) -> None:
+        if "_stability_revision" in self.__dict__:
+            self._invalidate_stability_analysis()
         self._invalidate_release()
         if "recalculation" in self.__dict__:
             self.recalculation.mark_changed()
@@ -3563,6 +3914,8 @@ class CranePlanApp(tk.Tk):
         self.status.set("Предупреждение принято для текущей ревизии; выпуск требует экспертной проверки.")
 
     def _reset_calculation_results(self) -> None:
+        if "_stability_revision" in self.__dict__:
+            self._invalidate_stability_analysis()
         self._invalidate_release()
         self.scenarios = []
         self.scenario_verifications = []
@@ -4082,6 +4435,17 @@ class CranePlanApp(tk.Tk):
 
 
     def destroy(self):
+        if self.__dict__.get("_stability_cancel_event") is not None:
+            self._stability_cancel_event.set()
+        self._stability_revision = self.__dict__.get("_stability_revision", 0) + 1
+        self._stability_event_queue = None
+        stability_poll_job = self.__dict__.get("_stability_poll_job")
+        if stability_poll_job is not None:
+            try:
+                self.after_cancel(stability_poll_job)
+            except Exception:
+                pass
+            self._stability_poll_job = None
         if self._stage1_cancel_event is not None:
             self._stage1_cancel_event.set()
         self._stage1_revision += 1
