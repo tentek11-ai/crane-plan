@@ -174,3 +174,36 @@ def test_stability_worker_exception_does_not_replace_stage1_variants():
     assert app._stage1_run is original_run
     assert "локальная ошибка анализа" in app.stage1_progress_var.get()
     assert app.stability_cancel_button.options["state"] == "disabled"
+
+
+def test_protocol_persistence_is_independent_from_optional_pdf_sheet(
+    monkeypatch, tmp_path,
+):
+    from crane_plan import app as app_module
+    from crane_plan.stability import reporting
+
+    app = object.__new__(CranePlanApp)
+    protocol = SimpleNamespace(settings="settings", results="results", metadata="metadata")
+    app._stability_protocol = protocol
+    app._accepted_stage1_variant_id = "V-1"
+    app.accepted_stage1_sha256 = "a" * 64
+    app.include_stability_sheet_var = Var(False)
+    monkeypatch.setattr(
+        reporting, "select_current_stability_result", lambda *args, **kwargs: object(),
+    )
+    calls = []
+    monkeypatch.setattr(
+        app_module,
+        "write_stability_protocol",
+        lambda path, settings, results, metadata: calls.append(
+            (path, settings, results, metadata)
+        ),
+    )
+
+    assert app._release_stability_kwargs() == {}
+    app._persist_current_stability_protocol(tmp_path)
+
+    assert calls == [(
+        tmp_path / "reports" / "stability_analysis.json",
+        "settings", "results", "metadata",
+    )]

@@ -2017,14 +2017,37 @@ class CranePlanApp(tk.Tk):
             project.pprk_release = self._editor_config()
         return project, self.scenarios[index], self.scenario_verifications[index], index
 
+    def _current_stability_protocol(self):
+        protocol = self.__dict__.get("_stability_protocol")
+        variant_id = self.__dict__.get("_accepted_stage1_variant_id", "")
+        stage1_sha256 = self.__dict__.get("accepted_stage1_sha256", "")
+        if protocol is None or not variant_id or not stage1_sha256:
+            return None
+        from .stability.reporting import select_current_stability_result
+
+        result = select_current_stability_result(
+            protocol, variant_id, stage1_sha256=stage1_sha256,
+        )
+        return protocol if result is not None else None
+
+    def _persist_current_stability_protocol(self, folder: Path) -> None:
+        protocol = self._current_stability_protocol()
+        if protocol is None:
+            return
+        target = Path(folder) / "reports" / "stability_analysis.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_stability_protocol(
+            target, protocol.settings, protocol.results, protocol.metadata,
+        )
+
     def _release_stability_kwargs(self) -> dict[str, object]:
         include = (
             self.include_stability_sheet_var.get()
             if "include_stability_sheet_var" in self.__dict__ else False
         )
-        protocol = self.__dict__.get("_stability_protocol")
+        protocol = self._current_stability_protocol()
         variant_id = self.__dict__.get("_accepted_stage1_variant_id", "")
-        if not include or protocol is None or not variant_id:
+        if not include or protocol is None:
             return {}
         return {
             "stability_protocol": protocol,
@@ -2071,6 +2094,8 @@ class CranePlanApp(tk.Tk):
                 target_calculation = Path(folder) / "calculation"
                 if source_calculation.resolve() != target_calculation.resolve():
                     shutil.copytree(source_calculation, target_calculation, dirs_exist_ok=True)
+
+            self._persist_current_stability_protocol(Path(folder))
 
             scenarios = [item.to_dict() for item in self.__dict__.get("scenarios", ())]
             verifications = [item.to_dict() for item in self.__dict__.get("scenario_verifications", ())]
@@ -4462,13 +4487,7 @@ class CranePlanApp(tk.Tk):
                         copied = copy_source_pdf(source, directory, role)
                         setattr(saved, key, str(folder / copied.relative_to(directory)))
                 save_protocol_atomic(directory / "reports" / "calculation_protocol_v21.json", verification.protocol)
-                if view.stability_protocol is not None:
-                    write_stability_protocol(
-                        directory / "reports" / "stability_analysis.json",
-                        view.stability_protocol.settings,
-                        view.stability_protocol.results,
-                        view.stability_protocol.metadata,
-                    )
+                self._persist_current_stability_protocol(directory)
                 save_project(directory, saved, [s.to_dict() for s in self.scenarios], selected_scenario_index=index,
                              scenario_verifications=[v.to_dict() for v in self.scenario_verifications])
                 return [(p, folder / p.relative_to(directory)) for p in directory.rglob("*") if p.is_file()]
