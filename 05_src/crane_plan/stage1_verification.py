@@ -27,7 +27,11 @@ class Stage1TechnicalVerification:
 
 def _deferred_category(code: str) -> str:
     normalized = code.upper()
-    if "ROUTE" in normalized or "FEEDER" in normalized:
+    if (
+        "ROUTE" in normalized
+        or "FEEDER" in normalized
+        or normalized == "CONTINUOUS_SERVICE_REGION"
+    ):
         return "STAGE2_LOGISTICS_REQUIRED"
     return "STAGE2_EVIDENCE_REQUIRED"
 

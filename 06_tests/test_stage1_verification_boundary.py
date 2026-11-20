@@ -30,7 +30,7 @@ NORMATIVE = SourceLocator(SourceKind.NORMATIVE, "rule", "clause 1", sha256="b" *
 
 def _project() -> ProjectInput:
     return ProjectInput(
-        "Object", "City", 2026, "Author", "mail@example.test", -3.0, 30.0,
+        "Object", "City", 2026, "Author", "mail-at-example.test", -3.0, 30.0,
         SiteInput(
             boundary=[(-20, -20), (40, -20), (40, 40), (-20, 40)],
             building=[(0, 0), (20, 0), (20, 15), (0, 15)],
@@ -142,6 +142,25 @@ def test_pair_collision_is_deferred_only_when_routes_are_missing_but_geometry_is
     mandatory = verify_stage1_candidate(_project(), _scenario(), _catalog())
     assert not mandatory.technical_feasible
     assert mandatory.deferred_codes == ()
+
+
+def test_missing_unloading_source_is_classified_as_stage2_logistics(monkeypatch):
+    from crane_plan import stage1_verification
+
+    missing_source = VerificationCheck(
+        "CONTINUOUS_SERVICE_REGION", False,
+        "UNLOADING_SOURCE_MISSING", "whole building area connected to unloading",
+        "", None, None, (), review_required=True,
+    )
+    monkeypatch.setattr(stage1_verification, "expand_stage1_operations", lambda project: ())
+    monkeypatch.setattr(
+        stage1_verification, "verify_candidate", lambda *args: _raw_verification(missing_source)
+    )
+
+    result = verify_stage1_candidate(_project(), _scenario(), _catalog())
+
+    assert result.technical_feasible
+    assert result.checks[0].code == "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
 
 
 def test_stage1_snapshot_and_hash_ignore_logistics_and_documentary_fields():

@@ -121,9 +121,15 @@ def test_real_workflow_is_deterministic_and_every_operation_is_owned_routed_and_
         candidate = variant.candidate
         assert candidate.stage1_release_verified
         assert set(candidate.operation_assignment_slots) == expected
-        assert {route.operation_id for route in candidate.routes if ":" not in route.operation_id} == expected
+        assert candidate.routes == []
         checks = first.protocols[variant.candidate_id]
         assert checks and all(check.passed for check in checks)
+        deferred = {
+            check.operation_id for check in checks
+            if check.code == "STAGE2_LOGISTICS_REQUIRED:STAGE1_ROUTE_REQUIRED"
+            and check.operation_id
+        }
+        assert all(any(item.startswith(operation_id) for item in deferred) for operation_id in expected)
         checked = {check.operation_id for check in checks if check.operation_id}
         assert all(any(item == operation_id or item.startswith(f"{operation_id}-") for item in checked)
                    for operation_id in expected)

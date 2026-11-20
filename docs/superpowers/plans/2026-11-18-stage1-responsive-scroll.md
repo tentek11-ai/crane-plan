@@ -77,8 +77,8 @@ git commit -m "fix: adapt calculation view to small screens"
 - Modify: `VERSION`
 - Modify: `05_src/crane_plan/app.py:94`
 - Modify: `06_tests/test_version_consistency.py:17`
-- Generated outside repository: `C:\Users\Владимир\Documents\Codex\КранПлан 3.2.14 ГОТОВО\CranePlan_Portable_3.2.14`
-- Generated outside repository: `C:\Users\Владимир\Documents\Codex\КранПлан 3.2.14 ГОТОВО\CranePlan_Portable_3.2.14_Windows.zip`
+- Generated outside repository: `<external-release-dir>/CranePlan_Portable_3.2.14`
+- Generated outside repository: `<external-release-dir>/CranePlan_Portable_3.2.14_Windows.zip`
 
 **Interfaces:**
 - Consumes: tested source tree from Task 1 and `tools/build_portable_release.py`.
