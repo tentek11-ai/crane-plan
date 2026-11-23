@@ -373,6 +373,18 @@ class CompletenessIssue:
     field_id: str = ""
 
 
+@dataclass(frozen=True)
+class Stage2LogisticsConfirmation:
+    stage1_variant_id: str
+    stage1_sha256: str
+    zone_geometry_sha256: str
+    crane_ids: tuple[str, ...]
+    operation_ids: tuple[str, ...]
+    route_sha256: str
+    confirmed_by: str
+    confirmed_at: str
+
+
 T = TypeVar("T")
 
 
@@ -429,6 +441,7 @@ class PPRKReleaseConfig:
     overrides: list[TemplateOverride] = field(default_factory=list)
     external_documents: list[ExternalDocument] = field(default_factory=list)
     status: ReleaseStatus = ReleaseStatus.PRELIMINARY
+    stage2_logistics_confirmation: Stage2LogisticsConfirmation | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return _plain(asdict(self))
@@ -465,6 +478,31 @@ class PPRKReleaseConfig:
                 if isinstance(item, dict)
                 and all(key in item for key in ("paragraph_id", "base_version", "replacement_text"))
             ]
+        if "stage2_logistics_confirmation" in fields:
+            raw_confirmation = fields["stage2_logistics_confirmation"]
+            fields["stage2_logistics_confirmation"] = (
+                Stage2LogisticsConfirmation(**_known_fields(
+                    Stage2LogisticsConfirmation, raw_confirmation,
+                ))
+                if isinstance(raw_confirmation, dict)
+                and all(
+                    key in raw_confirmation
+                    for key in Stage2LogisticsConfirmation.__dataclass_fields__
+                )
+                else None
+            )
+            if fields["stage2_logistics_confirmation"] is not None:
+                confirmation = fields["stage2_logistics_confirmation"]
+                fields["stage2_logistics_confirmation"] = Stage2LogisticsConfirmation(
+                    confirmation.stage1_variant_id,
+                    confirmation.stage1_sha256,
+                    confirmation.zone_geometry_sha256,
+                    tuple(confirmation.crane_ids),
+                    tuple(confirmation.operation_ids),
+                    confirmation.route_sha256,
+                    confirmation.confirmed_by,
+                    confirmation.confirmed_at,
+                )
         for key in (
             "included_section_ids",
             "excluded_section_ids",

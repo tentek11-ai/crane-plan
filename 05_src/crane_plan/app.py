@@ -98,6 +98,7 @@ from .stage1_workflow import (
     run_stage1,
     stage2_gate,
 )
+from .stage2_logistics import build_stage2_logistics_confirmation
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 from .zone_editing import editing_frame, resize_zone_from_corner, translate_polygon, validate_zone_edit
 from .stability.domain import (
@@ -1703,6 +1704,13 @@ class CranePlanApp(tk.Tk):
         ).pack(side="left", padx=8)
         self.stage2_save_button = ttk.Button(buttons, text="Сохранить проект и PDF", command=self.save_and_report, state="disabled")
         self.stage2_save_button.pack(side="left", padx=4)
+        self.stage2_confirm_button = ttk.Button(
+            buttons,
+            text="Подтвердить маршруты этапа 2",
+            command=self._confirm_stage2_logistics,
+            state="disabled",
+        )
+        self.stage2_confirm_button.pack(side="left", padx=4)
         ttk.Label(frame, textvariable=self.report_selection_var).pack(anchor="w", padx=8)
         ttk.Style(self).map("Release.TCombobox", fieldbackground=[("readonly", UI["field"])], foreground=[("readonly", UI["text"])])
         self.release_tabs = ttk.Notebook(frame)
@@ -2079,6 +2087,8 @@ class CranePlanApp(tk.Tk):
         """Persist the editable project independently of calculation/PPRk release gates."""
         try:
             project = self._project(require_geometry=False)
+            if "release_vars" in self.__dict__:
+                project.pprk_release = self._editor_config()
             folder = self.__dict__.get("_current_project_folder")
             if folder is None:
                 if project.name.strip() or project.city.strip():
@@ -3781,6 +3791,8 @@ class CranePlanApp(tk.Tk):
             self.workflow_stage = WorkflowStage.ARRANGEMENT
         self.stage2_preview_button.configure(state=state)
         self.stage2_save_button.configure(state=state)
+        if "stage2_confirm_button" in self.__dict__:
+            self.stage2_confirm_button.configure(state=state)
         if "stage2_navigation_button" in self.__dict__:
             self.stage2_navigation_button.configure(state=state)
 
@@ -3862,6 +3874,42 @@ class CranePlanApp(tk.Tk):
             self.report_excluded_pages.clear()
         if "stage2_gate_var" in self.__dict__:
             self.after_idle(self._refresh_stage2_gate)
+
+    def _confirm_stage2_logistics(self) -> None:
+        """Bind current editable logistics to the accepted Stage 1 result."""
+        try:
+            user = simpledialog.askstring(
+                "Подтверждение маршрутов",
+                "ФИО или имя пользователя:",
+                parent=self,
+            )
+            if user is None:
+                return
+            inputs = self._current_release_inputs()
+            confirmation = build_stage2_logistics_confirmation(
+                inputs.project,
+                inputs.scenario,
+                variant_id=inputs.variant_id,
+                stage1_sha256=inputs.engineering_sha256,
+                confirmed_by=user,
+                confirmed_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+            )
+            self.release_config = replace(
+                self._editor_config(),
+                stage2_logistics_confirmation=confirmation,
+            )
+            self._invalidate_release()
+            messagebox.showinfo(
+                "Маршруты подтверждены",
+                "Текущие зоны, назначения кранов и маршруты этапа 2 подтверждены.",
+                parent=self,
+            )
+        except (OSError, ValueError) as exc:
+            messagebox.showwarning(
+                "Маршруты не подтверждены",
+                str(exc),
+                parent=self,
+            )
 
     def _show_calculation_state(self,state: CalculationState) -> None:
         labels={

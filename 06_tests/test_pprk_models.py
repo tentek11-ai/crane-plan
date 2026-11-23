@@ -17,6 +17,21 @@ from crane_plan.pprk_models import (  # noqa: E402
 
 
 class PPRKReleaseModelTests(unittest.TestCase):
+    def test_stage2_logistics_confirmation_round_trips_and_is_optional_for_legacy(self):
+        from crane_plan.pprk_models import Stage2LogisticsConfirmation
+
+        confirmation = Stage2LogisticsConfirmation(
+            "VAR-1", "a" * 64, "b" * 64, ("CR-1",), ("OP-1",),
+            "c" * 64, "Инженер", "2026-11-23T12:00:00+03:00",
+        )
+        release = PPRKReleaseConfig(stage2_logistics_confirmation=confirmation)
+
+        self.assertEqual(
+            PPRKReleaseConfig.from_dict(release.to_dict()).stage2_logistics_confirmation,
+            confirmation,
+        )
+        self.assertIsNone(PPRKReleaseConfig.from_dict({}).stage2_logistics_confirmation)
+
     def test_new_release_is_preliminary_with_eight_blank_approval_slots(self):
         release = PPRKReleaseConfig()
 

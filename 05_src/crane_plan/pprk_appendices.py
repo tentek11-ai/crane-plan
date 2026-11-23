@@ -76,7 +76,9 @@ def build_slinging_cards(bundle: PPRKBundle) -> tuple[AssetAppendix, ...]:
         return (AssetAppendix(source.sheet_id, source.sheet_id, "Карточки строповки", "slinging", placeholder=message, issues=(_missing(source.sheet_id, message),)),)
     cards = []
     for load in bundle.active_loads:
-        if not load.active:
+        # The whole-building standard case is calculation evidence, not one
+        # physical item with a selectable sling card.
+        if not load.active or load.load_index < 0:
             continue
         sheet_id = f"{source.sheet_id}.load-{load.load_index + 1}"
         normalized = " ".join(load.name.casefold().replace("ё", "е").split())

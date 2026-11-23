@@ -151,3 +151,71 @@ def test_suggested_zones_round_trip_with_scenario_snapshot():
 
     assert restored.suggested_logistics_zones == [zone]
     assert restored.suggested_logistics_zones[0].kind is LogisticsZoneKind.UNLOADING
+
+
+def test_stage2_confirmation_is_current_then_stale_after_zone_move():
+    from copy import deepcopy
+    from crane_plan.stage2_logistics import (
+        build_stage2_logistics_confirmation,
+        stage2_confirmation_state,
+    )
+    from test_pprk_context import _fixture
+
+    project, scenario, _verification = _fixture()
+    project.site.logistics_zones = [
+        LogisticsZone(
+            "UNLOAD-1", LogisticsZoneKind.UNLOADING,
+            list(project.site.unloading_zone), (1,), "VAR-1",
+            LogisticsZoneOrigin.USER_ADJUSTED, state=LogisticsZoneState.VALID,
+        ),
+        LogisticsZone(
+            "STORE-1", LogisticsZoneKind.STORAGE,
+            list(project.site.storage_zones[0]), (1,), "VAR-1",
+            LogisticsZoneOrigin.USER_ADJUSTED, state=LogisticsZoneState.VALID,
+        ),
+    ]
+    scenario.operation_assignment_slots = {"OP-W1-L1": 1}
+    confirmation = build_stage2_logistics_confirmation(
+        project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+        confirmed_by="Инженер", confirmed_at="2026-11-23T12:00:00+03:00",
+    )
+    project.pprk_release.stage2_logistics_confirmation = confirmation
+
+    assert stage2_confirmation_state(
+        project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+    ) == "CURRENT"
+
+    moved = deepcopy(project.site.logistics_zones[0].polygon)
+    project.site.logistics_zones[0].polygon = [(x + 1, y) for x, y in moved]
+    assert stage2_confirmation_state(
+        project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+    ) == "STALE"
+
+
+def test_stage2_confirmation_hashes_are_deterministic_for_zone_order():
+    from crane_plan.stage2_logistics import build_stage2_logistics_confirmation
+    from test_pprk_context import _fixture
+
+    project, scenario, _verification = _fixture()
+    project.site.logistics_zones = [
+        LogisticsZone(
+            "Z2", LogisticsZoneKind.STORAGE, list(project.site.storage_zones[0]),
+            (1,), "VAR-1", LogisticsZoneOrigin.USER_ADJUSTED,
+        ),
+        LogisticsZone(
+            "Z1", LogisticsZoneKind.UNLOADING, list(project.site.unloading_zone),
+            (1,), "VAR-1", LogisticsZoneOrigin.USER_ADJUSTED,
+        ),
+    ]
+    scenario.operation_assignment_slots = {"OP-W1-L1": 1}
+    first = build_stage2_logistics_confirmation(
+        project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+        confirmed_by="A", confirmed_at="1",
+    )
+    project.site.logistics_zones.reverse()
+    second = build_stage2_logistics_confirmation(
+        project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+        confirmed_by="B", confirmed_at="2",
+    )
+    assert first.zone_geometry_sha256 == second.zone_geometry_sha256
+    assert first.route_sha256 == second.route_sha256

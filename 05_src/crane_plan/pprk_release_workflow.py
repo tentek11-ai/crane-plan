@@ -253,6 +253,7 @@ def _preflight_internal_text(bundle, appendices, documents):
 def prepare_release(
     project, scenario, verification, *,
     stability_protocol=None, stability_variant_id: str = "",
+    stage2_state: str | None = None,
 ):
     validate_release_inputs(project, scenario)
     validate_underlays(project)
@@ -260,6 +261,8 @@ def prepare_release(
         from .report import _joint_vertical_geometry
         _joint_vertical_geometry(scenario)
     project, scenario = deepcopy((project, scenario))
+    if stage2_state is not None and stage2_state != "CURRENT":
+        project.pprk_release.stage2_logistics_confirmation = None
     config = project.pprk_release
     external_issues = []
     seen_ids, seen_paths = set(), set()
@@ -317,7 +320,16 @@ def prepare_release(
         CompletenessIssue(code, message, True, field)
         for code, field, message in stage2_logistics_issues(project, scenario)
     )
-    technical_issues = (*drawing_issues, *engineering_issues, *logistics_issues)
+    stage2_issues = ()
+    if stage2_state is not None and stage2_state != "CURRENT":
+        label = "не подтверждены" if stage2_state == "MISSING" else "устарели после изменения"
+        stage2_issues = (CompletenessIssue(
+            "PPRK_STAGE2_CONFIRMATION_REQUIRED",
+            f"Маршруты и логистические зоны этапа 2 {label}.",
+            True,
+            "stage2_logistics_confirmation",
+        ),)
+    technical_issues = (*drawing_issues, *engineering_issues, *logistics_issues, *stage2_issues)
     issues = list(bundle.completeness_issues)
     technical = config.status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION)
     issues.extend(replace(i, blocking=technical) for i in technical_issues)
@@ -351,12 +363,21 @@ def prepare_accepted_release(
     stability_variant_id: str = "",
 ) -> ReleaseView:
     """Prepare a release only from the shared protected Stage 1 boundary."""
+    from .stage2_logistics import stage2_confirmation_state
+
+    stage2_state = stage2_confirmation_state(
+        inputs.project,
+        inputs.scenario,
+        variant_id=inputs.variant_id,
+        stage1_sha256=inputs.engineering_sha256,
+    )
     return prepare_release(
         inputs.project,
         inputs.scenario,
         inputs.verification,
         stability_protocol=stability_protocol,
         stability_variant_id=stability_variant_id,
+        stage2_state=stage2_state,
     )
 
 

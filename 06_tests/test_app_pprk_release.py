@@ -67,6 +67,46 @@ def test_resolve_accepted_release_inputs_rejects_missing_or_stale_package(monkey
 
 
 class ReleaseEditorTests(unittest.TestCase):
+    def test_stage2_confirmation_is_advisory_for_preliminary_and_required_later(self):
+        from crane_plan.accepted_release import AcceptedReleaseInputs
+        from crane_plan.stage2_logistics import build_stage2_logistics_confirmation
+
+        project, scenario, verification = _fixture()
+        project.site.logistics_zones = [
+            LogisticsZone(
+                "UNLOAD-1", LogisticsZoneKind.UNLOADING,
+                list(project.site.unloading_zone), (1,), "VAR-1",
+                LogisticsZoneOrigin.USER_ADJUSTED, state=LogisticsZoneState.VALID,
+            ),
+            LogisticsZone(
+                "STORE-1", LogisticsZoneKind.STORAGE,
+                list(project.site.storage_zones[0]), (1,), "VAR-1",
+                LogisticsZoneOrigin.USER_ADJUSTED, state=LogisticsZoneState.VALID,
+            ),
+        ]
+        scenario.operation_assignment_slots = {"OP-W1-L1": 1}
+        inputs = AcceptedReleaseInputs(
+            project, scenario, verification, 0, "VAR-1", "a" * 64,
+        )
+
+        preliminary = app.prepare_accepted_release(inputs)
+        issue = next(i for i in preliminary.issues if i.code == "PPRK_STAGE2_CONFIRMATION_REQUIRED")
+        self.assertFalse(issue.blocking)
+
+        project.pprk_release.status = ReleaseStatus.PRODUCTION
+        later = app.prepare_accepted_release(inputs)
+        issue = next(i for i in later.issues if i.code == "PPRK_STAGE2_CONFIRMATION_REQUIRED")
+        self.assertTrue(issue.blocking)
+
+        project.pprk_release.stage2_logistics_confirmation = build_stage2_logistics_confirmation(
+            project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+            confirmed_by="Инженер", confirmed_at="2026-11-23T12:00:00+03:00",
+        )
+        current = app.prepare_accepted_release(inputs)
+        self.assertFalse(any(
+            i.code == "PPRK_STAGE2_CONFIRMATION_REQUIRED" for i in current.issues
+        ))
+
     def test_approval_operations_keep_eight_without_fabricating_signatures(self):
         signed = ApprovalSlot("Организация", "Инженер", "Имя", "Внесено вручную", "01.11")
         rows = app.approval_rows([signed], "add")

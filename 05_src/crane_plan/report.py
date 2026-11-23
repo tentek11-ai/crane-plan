@@ -319,10 +319,21 @@ def _plan_page(
         zone.polygon for zone in accepted_logistics
         if zone.kind is LogisticsZoneKind.STORAGE
     ] or list(project.site.storage_zones)
+    logistics_confirmed = (
+        project.pprk_release.stage2_logistics_confirmation is not None
+    )
+    if not logistics_confirmed and accepted_logistics:
+        canvas.setDash(4, 2)
     for zone in unloading:
         _draw_polygon(canvas,zone,transform,colors.HexColor("#E67E00"),colors.HexColor("#FDEBD0"),1.5)
     for zone in storage:
         _draw_polygon(canvas,zone,transform,colors.HexColor("#7A1FA2"),colors.HexColor("#E8DAEF"),1.5)
+    if not logistics_confirmed and accepted_logistics:
+        canvas.setDash()
+        label_x, label_y = transform(polygon_centroid(accepted_logistics[0].polygon))
+        canvas.setFillColor(colors.HexColor("#666666"))
+        canvas.setFont(font, 6)
+        canvas.drawString(label_x + 2 * mm, label_y + 2 * mm, "Предложение — не подтверждено")
     danger_offset = verified_danger_zone_offset_m
     if require_verified_danger_zone and danger_offset is None and project.work_points:
         raise ValueError("Для графического листа отсутствует подтверждённый вылет опасной зоны")
