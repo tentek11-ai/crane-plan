@@ -21,6 +21,7 @@ from uuid import uuid4
 from PIL import ImageTk
 
 from .catalog import load_catalog
+from .accepted_release import AcceptedReleaseInputs, resolve_accepted_release_inputs
 from .geometry import distance, distance_point_to_segment, point_in_polygon, polygon_inside_polygon, section_contour_height, validate_polygon
 from .engine import (
     IntegrationStatus,
@@ -70,7 +71,7 @@ from .pprk_models import ApprovalSlot, ExternalDocument, PPRKReleaseConfig, Rele
 from .pprk_merge import verify_external_revision
 from .pprk_templates import load_template_catalog
 from .pprk_release_workflow import (
-    RELEASE_FIELDS, approval_rows, edit_release_fields, issue_action, prepare_release,
+    RELEASE_FIELDS, approval_rows, edit_release_fields, issue_action, prepare_accepted_release, prepare_release,
     publish_release, release_fingerprint, require_selected_protocol, require_saveable_release, source_digest,
 )
 from .report import generate_report
@@ -508,17 +509,13 @@ class CranePlanApp(tk.Tk):
     def _restore_accepted_release_inputs(self, project: ProjectInput) -> None:
         if self._stage1_project_dir is None:
             raise ValueError("Папка принятого расчёта не задана")
-        scenario, verification = load_accepted_stage1_release_inputs(
+        inputs = resolve_accepted_release_inputs(
             self._stage1_project_dir, project, self._stage1_catalog(),
         )
-        self.scenarios = [scenario]
-        self.scenario_verifications = [verification]
+        self.scenarios = [inputs.scenario]
+        self.scenario_verifications = [inputs.verification]
         self.selected_release_index = 0
-        try:
-            package = load_project_calculation_package(self._stage1_project_dir)
-            self._accepted_stage1_variant_id = package.selected_id
-        except (OSError, ValueError):
-            self._accepted_stage1_variant_id = ""
+        self._accepted_stage1_variant_id = inputs.variant_id
         try:
             self._stability_protocol = load_project_stability_protocol(self._stage1_project_dir)
         except (OSError, ValueError):
@@ -1821,23 +1818,13 @@ class CranePlanApp(tk.Tk):
             return
         self.section_tree.delete(*self.section_tree.get_children())
         try:
-            project = self._project(require_geometry=False)
-            project.pprk_release = self._editor_config()
-            index = self._selected_release_index()
-            current = index is not None and index < len(self.scenarios) and self._calculation_is_current(project)
-            if current:
-                scenario, verification = self.scenarios[index], self.scenario_verifications[index]
-                require_selected_protocol(index, verification)
-            else:
-                scenario = ScenarioResult("BLOCKED", [], [], [])
-                verification = ScenarioVerificationV21(-1, IntegrationStatus.REJECTED, False, (), None, None)
-            view = prepare_release(
-                project, scenario, verification, **self._release_stability_kwargs(),
-            )
+            inputs = CranePlanApp._current_release_inputs(self)
+            view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
+            verification = inputs.verification
             self.release_summary.configure(text=f"Запрошен {view.bundle.requested_status.value}  •  Доступен {view.bundle.effective_status.value}")
             for key, title, included, reason in view.sections:
                 self.section_tree.insert("", "end", values=(key, title, "да" if included else "нет", reason))
-            lines = [] if current else ["Расчёт • выполните актуальный расчёт и выберите вариант."]
+            lines = []
             for issue in view.issues:
                 prefix = "Блокирует" if issue.blocking else "Замечание"
                 lines.append(f"{prefix} • {issue.field_id}\n{issue.message}\n{issue_action(issue)}")
@@ -2000,22 +1987,40 @@ class CranePlanApp(tk.Tk):
         return result[0] if result else None
 
     def _current_release_inputs(self):
+        project = self._project()
+        if "release_vars" in self.__dict__:
+            project.pprk_release = self._editor_config()
+        accepted_sha256 = self.__dict__.get("accepted_stage1_sha256", "")
+        accepted_project_dir = self.__dict__.get("_stage1_project_dir")
+        if (
+            self.__dict__.get("workflow_stage") is WorkflowStage.PPRK
+            and accepted_sha256
+            and accepted_project_dir is not None
+        ):
+            return resolve_accepted_release_inputs(
+                accepted_project_dir, project, self._stage1_catalog(),
+            )
+
         index = self._selected_release_index()
         if index is None or index >= len(self.scenarios):
             raise ValueError("Выполните расчёт и выберите вариант для выпуска.")
         require_selected_protocol(index, self.scenario_verifications[index])
-        project = self._project()
         accepted_current = (
             self.__dict__.get("workflow_stage") is WorkflowStage.PPRK
-            and bool(self.__dict__.get("accepted_stage1_sha256", ""))
+            and bool(accepted_sha256)
             and engineering_input_sha256(project)
-            == self.__dict__.get("accepted_stage1_sha256", "")
+            == accepted_sha256
         )
         if not accepted_current and not self._calculation_is_current(project):
             raise ValueError("Данные изменились после расчёта. Выполните расчёт повторно.")
-        if "release_vars" in self.__dict__:
-            project.pprk_release = self._editor_config()
-        return project, self.scenarios[index], self.scenario_verifications[index], index
+        return AcceptedReleaseInputs(
+            project,
+            self.scenarios[index],
+            self.scenario_verifications[index],
+            index,
+            self.__dict__.get("_accepted_stage1_variant_id", str(index)),
+            accepted_sha256 or engineering_input_sha256(project),
+        )
 
     def _current_stability_protocol(self):
         protocol = self.__dict__.get("_stability_protocol")
@@ -4391,7 +4396,7 @@ class CranePlanApp(tk.Tk):
                 self.run_calculation()
             inputs = self._current_release_inputs()
             fingerprint = release_fingerprint(*inputs)
-            view = prepare_release(*inputs[:3], **self._release_stability_kwargs())
+            view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
             if view.bundle.requested_status != view.bundle.effective_status:
                 project, scenario, verification, _ = inputs
                 draft = replace(project, pprk_release=replace(project.pprk_release, status=ReleaseStatus.PRELIMINARY))
@@ -4454,9 +4459,7 @@ class CranePlanApp(tk.Tk):
             inputs = self._current_release_inputs()
             project, scenario, verification, index = inputs
             fingerprint = release_fingerprint(*inputs)
-            view = prepare_release(
-                project, scenario, verification, **self._release_stability_kwargs(),
-            )
+            view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
             require_saveable_release(view, verification)
             folder = create_project_folder(self.project_root, project)
             self._current_project_folder = folder

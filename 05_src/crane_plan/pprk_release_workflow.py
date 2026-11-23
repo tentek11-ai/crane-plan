@@ -30,6 +30,7 @@ from .pprk_release_validation import (
     validate_underlays,
 )
 from .runtime_paths import writable_temp_root
+from .accepted_release import AcceptedReleaseInputs
 
 
 RELEASE_FIELDS = {
@@ -340,6 +341,22 @@ def prepare_release(
     return ReleaseView(
         project, scenario, bundle, sections, tuple(issues), status,
         stability_protocol, stability_variant_id,
+    )
+
+
+def prepare_accepted_release(
+    inputs: AcceptedReleaseInputs,
+    *,
+    stability_protocol=None,
+    stability_variant_id: str = "",
+) -> ReleaseView:
+    """Prepare a release only from the shared protected Stage 1 boundary."""
+    return prepare_release(
+        inputs.project,
+        inputs.scenario,
+        inputs.verification,
+        stability_protocol=stability_protocol,
+        stability_variant_id=stability_variant_id,
     )
 
 

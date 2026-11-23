@@ -5,6 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 import crane_plan.pprk_release_workflow as app
 from crane_plan.app import CranePlanApp
 from crane_plan.models import (
@@ -16,6 +18,52 @@ from crane_plan.models import (
 )
 from crane_plan.pprk_models import PPRKReleaseConfig, ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride
 from test_pprk_context import _fixture
+
+
+def _accepted_release_fixture(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.calculation_models import CalculationSettings
+    from crane_plan.models import WorkflowStage
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+    from test_stage1_workflow import _catalog, _fake_report, _patch_success, _project
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "accepted.pdf", tmp_path,
+    )
+    project = replace(
+        _project(),
+        workflow_stage=WorkflowStage.PPRK,
+        accepted_stage1_sha256=package.envelope["engineering_input_sha256"],
+    )
+    return project, _catalog(), package
+
+
+def test_resolve_accepted_release_inputs_needs_no_legacy_gui_snapshot(monkeypatch, tmp_path):
+    from crane_plan.accepted_release import resolve_accepted_release_inputs
+
+    project, catalog, package = _accepted_release_fixture(monkeypatch, tmp_path)
+    inputs = resolve_accepted_release_inputs(tmp_path, project, catalog)
+
+    assert inputs.variant_id == package.selected_id
+    assert inputs.engineering_sha256 == project.accepted_stage1_sha256
+    assert inputs.scenario.placements
+    assert inputs.verification.release_allowed
+
+
+def test_resolve_accepted_release_inputs_rejects_missing_or_stale_package(monkeypatch, tmp_path):
+    from crane_plan.accepted_release import resolve_accepted_release_inputs
+
+    project, catalog, _package = _accepted_release_fixture(monkeypatch, tmp_path)
+    missing = tmp_path / "missing"
+    with pytest.raises(ValueError, match="защищённый пакет"):
+        resolve_accepted_release_inputs(missing, project, catalog)
+
+    stale = replace(project, accepted_stage1_sha256="f" * 64)
+    with pytest.raises(ValueError, match="не соответствует"):
+        resolve_accepted_release_inputs(tmp_path, stale, catalog)
 
 
 class ReleaseEditorTests(unittest.TestCase):
