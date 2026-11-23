@@ -15,7 +15,12 @@ from typing import Any, Mapping
 
 from .engine.integration import ScenarioVerificationV21
 from .engine.protocol import canonical_json, sha256_hex
-from .models import LogisticsZoneKind, LogisticsZoneState, ProjectInput, ScenarioResult
+from .models import (
+    LogisticsZoneKind,
+    LogisticsZoneState,
+    ProjectInput,
+    ScenarioResult,
+)
 from .pprk_models import CompletenessIssue, meaningful_evidence_text
 
 
@@ -257,6 +262,8 @@ def build_pprk_context(
 
     active_load_rows = [(index, load) for index, load in enumerate(project.loads) if load.active]
     active_loads = [load for _, load in active_load_rows]
+    standard_case = project.standard_area_case.enabled
+    standard_load_name = "Стандартный монолитный случай — по всей площади здания"
     for original_index, load in active_load_rows:
         load_source = f"ProjectInput.loads[{original_index}]"
         related_operations = tuple(operation_ids_by_load.get(original_index, ()))
@@ -605,10 +612,22 @@ def build_pprk_context(
         "hook_height_m": tuple(verified_heights) or tuple(placement.required_hook_height_m for placement in scenario.placements),
         "jib_length_m": tuple(placement.jib_length_m for placement in scenario.placements),
         "max_capacity_t": (max(passport_capacities) / 1000.0) if passport_capacities else None,
-        "active_loads": tuple(load.name for load in active_loads),
-        "load_masses_kg": tuple(load.load_kg for load in active_loads),
-        "rigging_masses_kg": tuple(load.rigging_kg for load in active_loads),
-        "lift_counts": tuple(load.lifts for load in active_loads),
+        "active_loads": (
+            ((standard_load_name,) if standard_case else ())
+            + tuple(load.name for load in active_loads)
+        ),
+        "load_masses_kg": (
+            ((project.standard_area_case.load_kg,) if standard_case else ())
+            + tuple(load.load_kg for load in active_loads)
+        ),
+        "rigging_masses_kg": (
+            ((project.standard_area_case.rigging_kg,) if standard_case else ())
+            + tuple(load.rigging_kg for load in active_loads)
+        ),
+        "lift_counts": (
+            ((None,) if standard_case else ())
+            + tuple(load.lifts for load in active_loads)
+        ),
         "max_load_length_m": max((load.length_m for load in active_loads), default=None),
         "storage_zone_count": report_storage_count,
         "unloading_zone": report_unloading_zone,
@@ -679,9 +698,9 @@ def build_pprk_context(
         require("PPRK_CODE_REQUIRED", "Не заполнен шифр проекта.", "project_code")
     if not scenario.placements:
         require("PPRK_CRANES_REQUIRED", "В варианте отсутствуют краны.", "cranes")
-    if not active_loads:
+    if not standard_case and not active_loads:
         require("PPRK_LOADS_REQUIRED", "Отсутствуют активные грузы.", "loads")
-    elif not project.loads_verified:
+    elif active_loads and not project.loads_verified:
         require("PPRK_LOADS_UNVERIFIED", "Массы и оснастка грузов не подтверждены.", "loads")
     if not route_operation_ids:
         require("PPRK_ROUTES_REQUIRED", "Отсутствуют проверенные маршруты подачи.", "routes")
@@ -699,6 +718,43 @@ def build_pprk_context(
     # the authoritative protocol's capacity check in kg, within 0.001 kg (1 g).
     active_payload = []
     protocol_checks = tuple(getattr(getattr(protocol, "verification", None), "checks", ()) or ())
+    if standard_case:
+        case = project.standard_area_case
+        standard_confirmed = verified_result
+        standard_warning = () if standard_confirmed else (
+            "Стандартный расчётный случай не подтверждён принятым протоколом этапа 1.",
+        )
+        standard_trace = PPRKValueTrace(
+            "load.verified_total_kg",
+            case.total_kg,
+            "kg",
+            "ProjectInput.standard_area_case",
+            "Accepted Stage 1 whole-building standard-area calculation",
+            case.version,
+            verified=standard_confirmed,
+        )
+        traces.append(standard_trace)
+        if not standard_confirmed:
+            require(
+                "PPRK_STANDARD_CASE_UNVERIFIED",
+                standard_warning[0],
+                "standard_area_case",
+            )
+        active_payload.append(PPRKActiveLoad(
+            -1,
+            standard_load_name,
+            True,
+            case.load_kg,
+            case.rigging_kg,
+            case.total_kg,
+            (0.0, 0.0, case.element_height_m),
+            tuple(sorted({operation_id for operation_id, _ in expected_assignments})),
+            standard_confirmed,
+            standard_warning,
+            lifts=None,
+            verified_total_kg=case.total_kg if standard_confirmed else None,
+            capacity_evidence=(standard_trace,),
+        ))
     for index, load in active_load_rows:
         related = tuple(sorted(set(operation_ids_by_load.get(index, ()))))
         assignments = sorted(pair for pair in expected_assignments if pair[0] in related)

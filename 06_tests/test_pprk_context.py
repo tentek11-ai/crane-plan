@@ -181,11 +181,46 @@ def _fixture():
 
 
 class PPRKContextTests(unittest.TestCase):
+    def test_standard_area_case_is_a_protocol_verified_whole_building_load(self):
+        project, scenario, verification = _fixture()
+        project.loads = []
+        project.work_points = []
+        project.loads_verified = False
+
+        context = build_pprk_context(project, scenario, verification)
+
+        load = context.active_loads[-1]
+        self.assertEqual((load.load_kg, load.rigging_kg, load.total_kg), (1600, 200, 1800))
+        self.assertIn("всей площади здания", load.name.lower())
+        self.assertTrue(load.confirmed)
+        self.assertTrue(load.capacity_evidence[0].verified)
+        self.assertNotIn("PPRK_LOADS_UNVERIFIED", {item.code for item in context.completeness_issues})
+
+    def test_active_special_load_follows_standard_case_and_owns_manual_gate(self):
+        project, scenario, verification = _fixture()
+        project.loads_verified = False
+
+        context = build_pprk_context(project, scenario, verification)
+
+        self.assertEqual(len(context.active_loads), 2)
+        standard, special = context.active_loads
+        self.assertEqual(standard.total_kg, 1800)
+        self.assertEqual(special.name, "Щит опалубки")
+        self.assertIn("PPRK_LOADS_UNVERIFIED", {item.code for item in context.completeness_issues})
+
+    def test_inactive_special_load_is_omitted_but_standard_case_remains(self):
+        project, scenario, verification = _fixture()
+        project.loads[0].active = False
+
+        context = build_pprk_context(project, scenario, verification)
+
+        self.assertEqual([item.total_kg for item in context.active_loads], [1800])
+
     def test_load_confirmation_rejects_stale_project_mass(self):
         project, scenario, verification = _fixture()
         project.loads[0].load_kg = 9000
         context = build_pprk_context(project, scenario, verification)
-        load, = context.active_loads
+        load = context.active_loads[-1]
         self.assertFalse(load.confirmed)
         self.assertTrue(load.warnings)
         self.assertTrue(any(i.blocking and i.code == "PPRK_LOAD_EVIDENCE_REQUIRED" for i in context.completeness_issues))
@@ -206,7 +241,7 @@ class PPRKContextTests(unittest.TestCase):
                 checks = tuple(c for c in checks if c.code != "CAPACITY_INSUFFICIENT") + ((changed,) if changed else ())
                 report = replace(verification.protocol.verification, checks=checks)
                 verification = replace(verification, protocol=SimpleNamespace(**{**verification.protocol.__dict__, "verification": report}))
-                load, = build_pprk_context(project, scenario, verification).active_loads
+                load = build_pprk_context(project, scenario, verification).active_loads[-1]
                 self.assertFalse(load.confirmed)
 
     def test_every_operation_must_match_mass_and_transfers_authoritative_trace(self):
@@ -220,7 +255,7 @@ class PPRKContextTests(unittest.TestCase):
                 stage = SimpleNamespace(**{**stage.__dict__, "assignments": (*stage.assignments, SimpleNamespace(operation_id="OP-W2-L1", placement_id="CR-1"))})
                 protocol = SimpleNamespace(**{**protocol.__dict__, "project": SimpleNamespace(operations=(*protocol.project.operations, SimpleNamespace(id="OP-W2-L1", load=SimpleNamespace(id="LOAD-L1")))), "solution": SimpleNamespace(stages=(stage,)), "verification": replace(protocol.verification, checks=checks)})
                 context = build_pprk_context(project, scenario, replace(verification, protocol=protocol))
-                load, = context.active_loads
+                load = context.active_loads[-1]
                 self.assertEqual(load.confirmed, confirmed)
                 if confirmed:
                     self.assertTrue(hasattr(load, "capacity_evidence"), "load payload needs authoritative capacity traces")
@@ -489,6 +524,7 @@ class PPRKContextTests(unittest.TestCase):
         project.organization = ""
         project.project_code = ""
         project.loads[0].active = False
+        project.standard_area_case = replace(project.standard_area_case, enabled=False)
         scenario.placements.clear()
         scenario.routes.clear()
 
