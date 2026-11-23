@@ -211,7 +211,7 @@ class Round3Tests(unittest.TestCase):
                     for value in (sentinel, f" ⟦{sentinel.lower()}⟧ \u200b", ".".join(sentinel.lower())):
                         with self.subTest(field=field, value=value):
                             changed = deepcopy(project); setattr(changed.loads[0], field, value)
-                            self.assertFalse(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
+                            self.assertFalse(round2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
 
     def test_semantic_sentinels_remain_pending_in_physical_gui_card_and_block_production(self):
         with TemporaryDirectory() as tmp:

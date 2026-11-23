@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from pypdf import PdfReader
 
 import test_pprk_final_round3 as r3
+import test_pprk_final_round2 as r2
 from crane_plan.pprk_context import build_pprk_context
 from crane_plan.pprk_models import ReleaseStatus
 from crane_plan.pprk_release_validation import ForbiddenReferenceError, UnsafePDFMetadataError, validate_release_pdf
