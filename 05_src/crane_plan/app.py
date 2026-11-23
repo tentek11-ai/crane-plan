@@ -75,6 +75,12 @@ from .pprk_release_workflow import (
     publish_release, release_fingerprint, require_selected_protocol, require_saveable_release, source_digest,
 )
 from .report import generate_report
+from .release_presentation import (
+    gate_status_label,
+    issue_presentation,
+    release_status_from_label,
+    release_status_label,
+)
 from .restricted_zones import validate_zone
 from .runtime_paths import writable_temp_root
 from .sozr_canvas import (
@@ -1752,10 +1758,20 @@ class CranePlanApp(tk.Tk):
         status_bar = ttk.Frame(checks)
         status_bar.pack(anchor="w", pady=3)
         ttk.Label(status_bar, text="Запросить статус").pack(side="left")
-        self.release_status_var = tk.StringVar(value=ReleaseStatus.PRELIMINARY.value)
+        self.release_status_var = tk.StringVar(value=release_status_label(ReleaseStatus.PRELIMINARY))
         ttk.Combobox(status_bar, style="Release.TCombobox", textvariable=self.release_status_var, state="readonly", width=16,
-                     values=[s.value for s in ReleaseStatus]).pack(side="left", padx=4)
+                     values=[release_status_label(s) for s in ReleaseStatus]).pack(side="left", padx=4)
         ttk.Button(status_bar, text="Проверить", command=self._refresh_completeness).pack(side="left")
+        ttk.Button(
+            status_bar,
+            text="Сформировать предварительный комплект",
+            command=self._select_preliminary_release,
+        ).pack(side="left", padx=4)
+        ttk.Button(
+            status_bar,
+            text="Технические подробности",
+            command=self._show_release_technical_details,
+        ).pack(side="left", padx=4)
         self.release_summary = ttk.Label(checks, text="Выберите вариант расчёта", wraplength=465)
         self.release_summary.pack(anchor="w", padx=4)
         self.issue_text = tk.Text(checks, wrap="word", height=6, width=40, bg=UI["field"], fg=UI["text"])
@@ -1792,12 +1808,24 @@ class CranePlanApp(tk.Tk):
         for key, var in self.release_vars.items():
             value = getattr(config, key)
             var.set(", ".join(value) if isinstance(value, list) else "" if value is None else str(value))
-        self.release_status_var.set(config.status.value)
+        self.release_status_var.set(release_status_label(config.status))
         self._refresh_release_records()
 
     def _editor_config(self):
         config = edit_release_fields(self.release_config, {key: var.get() for key, var in self.release_vars.items()})
-        return replace(config, status=ReleaseStatus(self.release_status_var.get()))
+        return replace(config, status=release_status_from_label(self.release_status_var.get()))
+
+    def _select_preliminary_release(self) -> None:
+        self.release_status_var.set(release_status_label(ReleaseStatus.PRELIMINARY))
+        self._refresh_completeness()
+
+    def _show_release_technical_details(self) -> None:
+        issues = tuple(self.__dict__.get("_last_release_issues", ()))
+        text = "\n\n".join(
+            f"{item.code}\nПоле: {item.field_id or '—'}\n{item.message}"
+            for item in issues
+        ) or "Технических замечаний нет."
+        messagebox.showinfo("Технические подробности", text, parent=self)
 
     def _refresh_release_records(self):
         for tree, records in ((self.approval_tree, self.release_config.approvals),
@@ -1829,18 +1857,23 @@ class CranePlanApp(tk.Tk):
             inputs = CranePlanApp._current_release_inputs(self)
             view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
             verification = inputs.verification
-            self.release_summary.configure(text=f"Запрошен {view.bundle.requested_status.value}  •  Доступен {view.bundle.effective_status.value}")
+            self.release_summary.configure(text=(
+                f"Запрошен: {release_status_label(view.bundle.requested_status)}  •  "
+                f"Доступен: {release_status_label(view.bundle.effective_status)}"
+            ))
             for key, title, included, reason in view.sections:
                 self.section_tree.insert("", "end", values=(key, title, "да" if included else "нет", reason))
             lines = []
-            for issue in view.issues:
-                prefix = "Блокирует" if issue.blocking else "Замечание"
-                lines.append(f"{prefix} • {issue.field_id}\n{issue.message}\n{issue_action(issue)}")
+            self._last_release_issues = tuple(view.issues)
+            for group, level, message in issue_presentation(
+                view.issues, view.bundle.requested_status,
+            ):
+                lines.append(f"{group} • {level}\n{message}")
             if verification.messages:
                 lines.extend(verification.messages)
             text = "\n\n".join(lines) or "Замечаний нет."
         except (ValueError, OSError) as exc:
-            self.release_summary.configure(text=f"Запрошен {self.release_status_var.get()}  •  Выпуск недоступен")
+            self.release_summary.configure(text=f"Запрошен: {self.release_status_var.get()}  •  Выпуск недоступен")
             text = f"Блокирует • {exc}"
         self.issue_text.configure(state="normal")
         self.issue_text.delete("1.0", "end")
@@ -3782,7 +3815,7 @@ class CranePlanApp(tk.Tk):
             self._open_stage1_report(report_path)
 
     def _set_stage2_gate(self, gate) -> None:
-        self.stage2_gate_var.set(f"{gate.status} — {gate.reason}")
+        self.stage2_gate_var.set(f"{gate_status_label(gate.status)} — {gate.reason}")
         state = "normal" if gate.unlocked else "disabled"
         self.pprk_stage_locked = not gate.unlocked
         if gate.unlocked:
@@ -4445,12 +4478,6 @@ class CranePlanApp(tk.Tk):
             inputs = self._current_release_inputs()
             fingerprint = release_fingerprint(*inputs)
             view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
-            if view.bundle.requested_status != view.bundle.effective_status:
-                project, scenario, verification, _ = inputs
-                draft = replace(project, pprk_release=replace(project.pprk_release, status=ReleaseStatus.PRELIMINARY))
-                view = prepare_release(
-                    draft, scenario, verification, **self._release_stability_kwargs(),
-                )
             temp = TemporaryDirectory(dir=writable_temp_root(), prefix="craneplan_preview_")
             preview_path = Path(temp.name) / "preview.pdf"
             self.status.set("Формируется предпросмотр полного ППРк…")
@@ -4463,7 +4490,7 @@ class CranePlanApp(tk.Tk):
                     lines = (page.extract_text() or "").strip().splitlines()
                     titles.append(lines[0][:100] if lines else f"Лист {number}")
             dialog = tk.Toplevel(self)
-            dialog.title(f"Предпросмотр ППРк — {view.bundle.effective_status.value}")
+            dialog.title(f"Предпросмотр ППРк — {release_status_label(view.bundle.effective_status)}")
             dialog.geometry(f"{min(1080,self.winfo_screenwidth()-40)}x{min(720,self.winfo_screenheight()-80)}")
             dialog.transient(self)
             dialog.grab_set()
@@ -4492,7 +4519,9 @@ class CranePlanApp(tk.Tk):
             dialog.protocol("WM_DELETE_WINDOW", close)
             tree.selection_set("0")
             self.preview_fingerprint = fingerprint
-            self.report_selection_var.set(f"Предпросмотр актуален • {view.bundle.effective_status.value} • {len(titles)} стр.")
+            self.report_selection_var.set(
+                f"Предпросмотр актуален • {release_status_label(view.bundle.effective_status)} • {len(titles)} стр."
+            )
             self._watch_preview_sources(fingerprint)
             self.status.set("Предпросмотр готов.")
         except Exception as exc:

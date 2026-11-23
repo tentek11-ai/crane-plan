@@ -357,7 +357,7 @@ def test_stage2_gate_widget_is_visible_locked_then_unlocks_with_exact_reason():
     app.stage2_preview_button = Widget()
     app.stage2_save_button = Widget()
     app._set_stage2_gate(Stage2Gate(False, "STALE", "Повторите расчёт"))
-    assert "STALE" in app.stage2_gate_var.get()
+    assert "Устарело" in app.stage2_gate_var.get()
     assert app.stage2_preview_button.options["state"] == "disabled"
     assert app.workflow_stage is WorkflowStage.ARRANGEMENT
     app._set_stage2_gate(Stage2Gate(True, "CURRENT", "Доступен"))
@@ -913,8 +913,12 @@ def test_reopen_restores_accepted_scenario_for_stage2(tmp_path):
     protocol = SimpleNamespace(name="protocol")
 
     with patch(
-        "crane_plan.app.load_accepted_stage1_release_inputs",
-        return_value=(accepted, protocol),
+        "crane_plan.app.resolve_accepted_release_inputs",
+        return_value=SimpleNamespace(
+            scenario=accepted,
+            verification=protocol,
+            variant_id="accepted-variant",
+        ),
     ):
         app._restore_accepted_release_inputs(project())
 

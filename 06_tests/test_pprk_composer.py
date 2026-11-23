@@ -152,6 +152,36 @@ def complete_approvals():
 
 
 class PPRKComposerTests(unittest.TestCase):
+    def test_release_presentation_uses_only_russian_status_labels(self):
+        from crane_plan.release_presentation import release_status_label
+
+        self.assertEqual(
+            [release_status_label(status) for status in ReleaseStatus],
+            [
+                "Предварительный",
+                "На проверке",
+                "На согласовании",
+                "Утверждён",
+                "Для производства работ",
+            ],
+        )
+
+    def test_release_presentation_groups_internal_fields_without_showing_codes(self):
+        from crane_plan.pprk_models import CompletenessIssue
+        from crane_plan.release_presentation import issue_group, issue_presentation
+
+        issues = (
+            CompletenessIssue("PPRK_PROTOCOL_REQUIRED", "Выполните расчёт.", True, "verification.protocol"),
+            CompletenessIssue("PPRK_ADDRESS_REQUIRED", "Не заполнен адрес.", False, "object_address"),
+        )
+        rows = issue_presentation(issues, ReleaseStatus.PRELIMINARY)
+        visible = "\n".join(" ".join(row) for row in rows)
+
+        self.assertEqual(issue_group(issues[0]), "Расчёт")
+        self.assertEqual(issue_group(issues[1]), "Реквизиты")
+        for token in ("PPRK_PROTOCOL_REQUIRED", "verification.protocol", "object_address"):
+            self.assertNotIn(token, visible)
+
     def setUp(self):
         # Controlled verified normative evidence isolates the approval/external
         # matrix; the real unresolved registry is tested by final hardening.

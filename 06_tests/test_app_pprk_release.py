@@ -67,6 +67,14 @@ def test_resolve_accepted_release_inputs_rejects_missing_or_stale_package(monkey
 
 
 class ReleaseEditorTests(unittest.TestCase):
+    def test_preliminary_status_changes_only_through_explicit_action(self):
+        ui = MagicMock()
+
+        CranePlanApp._select_preliminary_release(ui)
+
+        ui.release_status_var.set.assert_called_once_with("Предварительный")
+        ui._refresh_completeness.assert_called_once_with()
+
     def test_stage2_confirmation_is_advisory_for_preliminary_and_required_later(self):
         from crane_plan.accepted_release import AcceptedReleaseInputs
         from crane_plan.stage2_logistics import build_stage2_logistics_confirmation
