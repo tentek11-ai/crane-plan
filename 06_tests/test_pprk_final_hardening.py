@@ -134,7 +134,8 @@ class FinalHardeningTests(unittest.TestCase):
             legacy = load_project(path)
             self.assertFalse(legacy.loads[0].rigging_verified)
             self.assertEqual(legacy.pprk_release.issue_date, "")
-            self.assertFalse(build_pprk_context(legacy, scenario, verification).active_loads[0].confirmed)
+            active = build_pprk_context(legacy, scenario, verification).active_loads
+            self.assertFalse(next(item for item in active if item.load_index >= 0).confirmed)
             self.assertEqual(before, path.read_bytes())
 
     def test_load_editor_collection_preserves_explicit_rigging_evidence(self):
@@ -147,8 +148,9 @@ class FinalHardeningTests(unittest.TestCase):
         project, scenario, verification = _fixture()
         project.loads = [load]
         context = build_pprk_context(project, scenario, verification)
-        self.assertTrue(context.active_loads[0].confirmed)
-        self.assertIn(("Ветвей", "4"), context.active_loads[0].sling_fields)
+        active = next(item for item in context.active_loads if item.load_index >= 0)
+        self.assertTrue(active.confirmed)
+        self.assertIn(("Ветвей", "4"), active.sling_fields)
 
     def test_section_axes_and_clearance_equation_use_actual_verified_jib_levels(self):
         with TemporaryDirectory() as tmp:
@@ -290,7 +292,8 @@ class FinalHardeningTests(unittest.TestCase):
         project.loads[0] = replace(project.loads[0], rigging_type="", rigging_branch_count=None,
                                   sling_identification="", rigging_evidence="", rigging_verified=False)
         context = build_pprk_context(project, scenario, verification)
-        self.assertFalse(context.active_loads[0].confirmed)
+        active = next(item for item in context.active_loads if item.load_index >= 0)
+        self.assertFalse(active.confirmed)
         self.assertIn("PPRK_RIGGING_EVIDENCE_REQUIRED", {i.code for i in context.completeness_issues})
 
     def test_all_calculated_pages_bind_selected_number_and_protocol(self):

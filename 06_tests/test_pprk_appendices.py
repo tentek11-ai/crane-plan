@@ -46,8 +46,14 @@ class AppendixTests(unittest.TestCase):
         import pdfplumber
         with tempfile.TemporaryDirectory() as tmp:
             path = self.render_mixed_packet(tmp, "REFERENCE STATUS")
-            for page in PdfReader(path).pages:
-                self.assertIn("REFERENCE STATUS", page.extract_text())
+            pages = PdfReader(path).pages
+            self.assertIn("REFERENCE STATUS", pages[0].extract_text())
+            for page in pages[1:]:
+                text = page.extract_text()
+                self.assertTrue(
+                    "REFERENCE STATUS" in text or "Статус: ограниченный выпуск" in text,
+                    text,
+                )
             with pdfplumber.open(path) as pdf:
                 page = pdf.pages[-1]
                 image, = page.images
@@ -78,7 +84,7 @@ class AppendixTests(unittest.TestCase):
             rigging_capacity_kg=2500, rigging_evidence="Испытательный паспорт 123", rigging_verified=True),
             Load("Неактивный", 1, 2, 3, 4, 5, active=False)])
         self.assertTrue(hasattr(bundle, "active_loads"), "bundle must bind immutable load payload")
-        load, = bundle.active_loads
+        load = next(item for item in bundle.active_loads if item.load_index >= 0)
         self.assertEqual((load.load_index, load.name, load.load_kg, load.rigging_kg, load.total_kg, load.dimensions_m), (0, "Щит опалубки", 1800, 120, 1920, (3, 1.2, 2.8)))
         self.assertEqual(load.operation_ids, ("OP-W1-L1",))
         self.assertTrue(load.confirmed)
@@ -220,7 +226,7 @@ class AppendixTests(unittest.TestCase):
     def test_missing_required_dimensions_and_unconfirmed_values_remain_visible(self):
         _, bundle = composed()
         api = self.api()
-        load, = bundle.active_loads
+        load = next(item for item in bundle.active_loads if item.load_index >= 0)
         card, = api.build_slinging_cards(replace(bundle, active_loads=(replace(load, dimensions_m=(3, None, 2)),)))
         self.assertIn("НЕ ЗАПОЛНЕНО", card.placeholder)
         self.assertTrue(card.issues)
@@ -230,7 +236,7 @@ class AppendixTests(unittest.TestCase):
 
     def test_incomplete_dimension_tuple_cannot_publish_a_scheme(self):
         _, bundle = composed()
-        load, = bundle.active_loads
+        load = next(item for item in bundle.active_loads if item.load_index >= 0)
         card, = self.api().build_slinging_cards(replace(bundle, active_loads=(replace(load, dimensions_m=(3, 2)),)))
         self.assertEqual(card.asset_id, "")
         self.assertIn("НЕ ЗАПОЛНЕНО", card.placeholder)

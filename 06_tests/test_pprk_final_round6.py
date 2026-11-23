@@ -46,7 +46,7 @@ class Round6Tests(unittest.TestCase):
                 with self.subTest(field=field, value=value):
                     changed = deepcopy(project)
                     setattr(changed.loads[0], field, value)
-                    self.assertEqual(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed, expected)
+                    self.assertEqual(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed, expected)
 
     def test_absence_with_intervening_reference_or_mark_is_not_evidence_in_any_role(self):
         values = ("Паспорта №123 нет", "Паспорт №123 нет", "Строп 4СК нет",
@@ -177,6 +177,7 @@ class Round6Tests(unittest.TestCase):
                             require_saveable_release(prepare_release(project, scenario, checked), checked)
                         except ValueError as error:
                             self.fail(f"Concrete role identities cannot be rejected: {error}")
+                        r2.authorize_production(project, scenario, checked)
                         output = r2.save_via_gui(project, scenario, checked, root / str(index) / "production")
                         card = next(p.extract_text() for p in PdfReader(output).pages if p.extract_text().startswith("Строповка:"))
                         self.assertIn("Подтверждение исходных данных\nПОДТВЕРЖДЕНО", card)

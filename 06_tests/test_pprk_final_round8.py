@@ -126,6 +126,7 @@ class Round8Tests(unittest.TestCase):
                             require_saveable_release(prepare_release(project, scenario, checked), checked)
                         except ValueError as error:
                             self.fail(f"Complete linked title/date must be eligible: {error}")
+                        r2.authorize_production(project, scenario, checked)
                         output = r2.save_via_gui(project, scenario, checked, root / str(index) / "production")
                         card = next(p.extract_text() for p in PdfReader(output).pages if p.extract_text().startswith("Строповка:"))
                         self.assertIn("Подтверждение исходных данных\nПОДТВЕРЖДЕНО", card)

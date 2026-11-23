@@ -173,19 +173,19 @@ class Round4Tests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             project, scenario = r3.round2.ready(Path(tmp) / "fixture")
             checked = r3.verify(project, scenario)
-            self.assertTrue(build_pprk_context(project, scenario, checked).active_loads[0].confirmed)
+            self.assertTrue(r2.first_special_load(build_pprk_context(project, scenario, checked)).confirmed)
             values = ("Номер: НЕ ЗАПОЛНЕНО", "Паспорт: НЕ ПРОВЕРЕНО", "Тип оснастки отсутствует",
                       " номер__не___заполнено ", "ПАСПОРТ__Н.Е.П.Р.О.В.Е.Р.Е.Н.О", "ТипоснасткиОТСУТСТВУЕТ")
             for field in ("rigging_type", "sling_identification", "rigging_evidence"):
                 for value in values:
                     with self.subTest(field=field, value=value):
                         changed = deepcopy(project); setattr(changed.loads[0], field, value)
-                        self.assertFalse(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
+                        self.assertFalse(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
             for field, value in (("rigging_type", "Тип: канатный четырёхветвевой"),
                                  ("sling_identification", "Номер: НЕТТО-42"), ("rigging_evidence", "Паспорт No.42: ПРОВЕРЕНО")):
                 with self.subTest(valid_field=field):
                     changed = deepcopy(project); setattr(changed.loads[0], field, value)
-                    self.assertTrue(build_pprk_context(changed, scenario, r3.verify(changed, scenario)).active_loads[0].confirmed)
+                    self.assertTrue(r2.first_special_load(build_pprk_context(changed, scenario, r3.verify(changed, scenario))).confirmed)
 
     def test_labeled_placeholders_are_pending_on_physical_cards_and_block_production(self):
         with TemporaryDirectory() as tmp:
@@ -223,6 +223,7 @@ class Round4Tests(unittest.TestCase):
             with patch.object(regulations, "DEFAULT_REGISTRY_PATH", registry):
                 checked = r3.verify(project, scenario)
                 require_saveable_release(prepare_release(project, scenario, checked), checked)
+                r3.round2.authorize_production(project, scenario, checked)
                 output = r3.save_via_gui(project, scenario, checked, root / "production")
             card = next(p.extract_text() for p in PdfReader(output).pages if p.extract_text().startswith("Строповка:"))
             self.assertIn("Подтверждение исходных данных\nПОДТВЕРЖДЕНО", card)
@@ -236,11 +237,11 @@ class Round4Tests(unittest.TestCase):
                           "Неуказанный строп", "Отсутствующий паспорт", "Ожидающий подтверждения", "Подлежит уточнению"):
                 with self.subTest(missing=value):
                     changed = deepcopy(project); changed.loads[0].rigging_evidence = value
-                    self.assertFalse(build_pprk_context(changed, scenario, r3.verify(changed, scenario)).active_loads[0].confirmed)
+                    self.assertFalse(r2.first_special_load(build_pprk_context(changed, scenario, r3.verify(changed, scenario))).confirmed)
             for value in ("Уточнённый паспорт №42", "Паспорт: ПРОВЕРЕННЫЙ №42", "Паспорт No.42: ПРОВЕРЕНО"):
                 with self.subTest(valid=value):
                     changed = deepcopy(project); changed.loads[0].rigging_evidence = value
-                    self.assertTrue(build_pprk_context(changed, scenario, r3.verify(changed, scenario)).active_loads[0].confirmed)
+                    self.assertTrue(r2.first_special_load(build_pprk_context(changed, scenario, r3.verify(changed, scenario))).confirmed)
 
     def test_expanded_and_unused_namespace_uris_are_scanned_before_publication(self):
         with TemporaryDirectory() as tmp:

@@ -361,7 +361,10 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(calls[0][2][0].status, selected.status)
         self.assertEqual(calls[0][2], [selected])
         self.assertIsNotNone(calls[0][3].get("bundle"))
-        self.assertIn("НЕ ДЛЯ ВЫПУСКА", calls[0][3]["document_status"])
+        self.assertEqual(
+            calls[0][3]["document_status"],
+            "ПРЕДВАРИТЕЛЬНО — НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ",
+        )
 
     def test_save_is_blocked_before_files_for_expert_status(self):
         project, scenario, verified = _fixture()

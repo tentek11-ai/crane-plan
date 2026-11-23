@@ -14,11 +14,19 @@ from reportlab.pdfgen.canvas import Canvas
 
 from test_full_pprk_end_to_end import build_fixture, verify, save_via_gui, external_fixture
 from test_pprk_composer import complete_approvals, verified_required_documents
+from crane_plan.models import LogisticsZone, LogisticsZoneKind, LogisticsZoneOrigin, LogisticsZoneState
 from crane_plan.pprk_models import ExternalDocument, ReleaseStatus
 from crane_plan.pprk_context import build_pprk_context
 from crane_plan.pprk_regulations import load_release_regulations
 from crane_plan.pprk_release_validation import validate_release_pdf
-from crane_plan.pprk_release_workflow import prepare_release, require_saveable_release
+from crane_plan.pprk_release_workflow import (
+    bind_approved_revision,
+    prepare_release,
+    release_revision_fingerprint,
+    require_saveable_release,
+)
+from crane_plan.recalculation import engineering_input_sha256
+from crane_plan.stage2_logistics import build_stage2_logistics_confirmation
 from crane_plan.project_io import create_project_folder
 from crane_plan.report import generate_report
 
@@ -41,6 +49,42 @@ def ready(directory):
     ids = {d.document_id for d in project.pprk_release.external_documents}
     project.pprk_release.external_documents.extend(d for d in verified_required_documents() if d.document_id not in ids)
     return project, scenario
+
+
+def first_special_load(context):
+    return next(item for item in context.active_loads if item.load_index >= 0)
+
+
+def authorize_production(project, scenario, verification):
+    slots = tuple(range(1, len(scenario.placements) + 1))
+    project.site.logistics_zones = [
+        LogisticsZone(
+            "UNLOAD-TEST", LogisticsZoneKind.UNLOADING,
+            list(project.site.unloading_zone), slots, "0",
+            LogisticsZoneOrigin.USER_ADJUSTED, state=LogisticsZoneState.VALID,
+        ),
+        LogisticsZone(
+            "STORAGE-TEST", LogisticsZoneKind.STORAGE,
+            [(x, y + 1.0) for x, y in project.site.storage_zones[0]], slots, "0",
+            LogisticsZoneOrigin.USER_ADJUSTED, state=LogisticsZoneState.VALID,
+        ),
+    ]
+    stage1_sha256 = engineering_input_sha256(project)
+    project.pprk_release.stage2_logistics_confirmation = build_stage2_logistics_confirmation(
+        project,
+        scenario,
+        variant_id="0",
+        stage1_sha256=stage1_sha256,
+        confirmed_by="Инженер",
+        confirmed_at="2026-11-23T15:00:00+03:00",
+    )
+    revision = release_revision_fingerprint(project, scenario, verification, 0)
+    project.pprk_release = bind_approved_revision(
+        project.pprk_release,
+        fingerprint=revision,
+        approved_by="Утверждающий У.У.",
+        approved_at="2026-11-23T15:00:00+03:00",
+    )
 
 
 class Round2Tests(unittest.TestCase):
@@ -68,7 +112,7 @@ class Round2Tests(unittest.TestCase):
                     with self.subTest(field=field, value=value):
                         changed = deepcopy(project)
                         setattr(changed.loads[0], field, value)
-                        self.assertFalse(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
+                        self.assertFalse(first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
 
     def assert_gui_atomic_rejection(self, project, scenario, verification, directory, reason=None):
         folder = create_project_folder(directory / "gui-projects", project)
@@ -220,7 +264,7 @@ class Round2Tests(unittest.TestCase):
             project.loads[0].rigging_type = "\u200b НЕ ЗАПОЛНЕНО \u00a0"
             checked = verify(project, scenario)
             context = build_pprk_context(project, scenario, checked)
-            self.assertFalse(context.active_loads[0].confirmed)
+            self.assertFalse(first_special_load(context).confirmed)
             self.assertIn("PPRK_RIGGING_EVIDENCE_REQUIRED", {i.code for i in context.completeness_issues})
             path = save_via_gui(project, scenario, checked, directory / "draft")
             cards = [p.extract_text() for p in PdfReader(path).pages if p.extract_text().startswith("Строповка:")]

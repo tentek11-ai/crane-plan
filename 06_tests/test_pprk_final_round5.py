@@ -51,7 +51,7 @@ class Round5Tests(unittest.TestCase):
                 with self.subTest(field=field, value=value):
                     changed = deepcopy(project)
                     setattr(changed.loads[0], field, value)
-                    self.assertEqual(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed, expected)
+                    self.assertEqual(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed, expected)
 
     def test_negative_russian_stems_cover_inflection_anywhere_in_each_field(self):
         with TemporaryDirectory() as tmp:
@@ -85,14 +85,14 @@ class Round5Tests(unittest.TestCase):
                     with self.subTest(field=field, comment=comment):
                         changed = deepcopy(project)
                         setattr(changed.loads[0], field, identity + ". " + comment)
-                        self.assertTrue(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
+                        self.assertTrue(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
             # These identities belong to their respective roles, not every field.
             for field, value in (("sling_identification", "НЕТТО-42"), ("sling_identification", "No.42"),
                                  ("rigging_evidence", "Уточнённый паспорт №42")):
                 with self.subTest(field=field, value=value):
                     changed = deepcopy(project)
                     setattr(changed.loads[0], field, value)
-                    self.assertTrue(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
+                    self.assertTrue(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
 
     def test_quality_statements_alone_do_not_identify_rigging_or_document(self):
         with TemporaryDirectory() as tmp:
@@ -116,7 +116,7 @@ class Round5Tests(unittest.TestCase):
                 with self.subTest(field=field, positive="Дефектов — нет"):
                     changed = deepcopy(project)
                     setattr(changed.loads[0], field, identity + ". Дефектов — нет.")
-                    self.assertTrue(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
+                    self.assertTrue(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
 
     def test_quality_lists_and_labels_still_require_identifying_information(self):
         with TemporaryDirectory() as tmp:
@@ -131,7 +131,7 @@ class Round5Tests(unittest.TestCase):
                     with self.subTest(field=field, comment=comment):
                         changed = deepcopy(project)
                         setattr(changed.loads[0], field, identity + ". " + comment)
-                        self.assertTrue(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
+                        self.assertTrue(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
 
     def test_qualifiers_do_not_turn_essential_absence_or_quality_only_text_into_identity(self):
         with TemporaryDirectory() as tmp:
@@ -147,7 +147,7 @@ class Round5Tests(unittest.TestCase):
                     with self.subTest(field=field, positive=comment):
                         changed = deepcopy(project)
                         setattr(changed.loads[0], field, identity + ". " + comment)
-                        self.assertTrue(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed)
+                        self.assertTrue(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed)
 
     def test_reviewer_phrases_are_pending_in_physical_draft_and_block_all_advanced_statuses(self):
         with TemporaryDirectory() as tmp:
@@ -186,6 +186,7 @@ class Round5Tests(unittest.TestCase):
                 project.pprk_release.status = ReleaseStatus.PRODUCTION
                 checked = r2.verify(project, scenario)
                 require_saveable_release(prepare_release(project, scenario, checked), checked)
+                r2.authorize_production(project, scenario, checked)
                 output = r2.save_via_gui(project, scenario, checked, root / "production")
                 card = next(p.extract_text() for p in PdfReader(output).pages if p.extract_text().startswith("Строповка:"))
                 self.assertIn("Подтверждение исходных данных\nПОДТВЕРЖДЕНО", card)

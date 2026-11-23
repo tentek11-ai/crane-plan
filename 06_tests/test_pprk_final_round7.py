@@ -51,7 +51,7 @@ class Round7Tests(unittest.TestCase):
             with self.subTest(value=value):
                 changed = deepcopy(project)
                 changed.loads[0].rigging_evidence = value
-                self.assertEqual(build_pprk_context(changed, scenario, checked).active_loads[0].confirmed, expected)
+                self.assertEqual(r2.first_special_load(build_pprk_context(changed, scenario, checked)).confirmed, expected)
 
     def test_numeric_metrics_and_unlinked_dates_are_not_document_identity(self):
         with TemporaryDirectory() as tmp:
@@ -76,7 +76,7 @@ class Round7Tests(unittest.TestCase):
                     loaded = load_project(path)
                     self.assertEqual(loaded.loads[0].rigging_evidence, value)
                     self.assertIs(loaded.loads[0].rigging_verified, True)
-                    self.assertFalse(build_pprk_context(loaded, scenario, r2.verify(loaded, scenario)).active_loads[0].confirmed)
+                    self.assertFalse(r2.first_special_load(build_pprk_context(loaded, scenario, r2.verify(loaded, scenario))).confirmed)
                     self.assertEqual(path.read_bytes(), before)
 
     def test_exact_metric_cards_are_pending_drafts_and_all_advanced_saves_are_atomic(self):
@@ -120,6 +120,7 @@ class Round7Tests(unittest.TestCase):
                             require_saveable_release(prepare_release(project, scenario, checked), checked)
                         except ValueError as error:
                             self.fail(f"A linked document identity must be eligible: {error}")
+                        r2.authorize_production(project, scenario, checked)
                         output = r2.save_via_gui(project, scenario, checked, root / str(index) / "production")
                         card = next(p.extract_text() for p in PdfReader(output).pages if p.extract_text().startswith("Строповка:"))
                         self.assertIn("Подтверждение исходных данных\nПОДТВЕРЖДЕНО", card)
