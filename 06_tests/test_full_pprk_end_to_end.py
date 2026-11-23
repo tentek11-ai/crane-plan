@@ -329,7 +329,7 @@ class GuiReleaseRegressionTests(unittest.TestCase):
             self.assertEqual(path.name, "ППРк_предварительный.pdf")
             title = PdfReader(path).pages[0].extract_text()
             self.assertIn("предварительная автоматизированная редакция", title)
-            self.assertIn("НЕ ДЛЯ ВЫПУСКА", title)
+            self.assertIn("НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ", title)
             protocol = json.loads((path.parent / "calculation_protocol_v21.json").read_text(encoding="utf-8"))
             self.assertEqual(protocol["input_sha256"], verification.protocol.input_sha256)
 
@@ -594,7 +594,7 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         self.assertTrue(any("консервативной грузовой характеристике" in text for text in self.verification.messages))
         self.assertEqual(self.release.bundle.effective_status, ReleaseStatus.PRELIMINARY)
         self.assertIn("предварительная автоматизированная редакция", self.texts[0])
-        self.assertIn("НЕ ДЛЯ ВЫПУСКА", self.texts[0])
+        self.assertIn("НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ", self.texts[0])
         for index in (0, 1):
             self.assertTrue(any(c.crane_id == f"SCENARIO-1-CRANE-{index + 1}" and c.passed
                 for c in self.verification.engine_result.verification.checks))

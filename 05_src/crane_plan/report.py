@@ -1020,12 +1020,15 @@ def _apply_document_status(path: Path, text: str, *, reference_page_start: int |
         height = float(page.mediabox.height)
         packet = io.BytesIO()
         overlay = Canvas(packet, pagesize=(width, height))
-        if reference_page_start is not None and page_number >= reference_page_start:
+        if page_number != 1:
             from .pprk_text_report import _draw_cell_text
-            # Reserve the right footer for the physical page number. Reference
-            # images start above 18 mm; this bounded status cell ends at 13 mm.
-            _draw_cell_text(overlay, text, 20 * mm, 5 * mm, width - 75 * mm, 8 * mm,
-                            font_size=10, placeholder=True)
+            compact = (
+                "Статус: Предварительный"
+                if text.startswith("ПРЕДВАРИТЕЛЬНО")
+                else "Статус: ограниченный выпуск"
+            )
+            _draw_cell_text(overlay, compact, 20 * mm, 5 * mm, width - 75 * mm, 8 * mm,
+                            font_size=8, placeholder=True)
             overlay.save()
             packet.seek(0)
             writer.add_page(page)

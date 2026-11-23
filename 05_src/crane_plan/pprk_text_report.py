@@ -34,7 +34,7 @@ _SERVICE_ORDER = (
     "service.familiarization",
     "service.contents",
 )
-_PLACEHOLDER_PREFIX = "⟦НЕ ЗАПОЛНЕНО:"
+_PLACEHOLDER_PREFIX = "⟦Не заполнено"
 
 
 class _SectionHeading(Paragraph):
@@ -87,10 +87,9 @@ def _frame(canvas: Canvas, page_number: int, total_pages: int | None = None) -> 
 
 def _field_text(value: object) -> tuple[str, bool]:
     text = "" if value is None else str(value).strip()
-    if text.startswith(_PLACEHOLDER_PREFIX):
-        text = text.removeprefix("⟦").removesuffix("⟧")
-        return text, True
-    return text or "____________________________", False
+    if text.startswith((_PLACEHOLDER_PREFIX, "⟦НЕ ЗАПОЛНЕНО")):
+        return "Не заполнено", True
+    return (text, False) if text else ("Не заполнено", True)
 
 
 def _draw_wrapped(
@@ -111,7 +110,7 @@ def _draw_wrapped(
         fontSize=font_size,
         leading=leading,
         alignment=alignment,
-        textColor=colors.HexColor("#C00000") if placeholder else colors.black,
+        textColor=colors.HexColor("#808080") if placeholder else colors.black,
     )
     paragraph = Paragraph(escape(text).replace("\n", "<br/>"), style)
     _, height = paragraph.wrap(width, 70 * mm)
@@ -148,7 +147,7 @@ def _draw_cell_text(
             fontSize=candidate,
             leading=candidate + 0.8,
             alignment=alignment,
-            textColor=colors.HexColor("#C00000") if placeholder else colors.black,
+            textColor=colors.HexColor("#808080") if placeholder else colors.black,
         )
         paragraph = Paragraph(safe_text, style)
         _, wrapped_height = paragraph.wrap(max(1, width - 2.4 * mm), max(1, height - 1.4 * mm))
@@ -247,11 +246,11 @@ def draw_title_page(
         y -= row_height
     city, city_missing = _field_text(fields.get("issue_city"))
     year, year_missing = _field_text(fields.get("issue_year"))
-    canvas.setFillColor(colors.HexColor("#C00000") if city_missing or year_missing else colors.black)
+    canvas.setFillColor(colors.HexColor("#808080") if city_missing or year_missing else colors.black)
     canvas.setFont(_font(), 9)
     canvas.drawCentredString(width / 2, 23 * mm, f"{city}, {year}")
     issue_date, date_missing = _field_text(fields.get("issue_date"))
-    canvas.setFillColor(colors.HexColor("#C00000") if date_missing else colors.black)
+    canvas.setFillColor(colors.HexColor("#808080") if date_missing else colors.black)
     canvas.setFont(_font(), 7)
     canvas.drawCentredString(width / 2, 18 * mm, f"Дата выпуска: {issue_date}")
     canvas.setFillColor(colors.black)
@@ -392,10 +391,9 @@ def _draw_contents_page(
 def _paragraph_markup(text: str) -> str:
     result: list[str] = []
     position = 0
-    for match in re.finditer(r"⟦НЕ ЗАПОЛНЕНО:\s*([^⟧]+)⟧", text):
+    for match in re.finditer(r"⟦(?:НЕ ЗАПОЛНЕНО(?::\s*[^⟧]+)?|Не заполнено)⟧", text):
         result.append(escape(text[position : match.start()]))
-        marker = escape(f"НЕ ЗАПОЛНЕНО: {match.group(1).strip()}")
-        result.append(f'<font color="#C00000">{marker}</font>')
+        result.append('<font color="#808080">Не заполнено</font>')
         position = match.end()
     result.append(escape(text[position:]))
     return "".join(result)
@@ -479,7 +477,7 @@ def build_explanatory_note_story(
         story.append(_SectionHeading(part.part_id, escape(part.title), heading_style))
         paragraphs = [item.strip() for item in part.rendered_text.split("\n\n") if item.strip()]
         if not paragraphs:
-            paragraphs = ["⟦НЕ ЗАПОЛНЕНО: section_text⟧"]
+            paragraphs = ["⟦Не заполнено⟧"]
         for paragraph in paragraphs:
             story.append(Paragraph(_paragraph_markup(paragraph), body_style))
         reference_keys = tuple(

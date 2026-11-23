@@ -185,6 +185,26 @@ class PdfWorkspaceTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_preliminary_red_status_text_is_only_on_title_page(self):
+        project = sample_project()
+        scenario = ScenarioResult(
+            "PASS", [Placement("c", "130 EC-B 6", -20, 0, [0], 25, 55)],
+            [], [], 3.5, 1,
+        )
+        full_status = "ПРЕДВАРИТЕЛЬНО — НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = generate_report(
+                Path(tmp) / "preliminary.pdf",
+                project,
+                [scenario],
+                document_status=full_status,
+            )
+            texts = [page.extract_text() or "" for page in PdfReader(path).pages]
+
+        self.assertIn(full_status, texts[0])
+        self.assertTrue(all(full_status not in text for text in texts[1:]))
+        self.assertTrue(all("Статус: Предварительный" in text for text in texts[1:]))
+
     def test_generated_pprk_contains_separate_sozr_sheet_and_warning_comment(self):
         project=sample_project()
         project.warning_acceptances=[WarningAcceptance("WARN-1","a"*64,"согласовано с ответственным специалистом")]
@@ -208,8 +228,9 @@ class ReportTests(unittest.TestCase):
                 document_status="НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
             )
             texts=[page.extract_text() or "" for page in PdfReader(path).pages]
-            self.assertTrue(all("НЕ ДЛЯ ВЫПУСКА" in text for text in texts))
-            self.assertTrue(all("ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА" in text for text in texts))
+            self.assertIn("НЕ ДЛЯ ВЫПУСКА", texts[0])
+            self.assertIn("ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА", texts[0])
+            self.assertTrue(all("НЕ ДЛЯ ВЫПУСКА" not in text for text in texts[1:]))
 
     def test_rejected_preview_has_rejection_watermark(self):
         project=sample_project()

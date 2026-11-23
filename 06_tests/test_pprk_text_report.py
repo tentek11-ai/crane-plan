@@ -292,7 +292,7 @@ class PPRKTextReportTests(unittest.TestCase):
         self.assertIn("ПОЯСНИТЕЛЬНАЯ ЗАПИСКА", text)
         self.assertIn("LONG-01", text)
         self.assertIn("LONG-45", text)
-        self.assertIn("НЕ ЗАПОЛНЕНО: developer_name", text)
+        self.assertIn("Не заполнено", text)
         self.assertIn("Перемещение груза над людьми запрещается", text)
         for forbidden in ("SOURCE-ANALOGUE", "PRIVATE-DISTRICT", "PRIVATE-DESIGNER", "PRIVATE-PROJECT-CODE"):
             self.assertNotIn(forbidden, text)
@@ -471,7 +471,7 @@ class PPRKTextReportTests(unittest.TestCase):
         story = build_explanatory_note_story(replace(bundle, parts=parts))
         markup = " ".join(getattr(item, "text", "") for item in story)
 
-        self.assertIn('<font color="#C00000">НЕ ЗАПОЛНЕНО: clearance_m</font>', markup)
+        self.assertIn('<font color="#808080">Не заполнено</font>', markup)
         self.assertNotIn("⟦", markup)
 
 

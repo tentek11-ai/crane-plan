@@ -123,13 +123,13 @@ _LOAD_HEADER = ["№", "Груз", "Груз, кг", "Оснастка, кг", "
 
 def _load_schedule_rows(source, item_start: int, item_end: int) -> list[list[str]]:
     if source is None:
-        return [_LOAD_HEADER, ["", "НЕ ЗАПОЛНЕНО: исходные данные грузов в комплекте", "", "", "", "", ""]]
+        return [_LOAD_HEADER, ["", "Не заполнено", "", "", "", "", ""]]
     active = [item for item in (source.loads if isinstance(source, ProjectInput) else source) if item.active]
     rows = [_LOAD_HEADER]
     for index, load in enumerate(active[item_start:item_end], item_start + 1):
         rows.append([
             str(index), load.name, f"{load.load_kg:g}", f"{load.rigging_kg:g}",
-            f"{load.total_kg:g}", "×".join(f"{value:g}" for value in (load.dimensions_m if isinstance(load, PPRKActiveLoad) else (load.length_m, load.width_m, load.height_m))), str(load.lifts) if load.lifts is not None else "НЕ ЗАПОЛНЕНО",
+            f"{load.total_kg:g}", "×".join(f"{value:g}" for value in (load.dimensions_m if isinstance(load, PPRKActiveLoad) else (load.length_m, load.width_m, load.height_m))), str(load.lifts) if load.lifts is not None else "Не заполнено",
         ])
     return rows
 
@@ -662,8 +662,8 @@ def draw_calculated_sheet(canvas, sheet, context):
         canvas.saveState()
         canvas.setFillColor(colors.black)
         canvas.setFont(report._font(), 6)
-        text = (f"Вариант {context.scenario_index + 1}; протокол {context.protocol_run_id or 'НЕ ЗАПОЛНЕНО'}; "
-                f"результат {context.protocol_result_sha256[:12] or 'НЕ ЗАПОЛНЕНО'}")
+        text = (f"Вариант {context.scenario_index + 1}; протокол {context.protocol_run_id or 'Не заполнено'}; "
+                f"результат {context.protocol_result_sha256[:12] or 'Не заполнено'}")
         canvas.drawString(22 * mm, sheet.sheet_format.page_size[1] - 18 * mm, text)
         canvas.restoreState()
     def finish_page():

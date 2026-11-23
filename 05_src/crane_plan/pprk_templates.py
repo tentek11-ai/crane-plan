@@ -15,7 +15,7 @@ from .pprk_models import TemplateOverride
 
 DEFAULT_CATALOG_PATH = Path(__file__).parent / "assets" / "pprk" / "sections.json"
 DEFAULT_REGISTRY_PATH = Path(__file__).parents[2] / "02_processed_data" / "regulations" / "regulation_registry.csv"
-MISSING_VALUE_TEMPLATE = "⟦НЕ ЗАПОЛНЕНО: {name}⟧"
+MISSING_VALUE_TEMPLATE = "⟦Не заполнено⟧"
 ALLOWED_ORIGIN_STATUSES = frozenset({"typical", "calculated", "user", "external"})
 
 

@@ -255,7 +255,7 @@ class PPRKTemplateCatalogTests(unittest.TestCase):
         rendered = render_template_text("general", {"crane_model": "Liebherr 130 EC-B 6"}, [])
 
         self.assertIn("object_name", rendered.missing_variables)
-        self.assertIn("⟦НЕ ЗАПОЛНЕНО: object_name⟧", rendered.text)
+        self.assertIn("⟦Не заполнено⟧", rendered.text)
         self.assertIn("Liebherr 130 EC-B 6", rendered.text)
 
     def test_matching_override_survives_context_changes(self):

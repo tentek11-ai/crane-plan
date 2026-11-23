@@ -347,8 +347,9 @@ def prepare_release(
     sections = tuple((s.section_id, s.title, s.section_id in bundle.included_section_ids,
                       _reason(reasons[s.section_id])) for s in templates)
     status = None
-    if (bundle.effective_status == ReleaseStatus.PRELIMINARY
-            or verification.status.value not in ("VERIFIED", "VERIFIED_WITH_CONDITIONS")):
+    if bundle.effective_status == ReleaseStatus.PRELIMINARY:
+        status = "ПРЕДВАРИТЕЛЬНО — НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ"
+    elif verification.status.value not in ("VERIFIED", "VERIFIED_WITH_CONDITIONS"):
         status = "НЕ ДЛЯ ВЫПУСКА — ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА"
     return ReleaseView(
         project, scenario, bundle, sections, tuple(issues), status,
