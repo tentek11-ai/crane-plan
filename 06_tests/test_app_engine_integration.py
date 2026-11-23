@@ -583,6 +583,35 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(len(app.release_variant_combo.values), 2)
         self.assertIn("Вариант 2", app.release_variant_var.get())
 
+    def test_refresh_release_choices_never_exposes_internal_verification_codes(self):
+        app = object.__new__(CranePlanApp)
+        statuses = (
+            IntegrationStatus.VERIFIED,
+            IntegrationStatus.VERIFIED_WITH_CONDITIONS,
+            IntegrationStatus.EXPERT_REVIEW_REQUIRED,
+            IntegrationStatus.REJECTED,
+        )
+        app.scenario_verifications = [
+            SimpleNamespace(status=status, release_allowed=True) for status in statuses
+        ]
+        app.release_variant_var = FakeBooleanVar("")
+        app.release_variant_combo = FakeCombo()
+
+        app._refresh_release_variant_choices()
+
+        self.assertEqual(
+            app.release_variant_combo.values,
+            (
+                "Вариант 1 — Проверен",
+                "Вариант 2 — Проверен с условиями",
+                "Вариант 3 — Требуется экспертная проверка",
+                "Вариант 4 — Отклонён",
+            ),
+        )
+        visible = "\n".join(app.release_variant_combo.values)
+        for status in statuses:
+            self.assertNotIn(status.value, visible)
+
     def test_render_verification_includes_measured_values_and_protocol_identity(self):
         checks = (
             SimpleNamespace(code="REACH", measured_value=25.0, limit=60.0, units="m", operation_id="OP-W1-L1"),

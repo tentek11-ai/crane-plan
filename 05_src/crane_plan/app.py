@@ -82,6 +82,7 @@ from .release_presentation import (
     release_status_from_label,
     release_status_label,
     search_status_label,
+    verification_status_label,
 )
 from .restricted_zones import validate_zone
 from .runtime_paths import writable_temp_root
@@ -4054,7 +4055,7 @@ class CranePlanApp(tk.Tk):
                 engine_result=engine_result,protocol=protocol,
             )
             choices=tuple(
-                f"Вариант {number + 1} — {item.status.value}"
+                f"Вариант {number + 1} — {verification_status_label(item.status)}"
                 for number,item in enumerate(self.scenario_verifications)
             )
             self.release_variant_combo.configure(values=choices)
@@ -4111,7 +4112,7 @@ class CranePlanApp(tk.Tk):
 
     def _refresh_release_variant_choices(self) -> None:
         choices = tuple(
-            f"Вариант {index + 1} — {verification.status.value}"
+            f"Вариант {index + 1} — {verification_status_label(verification.status)}"
             for index, verification in enumerate(self.scenario_verifications)
         )
         self.release_variant_combo.configure(values=choices)
@@ -4122,13 +4123,7 @@ class CranePlanApp(tk.Tk):
         self._draw_selected_sozr()
 
     def _render_scenario_verification(self, verification: ScenarioVerificationV21) -> str:
-        labels = {
-            IntegrationStatus.VERIFIED: "ПРОВЕРЕН",
-            IntegrationStatus.VERIFIED_WITH_CONDITIONS: "ПРОВЕРЕН С УСЛОВИЯМИ",
-            IntegrationStatus.EXPERT_REVIEW_REQUIRED: "ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА",
-            IntegrationStatus.REJECTED: "ОТКЛОНЁН",
-        }
-        lines = [f"  НЕЗАВИСИМАЯ ПРОВЕРКА ЯДРОМ 2.1: {labels[verification.status]}"]
+        lines = [f"  НЕЗАВИСИМАЯ ПРОВЕРКА ЯДРОМ 2.1: {verification_status_label(verification.status).upper()}"]
         engine_result = verification.engine_result
         checked = engine_result.accepted_solution if engine_result and engine_result.accepted_solution else (
             engine_result.protocol.solution if engine_result and engine_result.protocol else None

@@ -29,6 +29,13 @@ _SEARCH_STATUS_LABELS = {
     "BLOCKED": "Расчёт заблокирован",
 }
 
+_VERIFICATION_STATUS_LABELS = {
+    "VERIFIED": "Проверен",
+    "VERIFIED_WITH_CONDITIONS": "Проверен с условиями",
+    "EXPERT_REVIEW_REQUIRED": "Требуется экспертная проверка",
+    "REJECTED": "Отклонён",
+}
+
 _ISSUE_GROUPS = (
     "Расчёт",
     "Грузы",
@@ -58,6 +65,11 @@ def gate_status_label(value: str) -> str:
 def search_status_label(value: object) -> str:
     raw = getattr(value, "value", value)
     return _SEARCH_STATUS_LABELS.get(str(raw), "Состояние расчёта неизвестно")
+
+
+def verification_status_label(value: object) -> str:
+    raw = getattr(value, "value", value)
+    return _VERIFICATION_STATUS_LABELS.get(str(raw), "Статус проверки неизвестен")
 
 
 def issue_group(issue: CompletenessIssue) -> str:
