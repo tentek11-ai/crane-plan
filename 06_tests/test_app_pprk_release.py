@@ -67,6 +67,71 @@ def test_resolve_accepted_release_inputs_rejects_missing_or_stale_package(monkey
 
 
 class ReleaseEditorTests(unittest.TestCase):
+    def test_release_revision_fingerprint_excludes_status_and_approval_binding(self):
+        from crane_plan.pprk_release_workflow import (
+            bind_approved_revision,
+            release_revision_fingerprint,
+        )
+
+        project, scenario, verification = _fixture()
+        original = release_revision_fingerprint(project, scenario, verification, 0)
+        project.pprk_release = bind_approved_revision(
+            replace(project.pprk_release, status=ReleaseStatus.APPROVED),
+            fingerprint="f" * 64,
+            approved_by="ГИП",
+            approved_at="2026-11-23T15:00:00+03:00",
+        )
+
+        self.assertEqual(
+            release_revision_fingerprint(project, scenario, verification, 0),
+            original,
+        )
+        project.pprk_release.title = "Изменённая редакция"
+        self.assertNotEqual(
+            release_revision_fingerprint(project, scenario, verification, 0),
+            original,
+        )
+
+    def test_production_requires_approval_of_the_current_release_revision(self):
+        from crane_plan.accepted_release import AcceptedReleaseInputs
+        from crane_plan.pprk_release_workflow import (
+            bind_approved_revision,
+            release_revision_fingerprint,
+        )
+
+        project, scenario, verification = _fixture()
+        project.pprk_release.status = ReleaseStatus.PRODUCTION
+        inputs = AcceptedReleaseInputs(
+            project, scenario, verification, 0, "VAR-1", "a" * 64,
+        )
+
+        unapproved = app.prepare_accepted_release(inputs)
+        self.assertEqual(unapproved.bundle.effective_status, ReleaseStatus.COORDINATION)
+        self.assertTrue(any(
+            issue.code == "PPRK_OFFICIAL_REVISION_REQUIRED" and issue.blocking
+            for issue in unapproved.issues
+        ))
+
+        revision = release_revision_fingerprint(project, scenario, verification, 0)
+        project.pprk_release = bind_approved_revision(
+            project.pprk_release,
+            fingerprint=revision,
+            approved_by="ГИП",
+            approved_at="2026-11-23T15:00:00+03:00",
+        )
+        approved = app.prepare_accepted_release(inputs)
+        self.assertFalse(any(
+            issue.code == "PPRK_OFFICIAL_REVISION_REQUIRED"
+            for issue in approved.issues
+        ))
+
+        project.pprk_release.title = "Новая редакция"
+        stale = app.prepare_accepted_release(inputs)
+        self.assertTrue(any(
+            issue.code == "PPRK_OFFICIAL_REVISION_REQUIRED" and issue.blocking
+            for issue in stale.issues
+        ))
+
     def test_preliminary_status_changes_only_through_explicit_action(self):
         ui = MagicMock()
 

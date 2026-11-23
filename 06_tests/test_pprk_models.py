@@ -17,6 +17,25 @@ from crane_plan.pprk_models import (  # noqa: E402
 
 
 class PPRKReleaseModelTests(unittest.TestCase):
+    def test_official_revision_binding_round_trips_and_detects_stale_fingerprint(self):
+        from crane_plan.pprk_release_workflow import (
+            bind_approved_revision,
+            official_revision_state,
+        )
+
+        bound = bind_approved_revision(
+            PPRKReleaseConfig(),
+            fingerprint="a" * 64,
+            approved_by="ГИП",
+            approved_at="2026-11-23T15:00:00+03:00",
+        )
+        restored = PPRKReleaseConfig.from_dict(bound.to_dict())
+
+        self.assertEqual(official_revision_state(restored, "a" * 64), "CURRENT")
+        self.assertEqual(official_revision_state(restored, "b" * 64), "STALE")
+        self.assertEqual(official_revision_state(PPRKReleaseConfig(), "a" * 64), "UNAPPROVED")
+        self.assertEqual(restored.approved_by, "ГИП")
+
     def test_stage2_logistics_confirmation_round_trips_and_is_optional_for_legacy(self):
         from crane_plan.pprk_models import Stage2LogisticsConfirmation
 

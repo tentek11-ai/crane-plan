@@ -105,6 +105,46 @@ def release_fingerprint(project, scenario, verification, index):
                        scenario_render_snapshot(verification), hashes))
 
 
+def release_revision_fingerprint(project, scenario, verification, index):
+    """Return the content identity of a release, excluding circular approval state."""
+    revision_project = deepcopy(project)
+    revision_project.pprk_release = replace(
+        revision_project.pprk_release,
+        status=ReleaseStatus.PRELIMINARY,
+        approved_release_sha256="",
+        approved_at="",
+        approved_by="",
+    )
+    return release_fingerprint(revision_project, scenario, verification, index)
+
+
+def bind_approved_revision(config, *, fingerprint, approved_by, approved_at):
+    """Bind an approval to one immutable release-content fingerprint."""
+    fingerprint = str(fingerprint).strip().lower()
+    approved_by = str(approved_by).strip()
+    approved_at = str(approved_at).strip()
+    if len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint):
+        raise ValueError("Не удалось определить ревизию утверждаемого комплекта ППРк.")
+    if not approved_by:
+        raise ValueError("Укажите, кто утвердил ревизию ППРк.")
+    if not approved_at:
+        raise ValueError("Не указана дата утверждения ревизии ППРк.")
+    return replace(
+        config,
+        approved_release_sha256=fingerprint,
+        approved_by=approved_by,
+        approved_at=approved_at,
+    )
+
+
+def official_revision_state(config, current_sha256):
+    """Report whether the stored approval belongs to the current release content."""
+    approved = str(getattr(config, "approved_release_sha256", "")).strip().lower()
+    if not approved:
+        return "UNAPPROVED"
+    return "CURRENT" if approved == str(current_sha256).strip().lower() else "STALE"
+
+
 _CONDITIONS = {
     "has_load_longer_than_3m": "длина груза превышает 3 м",
     "has_concrete_bucket": "применяется бетонная бадья",
@@ -254,6 +294,7 @@ def prepare_release(
     project, scenario, verification, *,
     stability_protocol=None, stability_variant_id: str = "",
     stage2_state: str | None = None,
+    official_revision_state_value: str | None = None,
 ):
     validate_release_inputs(project, scenario)
     validate_underlays(project)
@@ -329,19 +370,38 @@ def prepare_release(
             True,
             "stage2_logistics_confirmation",
         ),)
+    official_revision_issues = ()
+    if (config.status == ReleaseStatus.PRODUCTION
+            and official_revision_state_value is not None
+            and official_revision_state_value != "CURRENT"):
+        message = (
+            "Текущая редакция ППРк ещё не утверждена. Сначала выпустите её в статусе «Утверждён»."
+            if official_revision_state_value == "UNAPPROVED"
+            else "После утверждения данные ППРк изменились. Повторно выпустите редакцию в статусе «Утверждён»."
+        )
+        official_revision_issues = (CompletenessIssue(
+            "PPRK_OFFICIAL_REVISION_REQUIRED",
+            message,
+            True,
+            "approved_release_sha256",
+        ),)
     technical_issues = (*drawing_issues, *engineering_issues, *logistics_issues, *stage2_issues)
     issues = list(bundle.completeness_issues)
     technical = config.status in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION)
     issues.extend(replace(i, blocking=technical) for i in technical_issues)
     issues.extend(replace(i, blocking=i.blocking and technical) for i in external_issues)
+    issues.extend(official_revision_issues)
     effective = bundle.effective_status
     if technical_issues and effective in (ReleaseStatus.COORDINATION, ReleaseStatus.APPROVED, ReleaseStatus.PRODUCTION):
         effective = ReleaseStatus.REVIEW
     if technical and any(i.blocking for i in external_issues):
         effective = ReleaseStatus.REVIEW
+    if official_revision_issues:
+        effective = ReleaseStatus.COORDINATION
     bundle = replace(bundle, completeness_issues=tuple(issues), effective_status=effective,
                      production_allowed=bundle.production_allowed and not technical_issues
-                     and not any(i.blocking for i in external_issues))
+                     and not any(i.blocking for i in external_issues)
+                     and not official_revision_issues)
     _preflight_internal_text(bundle, appendices, config.external_documents)
     reasons = dict((*bundle.inclusion_reasons, *bundle.exclusion_reasons))
     sections = tuple((s.section_id, s.title, s.section_id in bundle.included_section_ids,
@@ -372,6 +432,12 @@ def prepare_accepted_release(
         variant_id=inputs.variant_id,
         stage1_sha256=inputs.engineering_sha256,
     )
+    revision_sha256 = release_revision_fingerprint(
+        inputs.project,
+        inputs.scenario,
+        inputs.verification,
+        inputs.scenario_index,
+    )
     return prepare_release(
         inputs.project,
         inputs.scenario,
@@ -379,6 +445,10 @@ def prepare_accepted_release(
         stability_protocol=stability_protocol,
         stability_variant_id=stability_variant_id,
         stage2_state=stage2_state,
+        official_revision_state_value=official_revision_state(
+            inputs.project.pprk_release,
+            revision_sha256,
+        ),
     )
 
 

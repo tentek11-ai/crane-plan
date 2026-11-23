@@ -71,8 +71,9 @@ from .pprk_models import ApprovalSlot, ExternalDocument, PPRKReleaseConfig, Rele
 from .pprk_merge import verify_external_revision
 from .pprk_templates import load_template_catalog
 from .pprk_release_workflow import (
-    RELEASE_FIELDS, approval_rows, edit_release_fields, issue_action, prepare_accepted_release, prepare_release,
-    publish_release, release_fingerprint, require_selected_protocol, require_saveable_release, source_digest,
+    RELEASE_FIELDS, approval_rows, bind_approved_revision, edit_release_fields, issue_action,
+    prepare_accepted_release, prepare_release, publish_release, release_fingerprint,
+    release_revision_fingerprint, require_selected_protocol, require_saveable_release, source_digest,
 )
 from .report import generate_report
 from .release_presentation import (
@@ -4538,6 +4539,14 @@ class CranePlanApp(tk.Tk):
             fingerprint = release_fingerprint(*inputs)
             view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
             require_saveable_release(view, verification)
+            saved_release_config = project.pprk_release
+            if view.bundle.effective_status == ReleaseStatus.APPROVED:
+                saved_release_config = bind_approved_revision(
+                    project.pprk_release,
+                    fingerprint=release_revision_fingerprint(*inputs),
+                    approved_by=project.approved_by,
+                    approved_at=datetime.now(timezone.utc).astimezone().isoformat(),
+                )
             folder = create_project_folder(self.project_root, project)
             self._current_project_folder = folder
             names = {ReleaseStatus.PRELIMINARY: "предварительный", ReleaseStatus.REVIEW: "на_проверку",
@@ -4552,6 +4561,7 @@ class CranePlanApp(tk.Tk):
                 raise ValueError("Исходный PDF совпадает с выходным файлом. Выберите отдельный исходный документ.")
             def stage_project(directory):
                 saved = replace(project)
+                saved.pprk_release = saved_release_config
                 (directory / "sources").mkdir()
                 (directory / "reports").mkdir()
                 accepted_project_dir = self.__dict__.get("_stage1_project_dir")
@@ -4574,6 +4584,8 @@ class CranePlanApp(tk.Tk):
 
             publish_release(report, view, fingerprint, self._current_release_fingerprint,
                             render=generate_report, stage_files=stage_project)
+            if saved_release_config is not project.pprk_release:
+                self.release_config = saved_release_config
             self.report_path_var.set(f"Готово: {report}")
             self.status.set("Проект и PDF сохранены.")
             messagebox.showinfo("Готово", f"Проект сохранён:\n{folder}")

@@ -442,6 +442,9 @@ class PPRKReleaseConfig:
     external_documents: list[ExternalDocument] = field(default_factory=list)
     status: ReleaseStatus = ReleaseStatus.PRELIMINARY
     stage2_logistics_confirmation: Stage2LogisticsConfirmation | None = None
+    approved_release_sha256: str = ""
+    approved_at: str = ""
+    approved_by: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return _plain(asdict(self))
