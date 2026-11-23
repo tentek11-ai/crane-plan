@@ -40,7 +40,10 @@ from .project_io import (
 )
 from .stage1_report import Stage1ReportMetadata, generate_stage1_report
 from .stage1_search import search_candidates
-from .stage1_verification import verify_stage1_candidate
+from .stage1_verification import (
+    normalized_stage1_release_verification,
+    verify_stage1_candidate,
+)
 from .stage1_validation import validate_stage1_inputs
 from .variant_ranking import rank_balanced, select_diverse
 from .zone_postprocessor import attach_logistics_suggestions, accept_logistics_suggestions
@@ -131,7 +134,7 @@ def accepted_stage1_release_inputs(
     verification = _verify_release_candidate(run.project, scenario, run.catalog)
     if not verification.technical_feasible:
         raise ValueError("Принятый вариант не прошёл повторную инженерную проверку")
-    return scenario, verification.raw_verification
+    return scenario, normalized_stage1_release_verification(verification)
 
 
 def load_accepted_stage1_release_inputs(
@@ -151,7 +154,7 @@ def load_accepted_stage1_release_inputs(
     verification = _verify_release_candidate(project, scenario, catalog)
     if not verification.technical_feasible:
         raise ValueError("Сохранённый вариант не прошёл повторную инженерную проверку")
-    return scenario, verification.raw_verification
+    return scenario, normalized_stage1_release_verification(verification)
 
 
 def _warning_codes(candidate, checks: tuple[VerificationCheck, ...]) -> tuple[str, ...]:

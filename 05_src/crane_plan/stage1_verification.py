@@ -6,8 +6,9 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 
 from .calculation_models import CatalogBundle
-from .engine.integration import ScenarioVerificationV21
-from .engine.verification import VerificationCheck
+from .engine.integration import IntegrationStatus, ScenarioVerificationV21
+from .engine.protocol import sha256_hex
+from .engine.verification import VerificationCheck, VerificationReport, VerificationStatus
 from .models import ProjectInput, ScenarioResult
 from .stage1_search import (
     expand_stage1_operations,
@@ -23,6 +24,50 @@ class Stage1TechnicalVerification:
     technical_feasible: bool
     deferred_codes: tuple[str, ...]
     messages: tuple[str, ...]
+
+
+def normalized_stage1_release_verification(
+    result: Stage1TechnicalVerification,
+) -> ScenarioVerificationV21:
+    """Return canonical release evidence with registered Stage 2 checks deferred."""
+    raw = result.raw_verification
+    if not result.technical_feasible:
+        return raw
+    engine = getattr(raw, "engine_result", None)
+    protocol = getattr(raw, "protocol", None)
+    if engine is None or protocol is None:
+        return raw
+    conditional = any(check.conditional or check.review_required for check in result.checks)
+    report = VerificationReport(
+        VerificationStatus.VALID_WITH_CONDITIONS if conditional else VerificationStatus.VALID,
+        result.checks,
+    )
+    result_sha256 = sha256_hex({
+        "placement_evaluations": protocol.placement_evaluations,
+        "solution": protocol.solution,
+        "verification": report,
+    })
+    normalized_protocol = replace(
+        protocol,
+        verification=report,
+        result_sha256=result_sha256,
+    )
+    normalized_engine = replace(
+        engine,
+        accepted_solution=protocol.solution,
+        verification=report,
+        protocol=normalized_protocol,
+    )
+    return replace(
+        raw,
+        status=(
+            IntegrationStatus.VERIFIED_WITH_CONDITIONS
+            if conditional else IntegrationStatus.VERIFIED
+        ),
+        release_allowed=True,
+        engine_result=normalized_engine,
+        protocol=normalized_protocol,
+    )
 
 
 def _deferred_category(code: str) -> str:

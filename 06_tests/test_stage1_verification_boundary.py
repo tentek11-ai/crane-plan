@@ -11,6 +11,8 @@ from crane_plan.calculation_package import (
 from crane_plan.engine.catalog import CapacityPoint, CraneConfigurationV3
 from crane_plan.engine.domain import SourceKind, SourceLocator
 from crane_plan.engine.verification import VerificationCheck, VerificationReport, VerificationStatus
+from crane_plan.engine.integration import IntegrationStatus, verify_scenario_v21
+from crane_plan.engine.protocol import sha256_hex
 from crane_plan.models import (
     CraneConfiguration,
     Load,
@@ -22,6 +24,7 @@ from crane_plan.models import (
     WorkPoint,
 )
 from crane_plan.stage1_verification import verify_stage1_candidate
+from crane_plan.stage1_verification import Stage1TechnicalVerification
 
 
 PASSPORT = SourceLocator(SourceKind.PASSPORT, "passport", "p. 1", sha256="a" * 64)
@@ -161,6 +164,82 @@ def test_missing_unloading_source_is_classified_as_stage2_logistics(monkeypatch)
 
     assert result.technical_feasible
     assert result.checks[0].code == "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+
+
+def test_normalized_release_verification_rebuilds_canonical_conditional_protocol():
+    from dataclasses import replace
+    from crane_plan import stage1_verification
+
+    raw = verify_scenario_v21(
+        _project(), _scenario(), _catalog().verified,
+        scenario_index=0, run_id="RUN-NORMALIZE", created_at="2026-11-23T12:00:00+03:00",
+        normative_sources=_catalog().normative_sources,
+    )
+    assert raw.protocol is not None and raw.engine_result is not None
+    failed = VerificationCheck(
+        "CONTINUOUS_SERVICE_REGION", False,
+        "UNLOADING_SOURCE_MISSING", "whole building area connected to unloading",
+        "", None, None, (), review_required=True,
+    )
+    normalized_check = replace(
+        failed,
+        code="STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION",
+        passed=True,
+        conditional=True,
+        review_required=True,
+    )
+    invalid_report = VerificationReport(VerificationStatus.INVALID, (failed,))
+    invalid_protocol = replace(raw.protocol, verification=invalid_report)
+    invalid_engine = replace(
+        raw.engine_result, verification=invalid_report, protocol=invalid_protocol,
+    )
+    rejected = replace(
+        raw,
+        status=IntegrationStatus.REJECTED,
+        release_allowed=False,
+        engine_result=invalid_engine,
+        protocol=invalid_protocol,
+    )
+    technical = Stage1TechnicalVerification(
+        rejected, (normalized_check,), True,
+        ("CONTINUOUS_SERVICE_REGION",), (),
+    )
+
+    result = stage1_verification.normalized_stage1_release_verification(technical)
+
+    assert result.status is IntegrationStatus.VERIFIED_WITH_CONDITIONS
+    assert result.release_allowed
+    assert result.engine_result is not None
+    assert result.protocol is not None
+    expected_report = VerificationReport(
+        VerificationStatus.VALID_WITH_CONDITIONS, (normalized_check,),
+    )
+    assert result.engine_result.verification == expected_report
+    assert result.engine_result.protocol == result.protocol
+    assert result.protocol.verification == expected_report
+    assert result.protocol.result_sha256 == sha256_hex({
+        "placement_evaluations": result.protocol.placement_evaluations,
+        "solution": result.protocol.solution,
+        "verification": expected_report,
+    })
+
+
+def test_normalized_release_verification_never_promotes_mandatory_failure():
+    from crane_plan import stage1_verification
+
+    failed = VerificationCheck(
+        "CAPACITY_INSUFFICIENT", False, 7000, 6000, "kg", "OP-1", "K1", (PASSPORT,),
+    )
+    raw = _raw_verification(failed)
+    raw.status = IntegrationStatus.REJECTED
+    raw.release_allowed = False
+    raw.protocol = None
+    technical = Stage1TechnicalVerification(raw, (failed,), False, (), ())
+
+    result = stage1_verification.normalized_stage1_release_verification(technical)
+
+    assert result is raw
+    assert not result.release_allowed
 
 
 def test_stage1_snapshot_and_hash_ignore_logistics_and_documentary_fields():
