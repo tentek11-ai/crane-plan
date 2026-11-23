@@ -42,6 +42,7 @@ from crane_plan.pprk_merge import verify_external_revision
 from crane_plan.pprk_assets import load_asset_manifest, validate_asset_library
 from crane_plan.pprk_release_workflow import (prepare_release, publish_release,
     release_fingerprint, require_selected_protocol)
+from crane_plan.pprk_context import build_pprk_context
 from crane_plan.pprk_sheets import plan_calculated_sheets
 from crane_plan.pprk_appendices import plan_asset_appendices
 
@@ -571,6 +572,21 @@ def check_portable_release(directory):
 
 
 class FullPPRkEndToEndTests(unittest.TestCase):
+    def test_standard_monolithic_case_precedes_optional_special_loads(self):
+        (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:
+            project, scenario = build_fixture(Path(tmp))
+            verification = verify(project, scenario)
+
+            context = build_pprk_context(project, scenario, verification)
+
+        standard, *special = context.active_loads
+        self.assertEqual(standard.load_index, -1)
+        self.assertEqual((standard.load_kg, standard.rigging_kg, standard.total_kg),
+                         (1600, 200, 1800))
+        self.assertIn("по всей площади здания", standard.name.lower())
+        self.assertEqual([item.name for item in special], ["Бадья", "Арматура"])
+
     @classmethod
     def setUpClass(cls):
         # Pin temp paths even when this module is run without the shell wrapper.

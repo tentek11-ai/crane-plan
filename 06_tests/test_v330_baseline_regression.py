@@ -120,3 +120,20 @@ def test_schema6_project_round_trip_preserves_legacy_site_projection(tmp_path):
     assert saved_payload["schema_version"] == 6
     assert saved_payload["site"] == source_payload["site"]
     assert "stability_analysis" not in saved_payload
+
+
+def test_legacy_release_payload_does_not_synthesize_approval(tmp_path):
+    source = save_project(tmp_path / "legacy", _report_project())
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    release = payload["pprk_release"]
+    release.pop("approved_release_sha256", None)
+    release.pop("approved_at", None)
+    release.pop("approved_by", None)
+    release["future_unknown_field"] = "ignored"
+    source.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    restored = load_project(source)
+
+    assert restored.pprk_release.approved_release_sha256 == ""
+    assert restored.pprk_release.approved_at == ""
+    assert restored.pprk_release.approved_by == ""
