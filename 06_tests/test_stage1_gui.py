@@ -216,10 +216,10 @@ def test_stage1_status_variables_do_not_trigger_recalculation_traces():
     assert app.stage2_gate_var in excluded
 
 
-def run_result(*, variants=(), summary=(), diagnostics=(), reason=""):
+def run_result(*, variants=(), summary=(), diagnostics=(), reason="", status="COMPLETE"):
     return SimpleNamespace(
         variants=tuple(variants), issue_summary=tuple(summary), diagnostics=tuple(diagnostics),
-        issues=(), no_result_reason=reason, warning_codes={}, search=SimpleNamespace(status=SimpleNamespace(value="COMPLETE")),
+        issues=(), no_result_reason=reason, warning_codes={}, search=SimpleNamespace(status=SimpleNamespace(value=status)),
     )
 
 
@@ -485,6 +485,27 @@ def test_finished_stage1_run_resumes_pending_acceptance_on_idle():
     assert "accept_resumed" not in app.__dict__
     app.idle_callback()
     assert app.accept_resumed
+
+
+def test_finished_stage1_status_never_exposes_internal_search_codes():
+    expected = {
+        "COMPLETE": "Расчёт выполнен",
+        "NO_FEASIBLE": "Допустимые варианты не найдены",
+        "TIME_LIMITED": "Достигнут лимит времени",
+        "CANCELLED": "Расчёт отменён",
+    }
+    for internal, russian in expected.items():
+        app = app_shell()
+        app._render_stage1_results = lambda _run: None
+        app._refresh_stage1_variant_choices = lambda _run: None
+        app._refresh_stage2_gate = lambda: None
+        app._refresh_stability_availability = lambda: None
+        future = SimpleNamespace(result=lambda value=internal: run_result(status=value))
+
+        app._finish_stage1_calculation(app._stage1_revision, future)
+
+        assert russian in app.stage1_progress_var.get()
+        assert internal not in app.stage1_progress_var.get()
 
 
 def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):

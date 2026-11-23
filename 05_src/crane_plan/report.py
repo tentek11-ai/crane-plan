@@ -89,18 +89,28 @@ def _project_stamp(canvas, project: ProjectInput, sheet_title: str, sheet_number
     for row in (8,16,24,32): canvas.line(x,y+row*mm,x+w,y+row*mm)
     canvas.line(x+65*mm,y,x+65*mm,y+24*mm); canvas.line(x+165*mm,y,x+165*mm,y+h)
     canvas.line(x+105*mm,y+24*mm,x+105*mm,y+h); canvas.line(x+135*mm,y+24*mm,x+135*mm,y+h)
+    missing_color = colors.HexColor("#808080")
+
+    def draw_value(draw, x_pos, y_pos, value, *, prefix="", limit=48):
+        text = str(value).strip() if value is not None else ""
+        missing = not text
+        canvas.setFillColor(missing_color if missing else colors.black)
+        draw(x_pos, y_pos, (prefix + (text if text else "Не заполнено"))[:limit])
+        canvas.setFillColor(colors.black)
+
     canvas.setFillColor(colors.black); canvas.setFont(font,5.6)
-    canvas.drawString(x+2*mm,y+34.5*mm,(project.organization or "Организация ____________________")[:38])
+    draw_value(canvas.drawString, x+2*mm, y+34.5*mm, project.organization, prefix="Организация: ", limit=38)
     canvas.drawCentredString(x+120*mm,y+34.5*mm,"Стадия"); canvas.drawCentredString(x+150*mm,y+34.5*mm,"Лист")
     canvas.drawCentredString(x+175*mm,y+34.5*mm,"Листов")
     canvas.setFont(font,8); canvas.drawCentredString(x+120*mm,y+26.5*mm,project.project_stage or "ППРк")
-    canvas.drawCentredString(x+150*mm,y+26.5*mm,str(sheet_number or "__")); canvas.drawCentredString(x+175*mm,y+26.5*mm,"__")
-    canvas.setFont(font,5.4); canvas.drawString(x+2*mm,y+18.5*mm,(project.name or "Наименование объекта ____________________")[:48])
-    canvas.drawString(x+67*mm,y+18.5*mm,(project.project_code or "Шифр проекта ____________________")[:48])
+    draw_value(canvas.drawCentredString, x+150*mm, y+26.5*mm, sheet_number, limit=18)
+    draw_value(canvas.drawCentredString, x+175*mm, y+26.5*mm, "", limit=18)
+    canvas.setFont(font,5.4); draw_value(canvas.drawString, x+2*mm, y+18.5*mm, project.name, prefix="Наименование объекта: ", limit=48)
+    draw_value(canvas.drawString, x+67*mm, y+18.5*mm, project.project_code, prefix="Шифр проекта: ", limit=48)
     canvas.setFont(font,6); canvas.drawString(x+67*mm,y+10.5*mm,sheet_title[:55])
-    canvas.setFont(font,5.2); canvas.drawString(x+2*mm,y+10.5*mm,f"Разраб. {(project.author or '__________')[:18]}")
-    canvas.drawString(x+2*mm,y+2.5*mm,f"Пров. {(project.checked_by or '__________')[:20]}")
-    canvas.drawString(x+34*mm,y+2.5*mm,f"Утв. {(project.approved_by or '__________')[:20]}")
+    canvas.setFont(font,5.2); draw_value(canvas.drawString, x+2*mm, y+10.5*mm, project.author, prefix="Разраб. ", limit=26)
+    draw_value(canvas.drawString, x+2*mm, y+2.5*mm, project.checked_by, prefix="Пров. ", limit=27)
+    draw_value(canvas.drawString, x+34*mm, y+2.5*mm, project.approved_by, prefix="Утв. ", limit=27)
 
 
 SHEET_FRAME_LINE_WIDTH = 0.7
@@ -1282,11 +1292,12 @@ def _generate_report(
     h2=ParagraphStyle("PPRKH2",parent=styles["Heading2"],fontName=font,fontSize=10,leading=13,textColor=colors.black,spaceBefore=3*mm,spaceAfter=1.5*mm)
     body=ParagraphStyle("PPRKBody",parent=styles["Normal"],fontName=font,fontSize=8.5,leading=12,alignment=TA_JUSTIFY,spaceAfter=2*mm)
     small=ParagraphStyle("PPRKSmall",parent=body,fontSize=7.5,leading=10,alignment=TA_LEFT)
-    blank="____________________________"; author=project.author.strip() or blank; email=project.email.strip() or blank
+    missing = Paragraph('<font color="#808080">Не заполнено</font>', small)
+    author=project.author.strip() or missing; email=project.email.strip() or missing
     story=[Spacer(1,12*mm),Paragraph("ПРОЕКТ ПРОИЗВОДСТВА РАБОТ КРАНАМИ",title),
         Paragraph("предварительная автоматизированная редакция",ParagraphStyle("Sub",parent=body,alignment=TA_CENTER,fontSize=10)),Spacer(1,8*mm),
-        _table([["Объект",project.name or blank],["Местонахождение",project.city or blank],["Организация",project.organization or blank],["Шифр / стадия",f"{project.project_code or blank} / {project.project_stage or 'ППРк'}"],["Разработчик ППРк",author],["Проверил",project.checked_by or blank],["Утвердил",project.approved_by or blank],["Контактный e-mail",email],["Год",str(project.year)]],font,[48*mm,122*mm],9,False),
-        Spacer(1,20*mm),_table([["Разработал","________________","____________","__________"],["Проверил","________________","____________","__________"],["Утвердил","________________","____________","__________"]],font,[35*mm,55*mm,40*mm,40*mm],8,False),
+        _table([["Объект",project.name or missing],["Местонахождение",project.city or missing],["Организация",project.organization or missing],["Шифр / стадия",f"{project.project_code} / {project.project_stage or 'ППРк'}" if project.project_code else missing],["Разработчик ППРк",author],["Проверил",project.checked_by or missing],["Утвердил",project.approved_by or missing],["Контактный e-mail",email],["Год",str(project.year)]],font,[48*mm,122*mm],9,False),
+        Spacer(1,20*mm),_table([["Разработал",missing,missing,missing],["Проверил",missing,missing,missing],["Утвердил",missing,missing,missing]],font,[35*mm,55*mm,40*mm,40*mm],8,False),
         Spacer(1,12*mm),Paragraph("Подписи, должности, организация, шифр проекта и согласования заполняются разработчиком до выпуска документа в производство.",small),PageBreak()]
     sheets=[("Пояснительная записка","Исходные данные, технология, организация и безопасность"),("Сравнение вариантов","До трёх вариантов размещения"),("Стройгенплан","Эскиз поверх исходного PDF-плана"),("Листы СОЗР","Точки ограничения, условные и постоянные вырезы по каждому крану"),("Высотная привязка","Требуемая высота крюка и отметки"),("Грузовая ведомость","Массы, габариты, оснастка и количество подъёмов"),("Схемы строповки","Типовые схемы для каждого груза"),("Опасные зоны","Границы работы и перемещения грузов"),("Разгрузка, складирование и подача","Технологическая схема материального потока"),("Подъём и монтаж элемента","Последовательность безопасной операции"),("Совместная работа кранов","Зоны и организационные ограничения"),("Требования охраны труда и промышленной безопасности","Обязательные организационные меры"),("Контрольные листы","Проверка исходных данных и готовности"),("Лист регистрации изменений","Заполняется при корректировках")]
     story += [Paragraph("ВЕДОМОСТЬ СОСТАВА ППРк",h1),_table([["№","Наименование","Содержание"]]+[[str(i),a,b] for i,(a,b) in enumerate(sheets,1)],font,[10*mm,65*mm,95*mm]),PageBreak()]

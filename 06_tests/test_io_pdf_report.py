@@ -9,12 +9,14 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "05_src"))
 
 from pypdf import PdfReader  # noqa: E402
+from reportlab.lib import colors  # noqa: E402
 from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 from crane_plan.models import JointCranePlan, Load, Placement, ProjectInput, ScenarioResult, SiteInput, SOZRPlan, WarningAcceptance, WorkPoint  # noqa: E402
 from crane_plan.pdf_workspace import PdfViewportTransform, calibration_m_per_pixel, display_size, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds  # noqa: E402
 from crane_plan.project_io import create_project_folder, load_project, save_project  # noqa: E402
 from crane_plan.pprk_models import ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride  # noqa: E402
+from crane_plan import report as report_module  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
 
 
@@ -30,6 +32,38 @@ def sample_project():
 
 
 class ProjectIOTests(unittest.TestCase):
+    def test_graphical_stamp_uses_gray_visible_placeholders_for_empty_fields(self):
+        class RecordingCanvas:
+            _pagesize = A4
+
+            def __init__(self):
+                self.fill = colors.black
+                self.text = []
+
+            def setStrokeColor(self, *_args): pass
+            def setLineWidth(self, *_args): pass
+            def line(self, *_args): pass
+            def setFont(self, *_args): pass
+            def setFillColor(self, value): self.fill = value
+            def drawString(self, _x, _y, value): self.text.append((value, self.fill))
+            def drawCentredString(self, _x, _y, value): self.text.append((value, self.fill))
+
+        project = sample_project()
+        project.organization = ""
+        project.name = ""
+        project.project_code = ""
+        project.author = ""
+        project.checked_by = ""
+        project.approved_by = ""
+        canvas = RecordingCanvas()
+
+        report_module._project_stamp(canvas, project, "Стройгенплан")
+
+        placeholders = [(text, color) for text, color in canvas.text if "Не заполнено" in text]
+        self.assertGreaterEqual(len(placeholders), 6)
+        self.assertTrue(all(color == colors.HexColor("#808080") for _text, color in placeholders))
+        self.assertFalse(any("___" in text for text, _color in canvas.text))
+
     def test_schema_v3_loads_with_safe_default_release_configuration(self):
         project = sample_project()
         with tempfile.TemporaryDirectory() as tmp:
@@ -298,7 +332,8 @@ class ReportTests(unittest.TestCase):
             reader=PdfReader(path); text="\n".join(page.extract_text() or "" for page in reader.pages)
             self.assertIn("Эскиз спроецирован",text)
             self.assertIn("Привязка выполнена",text)
-            self.assertIn("____________________________",text)
+            self.assertIn("Не заполнено",text)
+            self.assertNotIn("____________________________",text)
             self.assertIn("SOURCE PLAN",text)
             self.assertIn("SOURCE SECTION",text)
 

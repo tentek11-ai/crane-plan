@@ -176,9 +176,17 @@ class PPRKComposerTests(unittest.TestCase):
         )
         rows = issue_presentation(issues, ReleaseStatus.PRELIMINARY)
         visible = "\n".join(" ".join(row) for row in rows)
+        by_group = {group: (level, message) for group, level, message in rows}
 
         self.assertEqual(issue_group(issues[0]), "Расчёт")
         self.assertEqual(issue_group(issues[1]), "Реквизиты")
+        self.assertEqual(
+            tuple(group for group, _level, _message in rows),
+            ("Расчёт", "Грузы", "Логистика", "Реквизиты", "Согласования", "Документы", "Оформление листов"),
+        )
+        self.assertEqual(by_group["Расчёт"][0], "Блокирует выпуск")
+        self.assertEqual(by_group["Реквизиты"][0], "Нужно заполнить позднее")
+        self.assertEqual(by_group["Грузы"], ("Готово", "Замечаний нет."))
         for token in ("PPRK_PROTOCOL_REQUIRED", "verification.protocol", "object_address"):
             self.assertNotIn(token, visible)
 

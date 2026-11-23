@@ -81,6 +81,7 @@ from .release_presentation import (
     issue_presentation,
     release_status_from_label,
     release_status_label,
+    search_status_label,
 )
 from .restricted_zones import validate_zone
 from .runtime_paths import writable_temp_root
@@ -3336,7 +3337,7 @@ class CranePlanApp(tk.Tk):
         self._stability_input_stale = False
         self._render_stage1_results(run)
         self._refresh_stage1_variant_choices(run)
-        status = run.search.status.value if run.search is not None else "BLOCKED"
+        status = search_status_label(run.search.status if run.search is not None else "BLOCKED")
         self.stage1_progress_var.set(f"Расчёт завершён: {status}")
         self.calculation_state_var.set("Расчёт этапа 1 завершён")
         self._refresh_stage2_gate()
