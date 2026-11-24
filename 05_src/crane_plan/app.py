@@ -122,6 +122,10 @@ from .stability.domain import (
     StabilitySourceKind,
     StabilityTolerance,
 )
+from .stability.presentation import (
+    stability_source_from_label,
+    stability_source_label,
+)
 from .stability.serialization import (
     StabilityProtocolMetadata,
     read_stability_protocol,
@@ -275,7 +279,8 @@ def _stability_settings_from_rows(rows, *, alpha_max=2.0, alpha_tolerance=0.01, 
             raise ValueError(f"{_STABILITY_PARAMETER_LABELS[StabilityParameter(row['parameter'])]}: укажите величину") from exc
         tolerances.append(StabilityTolerance(
             StabilityParameter(row["parameter"]), value, str(row.get("unit", "")),
-            StabilitySourceKind(row.get("source_kind", "")), str(row.get("source_note", "")),
+            stability_source_from_label(row.get("source_kind", "")),
+            str(row.get("source_note", "")),
         ))
     if not tolerances:
         raise ValueError("Включите хотя бы один параметр оценки устойчивости")
@@ -289,21 +294,38 @@ class _StabilitySettingsDialog(simpledialog.Dialog):
     def __init__(self, parent):
         self.rows = []
         self.result = None
-        super().__init__(parent, "Исходные диапазоны оценки устойчивости")
+        self._advanced_visible = False
+        super().__init__(parent, "Оценка запаса устойчивости")
 
     def body(self, master):
+        self.title("Оценка запаса устойчивости")
         ttk.Label(
             master,
             text=("Значения не являются нормативными. Для каждого включённого "
-                  "параметра укажите величину, единицу, вид источника и пояснение."),
+                  "параметра укажите величину, источник и пояснение."),
             wraplength=980,
         ).pack(anchor="w", padx=6, pady=6)
         notebook = ttk.Notebook(master)
         notebook.pack(fill="both", expand=True, padx=4)
-        parameters = list(StabilityParameter)
-        for page_number, subset in enumerate((parameters[:5], parameters[5:]), 1):
+        pages = (
+            ("Исходные данные", (
+                StabilityParameter.LOAD_MASS,
+                StabilityParameter.RIGGING_MASS,
+                StabilityParameter.PLAN_SCALE,
+                StabilityParameter.VERTICAL_INPUTS,
+            )),
+            ("Геометрия и ограничения", (
+                StabilityParameter.AXIS_POSITION,
+                StabilityParameter.SITE_BOUNDARY,
+                StabilityParameter.BUILDING_CONTOUR,
+                StabilityParameter.RESTRICTED_ZONES,
+                StabilityParameter.PAIR_RELATIVE_POSITION,
+                StabilityParameter.PAIR_VERTICAL_SEPARATION,
+            )),
+        )
+        for page_title, subset in pages:
             page = ttk.Frame(notebook)
-            notebook.add(page, text=f"Параметры {page_number}")
+            notebook.add(page, text=page_title)
             for column, label in enumerate(("Вкл.", "Параметр", "Величина", "Ед.", "Источник", "Пояснение / ссылка")):
                 ttk.Label(page, text=label).grid(row=0, column=column, padx=3, pady=3, sticky="w")
             page.columnconfigure(5, weight=1)
@@ -318,15 +340,20 @@ class _StabilitySettingsDialog(simpledialog.Dialog):
                 ttk.Checkbutton(page, variable=enabled).grid(row=row_number, column=0)
                 ttk.Label(page, text=_STABILITY_PARAMETER_LABELS[parameter]).grid(row=row_number, column=1, sticky="w")
                 ttk.Entry(page, textvariable=value, width=9).grid(row=row_number, column=2, padx=2)
-                ttk.Entry(page, textvariable=unit, width=7).grid(row=row_number, column=3, padx=2)
+                ttk.Label(page, text=unit.get(), width=7).grid(row=row_number, column=3, padx=2)
                 ttk.Combobox(
                     page, textvariable=source, state="readonly", width=18,
-                    values=tuple(item.value for item in StabilitySourceKind),
+                    values=tuple(stability_source_label(item) for item in StabilitySourceKind),
                 ).grid(row=row_number, column=4, padx=2)
                 ttk.Entry(page, textvariable=note, width=36).grid(row=row_number, column=5, padx=2, sticky="ew")
                 self.rows.append((parameter, enabled, value, unit, source, note))
-        limits = ttk.Frame(master)
-        limits.pack(fill="x", padx=6, pady=6)
+        self.advanced_toggle = ttk.Button(
+            master,
+            text="Дополнительные настройки",
+            command=self._toggle_advanced,
+        )
+        self.advanced_toggle.pack(anchor="w", padx=6, pady=(6, 2))
+        self.advanced_frame = ttk.LabelFrame(master, text="Дополнительные настройки")
         self.alpha_max = tk.StringVar(value="2.0")
         self.alpha_tolerance = tk.StringVar(value="0.01")
         self.max_iterations = tk.StringVar(value="24")
@@ -335,9 +362,28 @@ class _StabilitySettingsDialog(simpledialog.Dialog):
             ("Точность α", self.alpha_tolerance),
             ("Максимум итераций", self.max_iterations),
         ):
-            ttk.Label(limits, text=label).pack(side="left", padx=(4, 2))
-            ttk.Entry(limits, textvariable=variable, width=8).pack(side="left")
+            ttk.Label(self.advanced_frame, text=label).pack(side="left", padx=(4, 2))
+            ttk.Entry(self.advanced_frame, textvariable=variable, width=8).pack(side="left")
         return None
+
+    def _toggle_advanced(self):
+        self._advanced_visible = not self._advanced_visible
+        if self._advanced_visible:
+            self.advanced_frame.pack(fill="x", padx=6, pady=(0, 6))
+            self.advanced_toggle.configure(text="Скрыть дополнительные настройки")
+        else:
+            self.advanced_frame.pack_forget()
+            self.advanced_toggle.configure(text="Дополнительные настройки")
+
+    def buttonbox(self):
+        box = ttk.Frame(self)
+        ttk.Button(box, text="Запустить оценку", command=self.ok).pack(
+            side="left", padx=5, pady=5,
+        )
+        ttk.Button(box, text="Отмена", command=self.cancel).pack(
+            side="left", padx=5, pady=5,
+        )
+        box.pack()
 
     def validate(self):
         rows = [dict(
