@@ -153,7 +153,7 @@ from .stability.serialization import (
 from .stability.service import analyse_variants_stability
 
 
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.4.0"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
