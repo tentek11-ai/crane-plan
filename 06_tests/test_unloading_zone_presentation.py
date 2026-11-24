@@ -63,7 +63,7 @@ def test_choices_have_clear_russian_names_without_internal_identifiers():
         "Автоматическая зона — Автопоезд 20 м — Въезд 1 — вариант 1 — 22 × 7 м",
         "Автоматическая зона — Автопоезд 20 м — Въезд 1 — вариант 2 — 22 × 7 м",
         "Автоматическая зона — Автопоезд 16,5 м — Въезд 1 — вариант 1 — 19 × 7 м",
-        "Изменённая пользователем — Одиночный грузовик — Северный въезд — вариант 1 — 14 × 6 м",
+        "Изменённая пользователем — Одиночный грузовик — Въезд 2: Северный въезд — вариант 1 — 14 × 6 м",
         "Ручная зона — 10 × 5 м",
     ]
     joined = " ".join(choice.label for choice in choices)
@@ -87,3 +87,20 @@ def test_choice_keys_preserve_proposal_identity_and_manual_polygon_is_presentati
     assert manual_choice.proposal_id is None
     assert manual_choice.polygon == tuple(manual)
     assert manual_choice.origin is ProposalOrigin.MANUAL_LEGACY
+
+
+def test_duplicate_custom_entrance_labels_still_produce_unique_choice_labels():
+    proposals = (
+        _proposal("UNLOAD-ENT-1-A20-001", "ENT-1", "A20"),
+        _proposal("UNLOAD-ENT-2-A20-001", "ENT-2", "A20"),
+    )
+    entrances = (
+        SiteEntrance("ENT-1", (0, 0), 0, label="Основной въезд"),
+        SiteEntrance("ENT-2", (10, 0), 0, label="Основной въезд"),
+    )
+
+    choices = build_unloading_zone_choices(proposals, (), entrances)
+
+    assert len({choice.label for choice in choices}) == len(choices)
+    assert "Въезд 1: Основной въезд" in choices[0].label
+    assert "Въезд 2: Основной въезд" in choices[1].label

@@ -1,5 +1,8 @@
 from crane_plan.pprk_models import ReleaseStatus
+from crane_plan.pprk_models import CompletenessIssue
 from crane_plan.release_presentation import (
+    external_status_from_label,
+    external_status_label,
     release_status_label,
     search_status_label,
     verification_status_label,
@@ -18,6 +21,36 @@ def test_all_public_status_labels_are_russian():
     assert labels
     assert all(any("а" <= char.casefold() <= "я" or char in "ёЁ" for char in label) for label in labels)
     assert not any("_" in label for label in labels)
+
+
+def test_internal_mode_and_document_status_values_have_russian_labels():
+    from crane_plan.diagnostic_presentation import mode_label
+
+    assert mode_label("unloading") == "Зона разгрузки"
+    assert mode_label("zone_edit") == "Редактирование логистических зон"
+    assert external_status_label("UNVERIFIED") == "Не проверен"
+    assert external_status_label("VERIFIED") == "Проверен"
+    assert external_status_from_label("Не проверен") == "UNVERIFIED"
+    assert external_status_from_label("Проверен") == "VERIFIED"
+
+
+def test_completeness_presentation_hides_field_paths_and_internal_codes():
+    from crane_plan.release_presentation import issue_presentation
+
+    rows = issue_presentation(
+        [CompletenessIssue(
+            "PPRK_TITLE_FIELD_REQUIRED",
+            "Не заполнено обязательное поле титульного листа: developer_position.",
+            blocking=False,
+            field_id="title/developer_position",
+        )],
+        ReleaseStatus.PRELIMINARY,
+    )
+    visible = "\n".join(message for _group, _level, message in rows)
+
+    assert "developer_position" not in visible
+    assert "PPRK_" not in visible
+    assert "провер" in visible.lower() or "заполн" in visible.lower()
 
 
 def test_public_diagnostic_hides_internal_codes_and_keeps_raw_technical_details():

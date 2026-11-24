@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .diagnostic_presentation import public_diagnostic
 from .pprk_models import CompletenessIssue, ReleaseStatus
 
 
@@ -34,6 +35,11 @@ _VERIFICATION_STATUS_LABELS = {
     "VERIFIED_WITH_CONDITIONS": "Проверен с условиями",
     "EXPERT_REVIEW_REQUIRED": "Требуется экспертная проверка",
     "REJECTED": "Отклонён",
+}
+
+_EXTERNAL_STATUS_LABELS = {
+    "UNVERIFIED": "Не проверен",
+    "VERIFIED": "Проверен",
 }
 
 _ISSUE_GROUPS = (
@@ -70,6 +76,17 @@ def search_status_label(value: object) -> str:
 def verification_status_label(value: object) -> str:
     raw = getattr(value, "value", value)
     return _VERIFICATION_STATUS_LABELS.get(str(raw), "Статус проверки неизвестен")
+
+
+def external_status_label(value: object) -> str:
+    return _EXTERNAL_STATUS_LABELS.get(str(value), "Не проверен")
+
+
+def external_status_from_label(value: str) -> str:
+    for status, label in _EXTERNAL_STATUS_LABELS.items():
+        if value in {status, label}:
+            return status
+    raise ValueError("Неизвестный статус проверки документа")
 
 
 def issue_group(issue: CompletenessIssue) -> str:
@@ -117,6 +134,9 @@ def issue_presentation(
             continue
         levels = [issue_level(issue, requested_status) for issue in group_issues]
         level = "BLOCKING" if "BLOCKING" in levels else "LATER"
-        messages = tuple(dict.fromkeys(issue.message for issue in group_issues))
+        messages = tuple(dict.fromkeys(
+            public_diagnostic(issue.code, issue.message)
+            for issue in group_issues
+        ))
         rows.append((group, labels[level], "\n".join(messages)))
     return tuple(rows)

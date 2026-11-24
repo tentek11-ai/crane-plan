@@ -32,7 +32,11 @@ def build_unloading_zone_choices(
 
     profile_names = {profile.id: profile.name for profile in DEFAULT_VEHICLE_PROFILES}
     entrance_names = {
-        entrance.id: entrance.label.strip() or f"Въезд {index}"
+        entrance.id: (
+            f"Въезд {index}: {entrance.label.strip()}"
+            if entrance.label.strip()
+            else f"Въезд {index}"
+        )
         for index, entrance in enumerate(entrances, 1)
     }
     counters: dict[tuple[str, str], int] = {}

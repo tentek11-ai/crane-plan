@@ -108,6 +108,8 @@ def test_stability_dialog_is_task_oriented_and_keeps_units_read_only():
     dialog.result = None
     dialog._window_title = ""
     dialog.title = lambda value: setattr(dialog, "_window_title", value)
+    dialog.bound_keys = []
+    dialog.bind = lambda key, command: dialog.bound_keys.append((key, command))
 
     with (
         patch("crane_plan.app.ttk.Label", FakeLabel),
@@ -124,7 +126,8 @@ def test_stability_dialog_is_task_oriented_and_keeps_units_read_only():
         dialog.body(FakeWidget())
         dialog.buttonbox()
 
-    assert dialog._window_title == "Оценка запаса устойчивости"
+    assert dialog._window_title == "Параметры оценки запаса устойчивости"
+    assert {key for key, _command in dialog.bound_keys} == {"<Return>", "<Escape>"}
     assert [page[1]["text"] for page in FakeNotebook.instances[0].pages] == [
         "Исходные данные",
         "Геометрия и ограничения",

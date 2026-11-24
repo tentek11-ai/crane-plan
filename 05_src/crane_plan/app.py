@@ -22,7 +22,15 @@ from PIL import ImageTk
 
 from .catalog import load_catalog
 from .accepted_release import AcceptedReleaseInputs, resolve_accepted_release_inputs
-from .geometry import distance, distance_point_to_segment, point_in_polygon, polygon_inside_polygon, section_contour_height, validate_polygon
+from .geometry import (
+    distance,
+    distance_point_to_segment,
+    point_in_polygon,
+    polygon_inside_polygon,
+    section_contour_height,
+    segments_intersect,
+    validate_polygon,
+)
 from .engine import (
     IntegrationStatus,
     ScenarioVerificationV21,
@@ -37,6 +45,8 @@ from .models import (
     CalculationInputMode,
     CraneConfiguration,
     Load,
+    LogisticsZone,
+    LogisticsZoneKind,
     LogisticsZoneOrigin,
     LogisticsZoneState,
     ProjectInput,
@@ -77,6 +87,8 @@ from .pprk_release_workflow import (
 )
 from .report import generate_report
 from .release_presentation import (
+    external_status_from_label,
+    external_status_label,
     gate_status_label,
     issue_presentation,
     release_status_from_label,
@@ -85,6 +97,7 @@ from .release_presentation import (
     verification_status_label,
 )
 from .diagnostic_presentation import (
+    mode_label,
     public_diagnostic,
     public_exception_message,
     technical_exception_details,
@@ -299,10 +312,10 @@ class _StabilitySettingsDialog(simpledialog.Dialog):
         self.rows = []
         self.result = None
         self._advanced_visible = False
-        super().__init__(parent, "Оценка запаса устойчивости")
+        super().__init__(parent, "Параметры оценки запаса устойчивости")
 
     def body(self, master):
-        self.title("Оценка запаса устойчивости")
+        self.title("Параметры оценки запаса устойчивости")
         ttk.Label(
             master,
             text=("Значения не являются нормативными. Для каждого включённого "
@@ -387,6 +400,8 @@ class _StabilitySettingsDialog(simpledialog.Dialog):
         ttk.Button(box, text="Отмена", command=self.cancel).pack(
             side="left", padx=5, pady=5,
         )
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
         box.pack()
 
     def validate(self):
@@ -637,9 +652,13 @@ class CranePlanApp(tk.Tk):
         length_m: float,
         width_m: float,
         orientation_deg: float,
+        proposal_id: str | None = None,
     ):
         proposal = next(
-            (item for item in self.unloading_proposals if item.id == self.selected_unloading_proposal_id),
+            (
+                item for item in self.unloading_proposals
+                if item.id == (proposal_id or self.selected_unloading_proposal_id)
+            ),
             None,
         )
         if proposal is None:
@@ -669,13 +688,156 @@ class CranePlanApp(tk.Tk):
         adjusted = adjust_proposal(
             proposal, working, orientation_deg, site=site, entrance=entrance,
         )
+        self._set_canonical_unloading_zone(
+            adjusted.working_polygon,
+            origin=LogisticsZoneOrigin.USER_ADJUSTED,
+            proposal=adjusted,
+        )
         self.unloading_proposals = [
             adjusted if item.id == adjusted.id else item
             for item in self.unloading_proposals
         ]
-        self.unloading_points = list(adjusted.working_polygon)
+        self.selected_unloading_proposal_id = adjusted.id
         self.unloading_selection_accepted = True
+        self.unloading_mode = UnloadingMode.AUTOMATIC
         return adjusted
+
+    @staticmethod
+    def _polygons_overlap(first, second) -> bool:
+        if len(first) < 3 or len(second) < 3:
+            return False
+        if any(
+            segments_intersect(
+                first[index], first[(index + 1) % len(first)],
+                second[other], second[(other + 1) % len(second)],
+            )
+            for index in range(len(first))
+            for other in range(len(second))
+        ):
+            return True
+        return point_in_polygon(first[0], second) or point_in_polygon(second[0], first)
+
+    def _set_canonical_unloading_zone(
+        self,
+        polygon,
+        *,
+        origin: LogisticsZoneOrigin,
+        proposal=None,
+    ) -> LogisticsZone:
+        """Validate and atomically update canonical and legacy unloading geometry."""
+
+        points = [tuple(point) for point in polygon]
+        errors = validate_polygon(points, "Зона разгрузки")
+        if errors:
+            raise ValueError(errors[0])
+        if self.site_points and not polygon_inside_polygon(points, self.site_points):
+            raise ValueError("Зона разгрузки должна находиться внутри строительной площадки")
+        if self.building_points and self._polygons_overlap(points, self.building_points):
+            raise ValueError("Зона разгрузки не должна пересекать контур здания")
+        if any(self._polygons_overlap(points, zone.polygon) for zone in self.restricted_zones):
+            raise ValueError("Зона разгрузки не должна пересекать опасную зону")
+
+        existing = next(
+            (
+                zone for zone in self.__dict__.get("logistics_zones", ())
+                if zone.kind is LogisticsZoneKind.UNLOADING
+            ),
+            None,
+        )
+        if existing is None:
+            existing = LogisticsZone(
+                f"LOG-UNLOADING-{uuid4().hex[:16].upper()}",
+                LogisticsZoneKind.UNLOADING,
+                points,
+            )
+        proposal_origin = getattr(proposal, "origin", None)
+        canonical_origin = origin
+        if proposal_origin is not None:
+            canonical_origin = (
+                LogisticsZoneOrigin.USER_ADJUSTED
+                if proposal_origin.value == "USER_ADJUSTED"
+                else LogisticsZoneOrigin.GENERATED
+            )
+        candidate = replace(
+            existing,
+            polygon=points,
+            origin=canonical_origin,
+            profile_id=getattr(proposal, "profile_id", ""),
+            vehicle_polygon=list(getattr(proposal, "vehicle_polygon", ())),
+            orientation_deg=float(getattr(proposal, "orientation_deg", 0.0)),
+            state=LogisticsZoneState.VALID,
+            warnings=[],
+        )
+
+        scenario = self._zone_edit_scenario()
+        if scenario is not None:
+            project = self._project(require_geometry=False)
+            project.site.logistics_zones = [
+                candidate if zone.id == existing.id else zone
+                for zone in project.site.logistics_zones
+            ]
+            if not any(zone.id == candidate.id for zone in project.site.logistics_zones):
+                project.site.logistics_zones.append(candidate)
+            validation = validate_zone_edit(project, candidate, points, scenario)
+            if validation.hard_errors:
+                raise ValueError("Зона разгрузки имеет недопустимое положение или размер")
+            candidate = replace(
+                candidate,
+                state=(
+                    LogisticsZoneState.WARNING
+                    if validation.warnings else LogisticsZoneState.VALID
+                ),
+                warnings=list(validation.warnings),
+            )
+
+        self.logistics_zones = [
+            candidate if zone.id == existing.id else zone
+            for zone in self.__dict__.get("logistics_zones", ())
+        ]
+        if not any(zone.id == candidate.id for zone in self.logistics_zones):
+            self.logistics_zones.append(candidate)
+        self._sync_logistics_legacy_state()
+        return candidate
+
+    def _append_canonical_storage_zone(self, polygon) -> LogisticsZone:
+        """Validate and append a manually drawn storage zone canonically."""
+
+        points = [tuple(point) for point in polygon]
+        errors = validate_polygon(points, "Зона складирования")
+        if errors:
+            raise ValueError(errors[0])
+        if self.site_points and not polygon_inside_polygon(points, self.site_points):
+            raise ValueError("Зона складирования должна находиться внутри строительной площадки")
+        if self.building_points and self._polygons_overlap(points, self.building_points):
+            raise ValueError("Зона складирования не должна пересекать контур здания")
+        if any(self._polygons_overlap(points, zone.polygon) for zone in self.restricted_zones):
+            raise ValueError("Зона складирования не должна пересекать опасную зону")
+        candidate = LogisticsZone(
+            f"LOG-STORAGE-{uuid4().hex[:16].upper()}",
+            LogisticsZoneKind.STORAGE,
+            points,
+            origin=LogisticsZoneOrigin.MANUAL,
+        )
+        scenario = self._zone_edit_scenario()
+        if scenario is not None:
+            project = self._project(require_geometry=False)
+            project.site.logistics_zones.append(candidate)
+            validation = validate_zone_edit(project, candidate, points, scenario)
+            if validation.hard_errors:
+                raise ValueError("Зона складирования имеет недопустимое положение или размер")
+            candidate = replace(
+                candidate,
+                state=(
+                    LogisticsZoneState.WARNING
+                    if validation.warnings else LogisticsZoneState.VALID
+                ),
+                warnings=list(validation.warnings),
+            )
+        self.logistics_zones = [
+            *self.__dict__.get("logistics_zones", ()), candidate,
+        ]
+        self._sync_logistics_legacy_state()
+        return candidate
 
     def _apply_unloading_selection(
         self,
@@ -710,13 +872,18 @@ class CranePlanApp(tk.Tk):
             and unchanged_display_value(width_m, proposal.working_width_m)
             and unchanged_display_value(orientation_deg, proposal.orientation_deg)
         )
-        self.selected_unloading_proposal_id = proposal.id
         if unchanged:
-            self.unloading_points = list(proposal.working_polygon)
+            self._set_canonical_unloading_zone(
+                proposal.working_polygon,
+                origin=LogisticsZoneOrigin.GENERATED,
+                proposal=proposal,
+            )
+            self.selected_unloading_proposal_id = proposal.id
             self.unloading_selection_accepted = True
+            self.unloading_mode = UnloadingMode.AUTOMATIC
             return proposal
         return self._adjust_selected_unloading(
-            center, length_m, width_m, orientation_deg,
+            center, length_m, width_m, orientation_deg, proposal.id,
         )
 
     def _unloading_zone_choices(self) -> tuple[UnloadingZoneChoice, ...]:
@@ -741,7 +908,10 @@ class CranePlanApp(tk.Tk):
             return self._apply_unloading_selection(
                 choice.proposal_id, center, length_m, width_m, orientation_deg,
             )
-        self.unloading_points = list(choice.polygon)
+        self._set_canonical_unloading_zone(
+            choice.polygon,
+            origin=LogisticsZoneOrigin.MANUAL,
+        )
         self.selected_unloading_proposal_id = None
         self.unloading_selection_accepted = False
         self.unloading_mode = UnloadingMode.MANUAL
@@ -761,6 +931,8 @@ class CranePlanApp(tk.Tk):
         )
 
     def _edit_selected_unloading_dialog(self) -> None:
+        if self.__dict__.get("_manual_unloading_snapshot") is not None:
+            self._cancel_manual_unloading_zone()
         choices = self._unloading_zone_choices()
         if not choices:
             messagebox.showinfo("Зоны разгрузки", "Сначала укажите точку въезда.")
@@ -900,7 +1072,17 @@ class CranePlanApp(tk.Tk):
         pixels = list(self.contour_pixels["unloading"])
         if len(points) < 3 or len(set(points)) < 3:
             return False
-        self.unloading_points = points
+        try:
+            self._set_canonical_unloading_zone(
+                points,
+                origin=LogisticsZoneOrigin.MANUAL,
+            )
+        except ValueError as exc:
+            messagebox.showwarning(
+                "Зона не сохранена",
+                _public_error(self, exc, "сохранить зону разгрузки"),
+            )
+            return False
         self.contour_pixels["unloading"] = pixels
         self.closed_contours.add("unloading")
         self.unloading_mode = UnloadingMode.MANUAL
@@ -1611,7 +1793,7 @@ class CranePlanApp(tk.Tk):
         names = ("Карточка объекта", "Стройгенплан", "Высотная привязка", "Ведомость грузов", "Варианты кранов", "Комплект ППРк")
         values = {
             "view": names[index],
-            "mode": getattr(self, "mode", "—"),
+            "mode": mode_label(getattr(self, "mode", "")),
             "scale": f"{self.m_per_pixel:.4f} м/пикс" if self.m_per_pixel else "не задан",
             "project": self.project_name.get() if hasattr(self, "project_name") and self.project_name.get() else "не задано",
             "city": self.city.get() if hasattr(self, "city") and self.city.get() else "не задан",
@@ -2043,6 +2225,9 @@ class CranePlanApp(tk.Tk):
         exception_details = self.__dict__.get("_last_technical_exception_details", "")
         if exception_details:
             parts.append(f"Последняя внутренняя ошибка\n{exception_details}")
+        stage1_details = self.__dict__.get("_last_stage1_technical_details", "")
+        if stage1_details:
+            parts.append(f"Последняя проверка расчёта\n{stage1_details}")
         text = "\n\n".join(parts) or "Технических замечаний нет."
         messagebox.showinfo("Технические подробности", text, parent=self)
 
@@ -2052,8 +2237,14 @@ class CranePlanApp(tk.Tk):
                               (self.external_tree, self.release_config.external_documents)):
             tree.delete(*tree.get_children())
             for index, record in enumerate(records):
-                values = [("да" if value else "нет") if isinstance(value, bool) else value or ""
-                          for value in vars(record).values()]
+                values = []
+                for key, value in vars(record).items():
+                    if isinstance(value, bool):
+                        values.append("да" if value else "нет")
+                    elif tree is self.external_tree and key == "verification_status":
+                        values.append(external_status_label(value))
+                    else:
+                        values.append(value or "")
                 if tree is self.approval_tree:
                     values.insert(0, index + 1)
                 tree.insert("", "end", iid=str(index), values=values)
@@ -2199,17 +2390,22 @@ class CranePlanApp(tk.Tk):
                         replacement.insert("1.0", paragraph.text)
                     widget.bind("<<ComboboxSelected>>", select_paragraph)
                 elif key == "verification_status":
-                    widget = ttk.Combobox(dialog, style="Release.TCombobox", textvariable=var, values=("UNVERIFIED", "VERIFIED"), state="readonly")
+                    var.set(external_status_label(value))
+                    widget = ttk.Combobox(
+                        dialog, style="Release.TCombobox", textvariable=var,
+                        values=(external_status_label("UNVERIFIED"), external_status_label("VERIFIED")),
+                        state="readonly",
+                    )
                     def confirm_revision(_event):
                         nonlocal confirmed_digest
                         confirmed_digest = ""
-                        if variables["verification_status"].get() == "VERIFIED":
+                        if external_status_from_label(variables["verification_status"].get()) == "VERIFIED":
                             try:
                                 selected = replace(record, present=variables["present"].get(),
                                                    attachment_path=variables["attachment_path"].get())
                                 confirmed_digest = verify_external_revision(selected).verified_sha256
                             except ValueError as exc:
-                                variables["verification_status"].set("UNVERIFIED")
+                                variables["verification_status"].set(external_status_label("UNVERIFIED"))
                                 messagebox.showwarning(title, _public_error(self, exc, "сохранить запись"), parent=dialog)
                     widget.bind("<<ComboboxSelected>>", confirm_revision)
                 else:
@@ -2222,11 +2418,13 @@ class CranePlanApp(tk.Tk):
                     if path:
                         variables["attachment_path"].set(path)
                         variables["present"].set(True)
-                var.trace_add("write", lambda *_: variables["verification_status"].set("UNVERIFIED"))
+                var.trace_add("write", lambda *_: variables["verification_status"].set(external_status_label("UNVERIFIED")))
                 ttk.Button(dialog, text="PDF…", command=choose_pdf).grid(row=row, column=2)
         def apply():
             values = {k: var.get() if var is not None else replacement.get("1.0", "end-1c")
                       for k, var in variables.items()}
+            if "verification_status" in values:
+                values["verification_status"] = external_status_from_label(values["verification_status"])
             if "appendix_order" in values:
                 values["verified_sha256"] = confirmed_digest if values["verification_status"] == "VERIFIED" else ""
                 if values["verification_status"] == "VERIFIED" and (
@@ -2411,6 +2609,10 @@ class CranePlanApp(tk.Tk):
         if not path: return
         try:
             project=load_project(path)
+            self._manual_unloading_snapshot = None
+            self._manual_unloading_draft_points = []
+            if "canvas" in self.__dict__:
+                self.canvas.delete("draw_unloading_draft")
             self._current_project_folder = Path(path).parent
             self._stage1_run = None
             self._stage1_project_dir = self._resolve_stage1_project_dir(Path(path).parent, project)
@@ -2478,6 +2680,8 @@ class CranePlanApp(tk.Tk):
             x,y=px*self.image_scale,py*self.image_scale
             self.canvas.create_oval(x-4,y-4,x+4,y+4,fill="#ff8800",tags="markup")
         if not self.origin_px or not self.m_per_pixel: return
+        active_unloading_draft = self.__dict__.get("_manual_unloading_snapshot") is not None
+        draft_points = list(self.__dict__.get("_manual_unloading_draft_points", ()))
         self.contour_pixels={"site":[],"building":[],"restricted":[],"unloading":[],"storage":[]}
         def draw_polygon(points,color,tag):
             if not points: return
@@ -2486,7 +2690,11 @@ class CranePlanApp(tk.Tk):
         self.contour_pixels["site"]=draw_polygon(self.site_points,DRAW_COLORS["site"],"draw_site") or []
         self.contour_pixels["building"]=draw_polygon(self.building_points,DRAW_COLORS["building"],"draw_building") or []
         if not self.__dict__.get("logistics_zones"):
-            self.contour_pixels["unloading"]=draw_polygon(self.unloading_points,DRAW_COLORS["unloading"],"draw_unloading") or []
+            saved_pixels = draw_polygon(
+                self.unloading_points, DRAW_COLORS["unloading"], "draw_unloading",
+            ) or []
+            if not active_unloading_draft:
+                self.contour_pixels["unloading"] = saved_pixels
         for index, entrance in enumerate(self.__dict__.get("site_entrances", ()), 1):
             x, y = self._world_to_canvas(entrance.point)
             self.canvas.create_oval(
@@ -2516,6 +2724,23 @@ class CranePlanApp(tk.Tk):
                 zone, preview=preview,
                 selected=(not preview and zone.id == self.__dict__.get("selected_logistics_zone_id")),
             )
+        if active_unloading_draft:
+            self.canvas.delete("draw_unloading_draft")
+            pixels = [self._world_to_canvas(point) for point in draft_points]
+            self.contour_pixels["unloading"] = pixels
+            for index, (x, y) in enumerate(pixels):
+                if index:
+                    self.canvas.create_line(
+                        *pixels[index - 1], x, y,
+                        fill=DRAW_COLORS["unloading"], width=2,
+                        tags=("markup", "draw_unloading_draft"),
+                    )
+                self.canvas.create_oval(
+                    x - 3, y - 3, x + 3, y + 3,
+                    fill=DRAW_COLORS["unloading"],
+                    outline=DRAW_COLORS["unloading"],
+                    tags=("markup", "draw_unloading_draft"),
+                )
         for i,wp in enumerate(self.work_points,1):
             x,y=self._world_to_canvas(wp.point); self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup"); self.canvas.create_text(x+7,y-7,text=str(i),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
         self._draw_selected_sozr()
@@ -3041,7 +3266,8 @@ class CranePlanApp(tk.Tk):
         elif self.plan_crop_active: self._crop_press(self.canvas,event)
         else:
             self.on_canvas_click(event)
-            self._mark_calculation_changed()
+            if self.mode not in {"entrance", "unloading", "storage"}:
+                self._mark_calculation_changed()
 
     def _on_plan_drag(self,event):
         if self.mode == "zone_edit" and not self.plan_crop_active:
@@ -3209,7 +3435,7 @@ class CranePlanApp(tk.Tk):
         if self.mode == "entrance":
             try:
                 self._create_entrance_at(world)
-                self._mark_calculation_changed()
+                self._mark_logistics_changed()
                 self.canvas.delete("markup")
                 self._redraw_loaded_markup()
             except ValueError as exc:
@@ -3254,6 +3480,35 @@ class CranePlanApp(tk.Tk):
         if len(pixels) < 3:
             messagebox.showwarning("Недостаточно точек", "Для замкнутого контура требуется минимум три вершины.")
             return
+        if self.mode == "unloading":
+            if not self._commit_manual_unloading_zone():
+                return
+            self.canvas.create_line(
+                *pixels[-1], *pixels[0], fill=DRAW_COLORS[self.mode], width=2,
+                tags=("markup", self._current_contour_tag()),
+            )
+            return
+        if self.mode == "storage":
+            try:
+                self._append_canonical_storage_zone(self.current_storage_points)
+            except ValueError as exc:
+                messagebox.showwarning(
+                    "Зона не сохранена",
+                    _public_error(self, exc, "сохранить зону складирования"),
+                )
+                return
+            self.canvas.create_line(
+                *pixels[-1], *pixels[0], fill=DRAW_COLORS[self.mode], width=2,
+                tags=("markup", self._current_contour_tag()),
+            )
+            self.current_storage_points.clear()
+            self.contour_pixels["storage"] = []
+            self._mark_logistics_changed()
+            self.status.set(
+                f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. "
+                "Можно рисовать следующую."
+            )
+            return
         self.canvas.create_line(*pixels[-1], *pixels[0], fill=DRAW_COLORS[self.mode], width=2, tags=("markup", self._current_contour_tag()))
         if self.mode == "restricted":
             polygon=self.current_zone_points[:]
@@ -3270,12 +3525,6 @@ class CranePlanApp(tk.Tk):
             self._draw_restricted_zone(result.zone,len(self.restricted_zones)-1)
             self.status.set(f"Опасная зона «{result.zone.name}» добавлена. Всего зон: {len(self.restricted_zones)}.")
             self._mark_calculation_changed()
-        elif self.mode == "storage":
-            self.storage_zones.append(self.current_storage_points[:]); self.current_storage_points.clear(); self.contour_pixels["storage"]=[]
-            self._mark_calculation_changed()
-            self.status.set(f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. Можно рисовать следующую.")
-        elif self.mode == "unloading":
-            self._commit_manual_unloading_zone()
         else:
             self.closed_contours.add(self.mode)
             label = {"site":"Граница площадки","building":"Контур здания"}[self.mode]
@@ -3756,6 +4005,7 @@ class CranePlanApp(tk.Tk):
             return
         self._stability_results = results
         cancelled = any(item.status is AnalysisStatus.CANCELLED for item in results)
+        protocol_save_failed = False
         if not cancelled and self.__dict__.get("_stage1_project_dir") is not None:
             try:
                 metadata = StabilityProtocolMetadata(
@@ -3767,6 +4017,7 @@ class CranePlanApp(tk.Tk):
                 self._stability_protocol = read_stability_protocol(target)
             except (OSError, ValueError) as exc:
                 self._stability_protocol = None
+                protocol_save_failed = True
                 self.stage1_progress_var.set(
                     _public_error(self, exc, "сохранить протокол оценки устойчивости")
                 )
@@ -3774,7 +4025,7 @@ class CranePlanApp(tk.Tk):
         for item in results:
             for line in self._stability_result_lines(item):
                 self.results.insert("end", line + "\n")
-        if not str(self.stage1_progress_var.get()).startswith("Оценка выполнена, но"):
+        if not protocol_save_failed:
             self.stage1_progress_var.set(
                 "Оценка устойчивости остановлена" if cancelled
                 else "Оценка устойчивости завершена"
@@ -3831,7 +4082,9 @@ class CranePlanApp(tk.Tk):
     def _render_stage1_results(self, run) -> None:
         self.results.delete("1.0", "end")
         if run.no_result_reason:
-            self.results.insert("end", run.no_result_reason + "\n\n")
+            self.results.insert(
+                "end", public_diagnostic("", run.no_result_reason) + "\n\n",
+            )
         if run.issue_summary:
             self.results.insert("end", "КРАТКОЕ РЕЗЮМЕ\n")
             diagnostics = tuple(run.diagnostics or run.issues)
@@ -3843,9 +4096,15 @@ class CranePlanApp(tk.Tk):
                 self.results.insert("end", f"  • {item}\n")
             self.results.insert("end", "\n")
         if run.diagnostics or run.issues:
-            self.results.insert("end", "ТЕХНИЧЕСКИЕ ПОДРОБНОСТИ ПРОВЕРКИ\n")
-            for issue in tuple(run.diagnostics or run.issues):
-                self.results.insert("end", f"  • [{issue.code}] {issue.message}\n")
+            technical = tuple(run.diagnostics or run.issues)
+            self._last_stage1_technical_details = "\n".join(
+                f"[{issue.code}] {issue.message}" for issue in technical
+            )
+            self.results.insert("end", "ПОЛНЫЙ ЖУРНАЛ ПРОВЕРКИ\n")
+            for issue in technical:
+                self.results.insert(
+                    "end", f"  • {public_diagnostic(issue.code, issue.message)}\n",
+                )
             self.results.insert("end", "\n")
 
         cards = self._stage1_result_cards(run)
@@ -3860,7 +4119,15 @@ class CranePlanApp(tk.Tk):
                 panel.grid(row=0, column=column, sticky="nsew", padx=3)
                 self.stage1_cards_frame.columnconfigure(column, weight=1)
                 configs = ", ".join(card["configurations"])
-                components = "; ".join(f"{key}={value:.3f}" for key, value in card["score_components"].items())
+                component_labels = {
+                    "duration": "срок",
+                    "cost_or_complexity": "стоимость/сложность",
+                    "technical_route": "технический маршрут",
+                }
+                components = "; ".join(
+                    f"{component_labels.get(key, 'показатель')}={value:.3f}"
+                    for key, value in card["score_components"].items()
+                )
                 ttk.Label(
                     panel,
                     text=(f"{configs}\nИтог: {card['score']:.3f}\n{components}\n"

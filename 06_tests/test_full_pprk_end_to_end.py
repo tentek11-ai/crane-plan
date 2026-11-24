@@ -574,11 +574,16 @@ def check_portable_release(directory):
 class FullPPRkEndToEndTests(unittest.TestCase):
     def test_preliminary_release_allows_blank_administration_and_post_calculation_zone_switch(self):
         from crane_plan.accepted_release import AcceptedReleaseInputs
-        from crane_plan.models import SiteEntrance, UnloadingMode, UnloadingZoneSelection
+        from crane_plan.app import CranePlanApp
+        from crane_plan.models import (
+            LogisticsZone, LogisticsZoneKind, LogisticsZoneOrigin,
+            SiteEntrance, UnloadingMode, UnloadingZoneSelection,
+        )
         from crane_plan.project_io import load_project, save_project
         from crane_plan.pprk_release_workflow import prepare_publishable_release
         from crane_plan.recalculation import engineering_input_sha256
         from crane_plan.unloading_zones import generate_unloading_proposals
+        from crane_plan.unloading_zone_presentation import build_unloading_zone_choices
 
         project = deepcopy(self.project)
         for name in (
@@ -599,6 +604,14 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         generated = generate_unloading_proposals(project.site, entrance).proposals
         self.assertTrue(generated)
         project.site.unloading_proposals = list(generated)
+        project.site.logistics_zones = [LogisticsZone(
+            "UNLOAD-E2E", LogisticsZoneKind.UNLOADING,
+            list(generated[0].working_polygon), (1,), "VAR-E2E",
+            LogisticsZoneOrigin.GENERATED,
+            profile_id=generated[0].profile_id,
+            vehicle_polygon=list(generated[0].vehicle_polygon),
+            orientation_deg=generated[0].orientation_deg,
+        )]
         project.site.unloading_zone = list(generated[0].working_polygon)
         project.site.unloading_mode = UnloadingMode.AUTOMATIC
         project.site.unloading_selection = UnloadingZoneSelection([generated[0].id], accepted=True)
@@ -609,9 +622,27 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         automatic_view = prepare_publishable_release(automatic_inputs)
         self.assertEqual(automatic_view.bundle.effective_status, ReleaseStatus.PRELIMINARY)
 
+        ui = object.__new__(CranePlanApp)
+        ui.site_points = list(project.site.boundary)
+        ui.building_points = list(project.site.building)
+        ui.restricted_zones = list(project.site.restricted_zones)
+        ui.logistics_zones = deepcopy(project.site.logistics_zones)
+        ui.unloading_points = list(project.site.unloading_zone)
+        ui.storage_zones = deepcopy(project.site.storage_zones)
+        ui.unloading_mode = project.site.unloading_mode
+        ui.unloading_proposals = list(project.site.unloading_proposals)
+        ui.selected_unloading_proposal_id = generated[0].id
+        ui.unloading_selection_accepted = True
+        ui.closed_contours = {"unloading"}
+        ui._zone_edit_scenario = lambda: None
+
         manual = [(-35, -30), (-20, -30), (-20, -22), (-35, -22)]
-        project.site.unloading_mode = UnloadingMode.MANUAL
-        project.site.unloading_zone = manual
+        manual_choice = build_unloading_zone_choices((), manual, ())[0]
+        ui._apply_unloading_choice(manual_choice, (0, 0), 1, 1, 0)
+        project.site.logistics_zones = deepcopy(ui.logistics_zones)
+        project.site.unloading_mode = ui.unloading_mode
+        project.site.unloading_zone = list(ui.unloading_points)
+        project.site.storage_zones = deepcopy(ui.storage_zones)
         project.site.unloading_selection = UnloadingZoneSelection()
         self.assertEqual(engineering_input_sha256(project), engineering_before)
         manual_inputs = replace(automatic_inputs, project=project)
@@ -630,6 +661,13 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         reopened = load_project(path)
         self.assertEqual(reopened.site.unloading_mode, UnloadingMode.MANUAL)
         self.assertEqual(reopened.site.unloading_zone, manual)
+        self.assertEqual(
+            next(
+                zone.polygon for zone in reopened.site.logistics_zones
+                if zone.kind is LogisticsZoneKind.UNLOADING
+            ),
+            manual,
+        )
         self.assertEqual(reopened.pprk_release.object_address, "")
 
     def test_portable_smoke_records_post_acceptance_zone_choices(self):

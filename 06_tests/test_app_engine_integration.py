@@ -13,7 +13,7 @@ from crane_plan.app import CranePlanApp  # noqa: E402
 import crane_plan.app as app_module  # noqa: E402
 from crane_plan.engine import IntegrationStatus  # noqa: E402
 from crane_plan.models import (  # noqa: E402
-    Load, LogisticsZone, LogisticsZoneKind, Placement, ProjectInput,
+    Load, LogisticsZone, LogisticsZoneKind, LogisticsZoneOrigin, Placement, ProjectInput,
     RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint,
 )
 from crane_plan.zone_editor import ZoneEditorResult  # noqa: E402
@@ -99,6 +99,12 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.canvas = Canvas()
         app.mode = "site"
         app.unloading_points = list(automatic)
+        app.site_points = [(-100, -100), (100, -100), (100, 100), (-100, 100)]
+        app.building_points = []
+        app.restricted_zones = []
+        app.storage_zones = []
+        app.logistics_zones = []
+        app._zone_edit_scenario = lambda: None
         app.contour_pixels = {
             "site": [], "building": [], "restricted": [],
             "unloading": list(automatic), "storage": [],
@@ -127,6 +133,18 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(len(app.contour_pixels["unloading"]), 1)
         self.assertEqual(len(app.canvas.lines), 0)
         self.assertEqual(len(app.canvas.ovals), 1)
+
+    def test_real_plan_binding_does_not_invalidate_engineering_for_draft_points(self):
+        app, _automatic = self._manual_unloading_app()
+        app.plan_crop_active = False
+        app._mark_calculation_changed = MagicMock()
+        app._start_manual_unloading_zone()
+
+        for x, y in ((20, 30), (35, 30), (35, 40)):
+            app._on_plan_press(SimpleNamespace(x=x, y=y))
+
+        app._mark_calculation_changed.assert_not_called()
+        self.assertEqual(len(app._manual_unloading_draft_points), 3)
 
     def test_manual_unloading_requires_plan_calibration_before_opening_draft(self):
         app, automatic = self._manual_unloading_app()
@@ -173,6 +191,94 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertFalse(app.unloading_selection_accepted)
         self.assertIs(app.unloading_proposals, proposals)
         self.assertIn("unloading", app.closed_contours)
+        self.assertTrue(app.logistics_changed)
+
+    def test_manual_commit_updates_canonical_unloading_and_preserves_assignments(self):
+        app, _automatic = self._manual_unloading_app()
+        old_zone = LogisticsZone(
+            "ZONE-ACCEPTED", LogisticsZoneKind.UNLOADING,
+            [(2, 2), (12, 2), (12, 8), (2, 8)],
+            assigned_crane_slots=(1,), stage1_variant_id="VAR-1",
+            origin=LogisticsZoneOrigin.GENERATED,
+        )
+        app.logistics_zones = [old_zone]
+        app._zone_edit_scenario = lambda: None
+        app.site_points = [(-100, -100), (100, -100), (100, 100), (-100, 100)]
+        app.building_points = [(40, 20), (50, 20), (50, 30), (40, 30)]
+        app.restricted_zones = []
+        app.storage_zones = []
+        app._start_manual_unloading_zone()
+        for x, y in ((20, 30), (35, 30), (35, 40)):
+            app.on_canvas_click(SimpleNamespace(x=x, y=y))
+
+        self.assertTrue(app._commit_manual_unloading_zone())
+
+        canonical = next(zone for zone in app.logistics_zones if zone.kind is LogisticsZoneKind.UNLOADING)
+        self.assertEqual(canonical.polygon, app.unloading_points)
+        self.assertEqual(canonical.id, "ZONE-ACCEPTED")
+        self.assertEqual(canonical.assigned_crane_slots, (1,))
+        self.assertEqual(canonical.stage1_variant_id, "VAR-1")
+        self.assertIs(canonical.origin, LogisticsZoneOrigin.MANUAL)
+
+    def test_invalid_manual_polygon_stays_a_draft_without_drawing_close_line(self):
+        app, automatic = self._manual_unloading_app()
+        app.site_points = [(-100, -100), (100, -100), (100, 100), (-100, 100)]
+        app.building_points = []
+        app.restricted_zones = []
+        app.logistics_zones = []
+        app._zone_edit_scenario = lambda: None
+        app._start_manual_unloading_zone()
+        for x, y in ((20, 30), (30, 30), (40, 30)):
+            app.on_canvas_click(SimpleNamespace(x=x, y=y))
+        line_count = len(app.canvas.lines)
+
+        with patch.object(app_module.messagebox, "showwarning") as warning:
+            app.finish_contour()
+
+        self.assertEqual(app.unloading_points, automatic)
+        self.assertIsNotNone(app._manual_unloading_snapshot)
+        self.assertEqual(len(app.canvas.lines), line_count)
+        warning.assert_called_once()
+
+    def test_redraw_reprojects_active_draft_instead_of_restoring_saved_pixels(self):
+        app, _automatic = self._manual_unloading_app()
+        app.site_points = []
+        app.building_points = []
+        app.restricted_zones = []
+        app.storage_zones = []
+        app.logistics_zones = []
+        app.site_entrances = []
+        app.selected_unloading_proposal_id = None
+        app.work_points = []
+        app.calibration_points = []
+        app._draw_selected_sozr = lambda: None
+        app.canvas.create_polygon = lambda *_args, **_kwargs: 1
+        app.canvas.create_text = lambda *_args, **_kwargs: 1
+        app.canvas.tag_raise = lambda *_args: None
+        app._redraw_loaded_markup = CranePlanApp._redraw_loaded_markup.__get__(app)
+        app._start_manual_unloading_zone()
+        app.on_canvas_click(SimpleNamespace(x=20, y=30))
+        app.on_canvas_click(SimpleNamespace(x=35, y=30))
+        app.image_scale = 2.0
+
+        app._redraw_loaded_markup()
+
+        self.assertEqual(app.contour_pixels["unloading"], [(40.0, 60.0), (70.0, 60.0)])
+        self.assertEqual(len(app._manual_unloading_draft_points), 2)
+
+    def test_manual_storage_commit_updates_canonical_zones_without_engineering_reset(self):
+        app, _automatic = self._manual_unloading_app()
+        app.mode = "storage"
+        app.current_storage_points = [(20, -20), (30, -20), (30, -10), (20, -10)]
+        app.contour_pixels["storage"] = [(20, 20), (30, 20), (30, 10), (20, 10)]
+        app._mark_calculation_changed = MagicMock()
+
+        app.finish_contour()
+
+        storage = [zone for zone in app.logistics_zones if zone.kind is LogisticsZoneKind.STORAGE]
+        self.assertEqual(len(storage), 1)
+        self.assertEqual(storage[0].polygon, app.storage_zones[0])
+        app._mark_calculation_changed.assert_not_called()
         self.assertTrue(app.logistics_changed)
 
     def _zone_edit_app(self):
@@ -241,6 +347,72 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertTrue(app._zone_edit_drag((33, 42)))
         self.assertTrue(app._zone_edit_release())
         self.assertEqual(zone.polygon[2], (33.0, 42.0))
+
+    def test_application_zone_commit_persists_canonical_geometry_and_stales_stage2_confirmation(self):
+        from copy import deepcopy
+        from tempfile import TemporaryDirectory
+
+        from crane_plan.project_io import load_project, save_project
+        from crane_plan.stage2_logistics import (
+            build_stage2_logistics_confirmation,
+            stage2_confirmation_state,
+        )
+
+        project, scenario, _verification = _fixture()
+        unloading = LogisticsZone(
+            "UNLOAD-1", LogisticsZoneKind.UNLOADING,
+            list(project.site.unloading_zone), (1,), "VAR-1",
+            LogisticsZoneOrigin.USER_ADJUSTED,
+        )
+        storage = LogisticsZone(
+            "STORE-1", LogisticsZoneKind.STORAGE,
+            list(project.site.storage_zones[0]), (1,), "VAR-1",
+            LogisticsZoneOrigin.USER_ADJUSTED,
+        )
+        project.site.logistics_zones = [unloading, storage]
+        scenario.operation_assignment_slots = {"OP-W1-L1": 1}
+        project.pprk_release.stage2_logistics_confirmation = build_stage2_logistics_confirmation(
+            project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+            confirmed_by="Инженер", confirmed_at="2026-11-24T12:00:00+03:00",
+        )
+
+        app = object.__new__(CranePlanApp)
+        app.site_points = list(project.site.boundary)
+        app.building_points = list(project.site.building)
+        app.restricted_zones = list(project.site.restricted_zones)
+        app.logistics_zones = deepcopy(project.site.logistics_zones)
+        app.unloading_points = list(project.site.unloading_zone)
+        app.storage_zones = [list(zone) for zone in project.site.storage_zones]
+        app._zone_edit_scenario = lambda: scenario
+
+        def current_project(**_kwargs):
+            current = deepcopy(project)
+            current.site.logistics_zones = deepcopy(app.logistics_zones)
+            current.site.unloading_zone = list(app.unloading_points)
+            current.site.storage_zones = deepcopy(app.storage_zones)
+            return current
+
+        app._project = current_project
+        moved = [(x + 1.0, y) for x, y in unloading.polygon]
+        app._set_canonical_unloading_zone(moved, origin=LogisticsZoneOrigin.MANUAL)
+        project.site.logistics_zones = deepcopy(app.logistics_zones)
+        project.site.unloading_zone = list(app.unloading_points)
+        project.site.storage_zones = deepcopy(app.storage_zones)
+
+        self.assertEqual(
+            stage2_confirmation_state(
+                project, scenario, variant_id="VAR-1", stage1_sha256="a" * 64,
+            ),
+            "STALE",
+        )
+        with TemporaryDirectory() as tmp:
+            reopened = load_project(save_project(Path(tmp), project))
+        canonical = next(
+            zone for zone in reopened.site.logistics_zones
+            if zone.kind is LogisticsZoneKind.UNLOADING
+        )
+        self.assertEqual(canonical.polygon, moved)
+        self.assertEqual(reopened.site.unloading_zone, moved)
 
     def test_hard_invalid_zone_drag_reverts_and_escape_cancels_preview(self):
         app, zone = self._zone_edit_app()
@@ -336,6 +508,9 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.selected_unloading_proposal_id = None
         app.unloading_points = []
         app.closed_contours = set()
+        app.logistics_zones = []
+        app.storage_zones = []
+        app._zone_edit_scenario = lambda: None
         app._create_entrance_at((15, 2))
         proposal = app.unloading_proposals[0]
         manual = [(30, 5), (40, 5), (40, 10), (30, 10)]
@@ -361,6 +536,37 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertIsNone(app.selected_unloading_proposal_id)
         self.assertEqual(app.unloading_points, manual)
         self.assertIs(app.unloading_mode, app_module.UnloadingMode.MANUAL)
+
+    def test_automatic_choice_after_manual_sets_mode_and_canonical_geometry_together(self):
+        app = object.__new__(CranePlanApp)
+        app.site_points = [(0, 0), (60, 0), (60, 50), (0, 50)]
+        app.building_points = [(35, 20), (50, 20), (50, 35), (35, 35)]
+        app.restricted_zones = []
+        app.site_entrances = []
+        app.unloading_proposals = []
+        app.selected_unloading_proposal_id = None
+        app.unloading_points = []
+        app.storage_zones = []
+        app.logistics_zones = []
+        app.closed_contours = set()
+        app.unloading_mode = app_module.UnloadingMode.MANUAL
+        app._zone_edit_scenario = lambda: None
+        app._create_entrance_at((15, 2))
+        proposal = app.unloading_proposals[0]
+        choice = build_unloading_zone_choices((proposal,), (), app.site_entrances)[0]
+
+        app._apply_unloading_choice(
+            choice,
+            tuple(sum(value[index] for value in proposal.working_polygon) / 4 for index in (0, 1)),
+            proposal.working_length_m,
+            proposal.working_width_m,
+            proposal.orientation_deg,
+        )
+
+        self.assertIs(app.unloading_mode, app_module.UnloadingMode.AUTOMATIC)
+        canonical = next(zone for zone in app.logistics_zones if zone.kind is LogisticsZoneKind.UNLOADING)
+        self.assertEqual(canonical.polygon, proposal.working_polygon)
+        self.assertEqual(canonical.profile_id, proposal.profile_id)
 
     def test_choice_preview_highlights_polygon_without_selecting_it(self):
         class Canvas:

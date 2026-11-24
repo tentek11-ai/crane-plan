@@ -44,6 +44,18 @@ _TECHNICAL_TOKEN = re.compile(
 )
 _CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 
+_MODE_LABELS = {
+    "site": "Граница площадки",
+    "building": "Контур здания",
+    "restricted": "Опасная зона",
+    "entrance": "Точка въезда",
+    "unloading": "Зона разгрузки",
+    "storage": "Зона складирования",
+    "zone_edit": "Редактирование логистических зон",
+    "calibration": "Настройка масштаба",
+    "workpoint": "Точка подачи",
+}
+
 
 def _safe_fallback(text: str) -> str:
     normalized = " ".join(str(text or "").split())
@@ -73,3 +85,8 @@ def public_exception_message(exc: Exception, action: str) -> str:
 def technical_exception_details(exc: Exception) -> str:
     """Retain the exact exception for an explicit technical-details view."""
     return f"{type(exc).__name__}: {exc}"
+
+
+def mode_label(value: object) -> str:
+    """Return a Russian UI label while keeping internal mode keys unchanged."""
+    return _MODE_LABELS.get(str(value), "Режим не выбран")

@@ -393,11 +393,31 @@ def compose_pprk(
         ("issue_year", str(issue_date.year) if issue_date else ("" if config.issue_year is None else str(config.issue_year))),
         ("issue_date", issue_date.isoformat() if issue_date else ""),
     )
+    title_field_labels = {
+        "title": "Название документа",
+        "lifting_equipment_type": "Тип грузоподъёмного оборудования",
+        "crane_model": "Модель крана",
+        "crane_configurations": "Конфигурация крана",
+        "object_name": "Название объекта",
+        "object_address": "Адрес объекта",
+        "organization": "Организация-разработчик",
+        "project_code": "Шифр проекта",
+        "developer_position": "Должность разработчика",
+        "developer_name": "ФИО разработчика",
+        "developer_date": "Дата разработки",
+        "manager_position": "Должность руководителя",
+        "manager_name": "ФИО руководителя",
+        "manager_date": "Дата утверждения",
+        "issue_city": "Город выпуска",
+        "issue_year": "Год выпуска",
+        "issue_date": "Дата выпуска",
+    }
     for field_name, field_value in title_fields:
         if field_name != "approval_marks" and not str(field_value).strip():
             issue(
                 "PPRK_TITLE_FIELD_REQUIRED",
-                f"Не заполнено обязательное поле титульного листа: {field_name}.",
+                "Не заполнено обязательное поле титульного листа: "
+                f"{title_field_labels.get(field_name, 'Реквизит')}.",
                 f"title/{field_name}",
             )
 

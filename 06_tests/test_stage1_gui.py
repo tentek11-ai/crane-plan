@@ -345,7 +345,8 @@ def test_concise_dialog_is_at_most_five_lines_while_full_diagnostics_remain_in_p
     title, message = CranePlanApp._stage1_problem_dialog(run)
     assert title
     assert len([line for line in message.splitlines() if line.strip().startswith("•")]) <= 5
-    assert "full reason 7" in app.results.value
+    assert "full reason 7" not in app.results.value
+    assert "full reason 7" in app._last_stage1_technical_details
 
 
 def test_concise_dialog_translates_internal_diagnostics_and_completed_search_wording():
