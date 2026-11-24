@@ -503,6 +503,8 @@ class CranePlanApp(tk.Tk):
         self.restricted_zones: list[RestrictedZone] = []
         self.selected_restricted_zone_id: str | None = None
         self.unloading_points: list[tuple[float, float]] = []
+        self._manual_unloading_snapshot = None
+        self._manual_unloading_draft_points: list[tuple[float, float]] = []
         self.current_storage_points: list[tuple[float, float]] = []
         self.storage_zones: list[list[tuple[float, float]]] = []
         self.logistics_zones = []
@@ -766,6 +768,80 @@ class CranePlanApp(tk.Tk):
         ttk.Button(dialog, text="Применить", command=apply, style="Accent.TButton").grid(
             row=6, column=0, columnspan=2, pady=8,
         )
+
+    def _start_manual_unloading_zone(self) -> bool:
+        """Open an empty draft without replacing the active unloading zone."""
+
+        if self.m_per_pixel is None:
+            messagebox.showwarning("Сначала масштаб", "Сначала выберите две точки масштаба.")
+            return False
+        if self.__dict__.get("_manual_unloading_snapshot") is not None:
+            self._cancel_manual_unloading_zone()
+        self._manual_unloading_snapshot = {
+            "points": list(self.unloading_points),
+            "pixels": list(self.contour_pixels["unloading"]),
+            "closed": "unloading" in self.closed_contours,
+            "proposal_id": self.selected_unloading_proposal_id,
+            "accepted": self.unloading_selection_accepted,
+            "unloading_mode": self.unloading_mode,
+            "previous_mode": self.mode,
+        }
+        self._manual_unloading_draft_points = []
+        self.contour_pixels["unloading"] = []
+        self.closed_contours.discard("unloading")
+        self.mode = "unloading"
+        self.status.set(
+            "Ручная зона разгрузки: укажите вершины нового контура. "
+            "Сохранённая зона будет заменена только после замыкания."
+        )
+        self._update_properties()
+        return True
+
+    def _cancel_manual_unloading_zone(self, _event=None) -> bool:
+        """Discard the draft and restore the exact previously active selection."""
+
+        snapshot = self.__dict__.get("_manual_unloading_snapshot")
+        if snapshot is None:
+            return False
+        self.unloading_points = list(snapshot["points"])
+        self.contour_pixels["unloading"] = list(snapshot["pixels"])
+        if snapshot["closed"]:
+            self.closed_contours.add("unloading")
+        else:
+            self.closed_contours.discard("unloading")
+        self.selected_unloading_proposal_id = snapshot["proposal_id"]
+        self.unloading_selection_accepted = snapshot["accepted"]
+        self.unloading_mode = snapshot["unloading_mode"]
+        self.mode = snapshot["previous_mode"]
+        self._manual_unloading_snapshot = None
+        self._manual_unloading_draft_points = []
+        self.canvas.delete("draw_unloading_draft")
+        self._redraw_loaded_markup()
+        self.status.set("Рисование ручной зоны отменено; прежняя зона восстановлена.")
+        self._update_properties()
+        return True
+
+    def _commit_manual_unloading_zone(self) -> bool:
+        """Publish a valid draft while retaining generated proposals for reuse."""
+
+        points = list(self.__dict__.get("_manual_unloading_draft_points", ()))
+        pixels = list(self.contour_pixels["unloading"])
+        if len(points) < 3 or len(set(points)) < 3:
+            return False
+        self.unloading_points = points
+        self.contour_pixels["unloading"] = pixels
+        self.closed_contours.add("unloading")
+        self.unloading_mode = UnloadingMode.MANUAL
+        self.selected_unloading_proposal_id = None
+        self.unloading_selection_accepted = False
+        self._manual_unloading_snapshot = None
+        self._manual_unloading_draft_points = []
+        self.canvas.delete("draw_unloading_draft")
+        self._redraw_loaded_markup()
+        self.status.set("Ручная зона разгрузки замкнута и выбрана.")
+        self._mark_logistics_changed()
+        self._update_properties()
+        return True
 
     def _default_loads(self) -> list[Load]:
         data = json.loads(self.loads_path.read_text(encoding="utf-8"))
@@ -1556,7 +1632,8 @@ class CranePlanApp(tk.Tk):
         ttk.Button(actions, text="Очистить разметку", command=self.clear_markup).pack(side="right", padx=3)
         zones = ttk.Frame(frame)
         zones.pack(fill="x", padx=6, pady=(0, 5))
-        ttk.Button(zones, text="Ручная зона разгрузки", command=lambda: self.set_mode("unloading")).pack(side="left", padx=3)
+        ttk.Button(zones, text="Нарисовать зону разгрузки", command=self._start_manual_unloading_zone).pack(side="left", padx=3)
+        ttk.Button(zones, text="Отменить рисование", command=self._cancel_manual_unloading_zone).pack(side="left", padx=3)
         ttk.Button(zones, text="Выбрать / изменить предложенную", command=self._edit_selected_unloading_dialog).pack(side="left", padx=3)
         ttk.Button(zones, text="Зона складирования (необязательно)", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
         ttk.Button(zones, text="Переместить / изменить зоны", command=lambda: self.set_mode("zone_edit")).pack(side="left", padx=3)
@@ -1585,7 +1662,7 @@ class CranePlanApp(tk.Tk):
         self.canvas.bind("<MouseWheel>", self._on_plan_wheel)
         self.canvas.bind("<ButtonPress-2>", lambda e:self.canvas.scan_mark(e.x,e.y))
         self.canvas.bind("<B2-Motion>", lambda e:self.canvas.scan_dragto(e.x,e.y,gain=1))
-        self.bind("<Escape>", self._cancel_zone_edit)
+        self.bind("<Escape>", self._cancel_active_plan_edit)
 
     def _build_section_tab(self):
         frame = self.tabs["3. Разрез"]
@@ -2620,6 +2697,12 @@ class CranePlanApp(tk.Tk):
         self._zone_drag_validation = None
         return "break"
 
+    def _cancel_active_plan_edit(self, event=None):
+        if self.__dict__.get("_manual_unloading_snapshot") is not None:
+            self._cancel_manual_unloading_zone(event)
+            return "break"
+        return self._cancel_zone_edit(event)
+
     def _refresh_zone_table(self) -> None:
         if not hasattr(self,"zone_tree"):
             return
@@ -2813,6 +2896,7 @@ class CranePlanApp(tk.Tk):
         self.logistics_zones.clear(); self.selected_logistics_zone_id=None; self._cancel_zone_edit()
         self.site_entrances.clear(); self.unloading_proposals.clear(); self.selected_unloading_proposal_id=None
         self.unloading_mode=UnloadingMode.AUTOMATIC
+        self._manual_unloading_snapshot=None; self._manual_unloading_draft_points=[]
         self.contour_pixels={"site":[],"building":[],"restricted":[],"unloading":[],"storage":[]}; self.closed_contours.clear(); self.scenarios=[]
 
     def _clear_section_calibration(self):
@@ -3015,6 +3099,11 @@ class CranePlanApp(tk.Tk):
             return
         if self.mode == "zone_edit" and mode != "zone_edit":
             self._cancel_zone_edit()
+        if self.__dict__.get("_manual_unloading_snapshot") is not None and mode != "unloading":
+            self._cancel_manual_unloading_zone()
+        if mode == "unloading":
+            self._start_manual_unloading_zone()
+            return
         if mode == "zone_edit" and not self.__dict__.get("logistics_zones"):
             messagebox.showinfo(
                 "Нет закреплённых зон",
@@ -3060,7 +3149,8 @@ class CranePlanApp(tk.Tk):
         if self.mode == "site": self.site_points.append(world); color=DRAW_COLORS["site"]
         elif self.mode == "building": self.building_points.append(world); color=DRAW_COLORS["building"]
         elif self.mode == "restricted": self.current_zone_points.append(world); color=DRAW_COLORS["restricted"]
-        elif self.mode == "unloading": self.unloading_points.append(world); color=DRAW_COLORS["unloading"]
+        elif self.mode == "unloading":
+            self._manual_unloading_draft_points.append(world); color=DRAW_COLORS["unloading"]
         elif self.mode == "storage": self.current_storage_points.append(world); color=DRAW_COLORS["storage"]
         else:
             if not self.special_loads_enabled:
@@ -3080,6 +3170,8 @@ class CranePlanApp(tk.Tk):
             return f"draw_restricted_{len(self.restricted_zones)}"
         if self.mode == "storage":
             return f"draw_storage_{len(self.storage_zones)}"
+        if self.mode == "unloading" and self.__dict__.get("_manual_unloading_snapshot") is not None:
+            return "draw_unloading_draft"
         return f"draw_{self.mode}"
 
     def finish_contour(self):
@@ -3110,11 +3202,11 @@ class CranePlanApp(tk.Tk):
             self.storage_zones.append(self.current_storage_points[:]); self.current_storage_points.clear(); self.contour_pixels["storage"]=[]
             self._mark_calculation_changed()
             self.status.set(f"Зона складирования замкнута. Всего зон: {len(self.storage_zones)}. Можно рисовать следующую.")
+        elif self.mode == "unloading":
+            self._commit_manual_unloading_zone()
         else:
             self.closed_contours.add(self.mode)
-            if self.mode == "unloading":
-                self.unloading_mode = UnloadingMode.MANUAL
-            label = {"site":"Граница площадки","building":"Контур здания","unloading":"Зона разгрузки"}[self.mode]
+            label = {"site":"Граница площадки","building":"Контур здания"}[self.mode]
             self.status.set(f"{label} замкнут. Выберите следующий вид разметки.")
 
     def undo_contour_point(self):
@@ -3125,7 +3217,13 @@ class CranePlanApp(tk.Tk):
         if not pixels:
             return
         pixels.pop()
-        points = {"site":self.site_points,"building":self.building_points,"restricted":self.current_zone_points,"unloading":self.unloading_points,"storage":self.current_storage_points}[self.mode]
+        points = {
+            "site": self.site_points,
+            "building": self.building_points,
+            "restricted": self.current_zone_points,
+            "unloading": self._manual_unloading_draft_points,
+            "storage": self.current_storage_points,
+        }[self.mode]
         if points:
             points.pop()
         draw_tag = self._current_contour_tag()
@@ -3136,7 +3234,8 @@ class CranePlanApp(tk.Tk):
                 self.canvas.create_line(*pixels[index-1], x, y, fill=color, width=2, tags=("markup", draw_tag))
             self.canvas.create_oval(x-3,y-3,x+3,y+3,fill=color,outline=color,tags=("markup", draw_tag))
         self.status.set(f"Последняя вершина отменена. Осталось: {len(pixels)}.")
-        self._mark_calculation_changed()
+        if self.mode != "unloading":
+            self._mark_calculation_changed()
 
     def clear_markup(self):
         self._clear_plan_geometry()

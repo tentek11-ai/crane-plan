@@ -72,6 +72,108 @@ class DummyEngineResult:
 
 
 class AppEngineIntegrationTests(unittest.TestCase):
+    def _manual_unloading_app(self):
+        class Canvas:
+            def __init__(self):
+                self.lines = []
+                self.ovals = []
+                self.deleted = []
+
+            def canvasx(self, value): return value
+            def canvasy(self, value): return value
+            def create_line(self, *points, **options):
+                self.lines.append((points, options))
+                return len(self.lines)
+            def create_oval(self, *points, **options):
+                self.ovals.append((points, options))
+                return len(self.ovals)
+            def delete(self, tag): self.deleted.append(tag)
+
+        app = object.__new__(CranePlanApp)
+        automatic = [(2.0, 2.0), (12.0, 2.0), (12.0, 8.0), (2.0, 8.0)]
+        app.plan_pdf = object()
+        app.image_scale = 1.0
+        app.origin_px = (0.0, 0.0)
+        app.m_per_pixel = 1.0
+        app.canvas = Canvas()
+        app.mode = "site"
+        app.unloading_points = list(automatic)
+        app.contour_pixels = {
+            "site": [], "building": [], "restricted": [],
+            "unloading": list(automatic), "storage": [],
+        }
+        app.closed_contours = {"site", "building", "unloading"}
+        app.unloading_mode = app_module.UnloadingMode.AUTOMATIC
+        app.unloading_proposals = [SimpleNamespace(id="AUTO-1")]
+        app.selected_unloading_proposal_id = "AUTO-1"
+        app.unloading_selection_accepted = True
+        app.status = FakeBooleanVar("")
+        app._update_properties = lambda: None
+        app._redraw_loaded_markup = lambda: setattr(app, "redrawn", True)
+        app._mark_logistics_changed = lambda: setattr(app, "logistics_changed", True)
+        app.redrawn = False
+        app.logistics_changed = False
+        return app, automatic
+
+    def test_manual_unloading_first_click_starts_an_empty_draft(self):
+        app, automatic = self._manual_unloading_app()
+
+        app._start_manual_unloading_zone()
+        app.on_canvas_click(SimpleNamespace(x=20, y=30))
+
+        self.assertEqual(app.unloading_points, automatic)
+        self.assertEqual(len(app._manual_unloading_draft_points), 1)
+        self.assertEqual(len(app.contour_pixels["unloading"]), 1)
+        self.assertEqual(len(app.canvas.lines), 0)
+        self.assertEqual(len(app.canvas.ovals), 1)
+
+    def test_manual_unloading_requires_plan_calibration_before_opening_draft(self):
+        app, automatic = self._manual_unloading_app()
+        app.m_per_pixel = None
+
+        with patch.object(app_module.messagebox, "showwarning") as warning:
+            started = app._start_manual_unloading_zone()
+
+        self.assertFalse(started)
+        self.assertEqual(app.unloading_points, automatic)
+        self.assertIsNone(app.__dict__.get("_manual_unloading_snapshot"))
+        self.assertEqual(warning.call_args.args[0], "Сначала масштаб")
+
+    def test_cancelling_manual_unloading_restores_automatic_selection(self):
+        app, automatic = self._manual_unloading_app()
+        original_pixels = list(app.contour_pixels["unloading"])
+        app._start_manual_unloading_zone()
+        app.on_canvas_click(SimpleNamespace(x=20, y=30))
+
+        app._cancel_manual_unloading_zone()
+
+        self.assertEqual(app.unloading_points, automatic)
+        self.assertEqual(app.contour_pixels["unloading"], original_pixels)
+        self.assertIn("unloading", app.closed_contours)
+        self.assertEqual(app.selected_unloading_proposal_id, "AUTO-1")
+        self.assertTrue(app.unloading_selection_accepted)
+        self.assertIs(app.unloading_mode, app_module.UnloadingMode.AUTOMATIC)
+        self.assertTrue(app.redrawn)
+
+    def test_closing_manual_unloading_commits_only_the_new_polygon(self):
+        app, _automatic = self._manual_unloading_app()
+        proposals = app.unloading_proposals
+        app._start_manual_unloading_zone()
+        for x, y in ((20, 30), (35, 30), (35, 40)):
+            app.on_canvas_click(SimpleNamespace(x=x, y=y))
+        draft = list(app._manual_unloading_draft_points)
+
+        app.finish_contour()
+
+        self.assertEqual(len(app.unloading_points), 3)
+        self.assertEqual(app.unloading_points, draft)
+        self.assertIs(app.unloading_mode, app_module.UnloadingMode.MANUAL)
+        self.assertIsNone(app.selected_unloading_proposal_id)
+        self.assertFalse(app.unloading_selection_accepted)
+        self.assertIs(app.unloading_proposals, proposals)
+        self.assertIn("unloading", app.closed_contours)
+        self.assertTrue(app.logistics_changed)
+
     def _zone_edit_app(self):
         class Canvas:
             def delete(self, *_args): pass
@@ -330,7 +432,7 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertTrue(app._calculation_is_current(first))
         self.assertFalse(app._calculation_is_current(changed))
 
-    def test_preview_uses_selected_scenario_and_marks_expert_status(self):
+    def test_preview_blocks_expert_status_without_protocol_before_report_generation(self):
         project, selected, verified = _fixture()
         first = ScenarioResult("PASS", [], [], [])
         verifications = [verified, app_module.ScenarioVerificationV21(
@@ -353,18 +455,13 @@ class AppEngineIntegrationTests(unittest.TestCase):
 
         with (
             patch.object(app_module, "generate_report", side_effect=stop_after_generation),
-            patch.object(app_module.messagebox, "showerror"),
+            patch.object(app_module.messagebox, "showerror") as showerror,
         ):
             app.preview_report_pages()
 
-        self.assertEqual(len(calls[0][2]), 1)
-        self.assertEqual(calls[0][2][0].status, selected.status)
-        self.assertEqual(calls[0][2], [selected])
-        self.assertIsNotNone(calls[0][3].get("bundle"))
-        self.assertEqual(
-            calls[0][3]["document_status"],
-            "ПРЕДВАРИТЕЛЬНО — НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ",
-        )
+        self.assertEqual(calls, [])
+        self.assertEqual(showerror.call_args.args[0], "Предпросмотр не выполнен")
+        self.assertIn("протокол", showerror.call_args.args[1].lower())
 
     def test_save_is_blocked_before_files_for_expert_status(self):
         project, scenario, verified = _fixture()
