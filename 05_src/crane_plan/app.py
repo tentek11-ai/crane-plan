@@ -4499,6 +4499,18 @@ class CranePlanApp(tk.Tk):
     def _confirm_stage2_logistics(self) -> None:
         """Bind current editable logistics to the accepted Stage 1 result."""
         try:
+            inputs = self._current_release_inputs()
+            if (
+                not inputs.scenario.operation_assignment_slots
+                and not inputs.scenario.routes
+            ):
+                messagebox.showinfo(
+                    "Маршруты не требуются",
+                    "Для принятого варианта отдельные подъёмные операции не заданы. "
+                    "Подтверждение маршрутов не требуется.",
+                    parent=self,
+                )
+                return
             user = simpledialog.askstring(
                 "Подтверждение маршрутов",
                 "ФИО или имя пользователя:",
@@ -4506,7 +4518,6 @@ class CranePlanApp(tk.Tk):
             )
             if user is None:
                 return
-            inputs = self._current_release_inputs()
             confirmation = build_stage2_logistics_confirmation(
                 inputs.project,
                 inputs.scenario,

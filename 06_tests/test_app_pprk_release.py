@@ -1,4 +1,5 @@
 """Headless tests of the same release boundary used by the report tab."""
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +19,83 @@ from crane_plan.models import (
 )
 from crane_plan.pprk_models import PPRKReleaseConfig, ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride
 from test_pprk_context import _fixture
+
+
+def test_release_fingerprint_ignores_runtime_but_not_engineering_checks():
+    project, scenario, verification = _fixture()
+    verification.protocol.duration_seconds = 0.25
+    original_duration = verification.protocol.duration_seconds
+    baseline = app.release_fingerprint(project, scenario, verification, 0)
+
+    slower = deepcopy(verification)
+    slower.protocol.duration_seconds = original_duration + 17.0
+    slower.engine_result.protocol.duration_seconds = original_duration + 17.0
+
+    assert app.release_fingerprint(project, scenario, slower, 0) == baseline
+    assert verification.protocol.duration_seconds == original_duration
+
+    changed = deepcopy(verification)
+    changed_check = replace(changed.engine_result.verification.checks[0], measured_value=12345.0)
+    changed_report = replace(
+        changed.engine_result.verification,
+        checks=(changed_check, *changed.engine_result.verification.checks[1:]),
+    )
+    changed.engine_result.verification = changed_report
+    changed.engine_result.protocol.verification = changed_report
+    changed.protocol.verification = changed_report
+
+    assert app.release_fingerprint(project, scenario, changed, 0) != baseline
+
+
+@pytest.mark.parametrize("case", ("assignments", "routes"))
+def test_stage2_confirmation_no_operation_shortcut_requires_both_collections_empty(case):
+    import crane_plan.app as app_module
+    from crane_plan.accepted_release import AcceptedReleaseInputs
+
+    project, scenario, verification = _fixture()
+    scenario = deepcopy(scenario)
+    if case == "assignments":
+        scenario.operation_assignment_slots = {"OP-1": 1}
+        scenario.routes = []
+    else:
+        scenario.operation_assignment_slots = {}
+        assert scenario.routes
+    inputs = AcceptedReleaseInputs(project, scenario, verification, 0, "VAR-1", "a" * 64)
+    ui = object.__new__(CranePlanApp)
+    ui._current_release_inputs = lambda: inputs
+
+    with (
+        patch.object(app_module.simpledialog, "askstring", return_value=None) as ask,
+        patch.object(app_module.messagebox, "showinfo") as showinfo,
+    ):
+        ui._confirm_stage2_logistics()
+
+    ask.assert_called_once()
+    showinfo.assert_not_called()
+
+
+def test_stage2_confirmation_reports_not_required_without_operations_or_routes():
+    import crane_plan.app as app_module
+    from crane_plan.accepted_release import AcceptedReleaseInputs
+
+    project, scenario, verification = _fixture()
+    scenario = deepcopy(scenario)
+    scenario.operation_assignment_slots = {}
+    scenario.routes = []
+    inputs = AcceptedReleaseInputs(project, scenario, verification, 0, "VAR-1", "a" * 64)
+    ui = object.__new__(CranePlanApp)
+    ui._current_release_inputs = lambda: inputs
+
+    with (
+        patch.object(app_module.simpledialog, "askstring") as ask,
+        patch.object(app_module.messagebox, "showinfo") as showinfo,
+        patch.object(app_module.messagebox, "showwarning") as showwarning,
+    ):
+        ui._confirm_stage2_logistics()
+
+    ask.assert_not_called()
+    showwarning.assert_not_called()
+    assert "Подтверждение маршрутов не требуется" in showinfo.call_args.args[1]
 
 
 def _accepted_release_fixture(monkeypatch, tmp_path):

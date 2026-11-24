@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, is_dataclass, replace
 import hashlib
 import math
 from pathlib import Path
@@ -96,13 +96,44 @@ def source_digest(path):
         return None
 
 
+def _without_protocol_runtime(protocol):
+    """Return protocol evidence without the nondeterministic execution timer."""
+    if protocol is None or not hasattr(protocol, "duration_seconds"):
+        return protocol
+    if is_dataclass(protocol):
+        return replace(protocol, duration_seconds=0.0)
+    normalized = deepcopy(protocol)
+    normalized.duration_seconds = 0.0
+    return normalized
+
+
+def _release_verification_snapshot(verification) -> str:
+    """Canonical verification identity containing evidence, not wall-clock runtime."""
+    protocol = _without_protocol_runtime(getattr(verification, "protocol", None))
+    engine = getattr(verification, "engine_result", None)
+    if engine is not None:
+        engine_protocol = _without_protocol_runtime(getattr(engine, "protocol", None))
+        if is_dataclass(engine):
+            engine = replace(engine, protocol=engine_protocol)
+        else:
+            engine = deepcopy(engine)
+            engine.protocol = engine_protocol
+    if is_dataclass(verification):
+        verification = replace(verification, protocol=protocol, engine_result=engine)
+    else:
+        verification = deepcopy(verification)
+        verification.protocol = protocol
+        verification.engine_result = engine
+    return scenario_render_snapshot(verification)
+
+
 def release_fingerprint(project, scenario, verification, index):
     sources = [project.source_plan_pdf, project.source_section_pdf]
     sources.extend(doc.attachment_path for doc in project.pprk_release.external_documents)
     paths = [*release_resource_paths(), *(Path(source) for source in sources if source)]
     hashes = {str(path): source_digest(path) for path in paths}
     return sha256_hex((project.to_dict(), index, scenario_render_snapshot(scenario),
-                       scenario_render_snapshot(verification), hashes))
+                       _release_verification_snapshot(verification), hashes))
 
 
 def release_revision_fingerprint(project, scenario, verification, index):
