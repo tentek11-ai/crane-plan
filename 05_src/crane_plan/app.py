@@ -114,6 +114,10 @@ from .stage1_workflow import (
 )
 from .stage2_logistics import build_stage2_logistics_confirmation
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
+from .unloading_zone_presentation import (
+    UnloadingZoneChoice,
+    build_unloading_zone_choices,
+)
 from .zone_editing import editing_frame, resize_zone_from_corner, translate_polygon, validate_zone_edit
 from .stability.domain import (
     AnalysisStatus,
@@ -715,30 +719,90 @@ class CranePlanApp(tk.Tk):
             center, length_m, width_m, orientation_deg,
         )
 
+    def _unloading_zone_choices(self) -> tuple[UnloadingZoneChoice, ...]:
+        manual = (
+            self.unloading_points
+            if self.unloading_mode is UnloadingMode.MANUAL
+            else ()
+        )
+        return build_unloading_zone_choices(
+            self.unloading_proposals, manual, self.site_entrances,
+        )
+
+    def _apply_unloading_choice(
+        self,
+        choice: UnloadingZoneChoice,
+        center: tuple[float, float],
+        length_m: float,
+        width_m: float,
+        orientation_deg: float,
+    ):
+        if choice.proposal_id is not None:
+            return self._apply_unloading_selection(
+                choice.proposal_id, center, length_m, width_m, orientation_deg,
+            )
+        self.unloading_points = list(choice.polygon)
+        self.selected_unloading_proposal_id = None
+        self.unloading_selection_accepted = False
+        self.unloading_mode = UnloadingMode.MANUAL
+        self.closed_contours.add("unloading")
+        return choice
+
+    def _preview_unloading_choice(self, choice: UnloadingZoneChoice) -> None:
+        self.canvas.delete("unloading_choice_preview")
+        coordinates = [coordinate for point in choice.polygon for coordinate in self._world_to_canvas(point)]
+        self.canvas.create_polygon(
+            *coordinates,
+            outline=DRAW_COLORS["unloading"],
+            fill="",
+            width=4,
+            dash=(7, 3),
+            tags="unloading_choice_preview",
+        )
+
     def _edit_selected_unloading_dialog(self) -> None:
-        if not self.unloading_proposals:
+        choices = self._unloading_zone_choices()
+        if not choices:
             messagebox.showinfo("Зоны разгрузки", "Сначала укажите точку въезда.")
             return
         dialog = tk.Toplevel(self)
-        dialog.title("Выбор и корректировка зоны разгрузки")
+        dialog.title("Выбор зоны разгрузки")
         dialog.transient(self)
         dialog.grab_set()
-        selected_var = tk.StringVar(value=self.selected_unloading_proposal_id or self.unloading_proposals[0].id)
-        ttk.Label(dialog, text="Вариант").grid(row=0, column=0, padx=8, pady=5, sticky="w")
+        selected_choice = next(
+            (
+                choice for choice in choices
+                if choice.proposal_id == self.selected_unloading_proposal_id
+                or (choice.key == "manual" and self.unloading_mode is UnloadingMode.MANUAL)
+            ),
+            choices[0],
+        )
+        choices_by_label = {choice.label: choice for choice in choices}
+        selected_var = tk.StringVar(value=selected_choice.label)
+        ttk.Label(dialog, text="Доступные зоны").grid(row=0, column=0, padx=8, pady=5, sticky="w")
         combo = ttk.Combobox(
             dialog, textvariable=selected_var,
-            values=[item.id for item in self.unloading_proposals], state="readonly", width=38,
+            values=[choice.label for choice in choices], state="readonly", width=82,
         )
         combo.grid(row=0, column=1, padx=8, pady=5)
         fields = {name: tk.StringVar() for name in ("x", "y", "length", "width", "angle")}
+        field_entries = {}
 
         def load_values(*_args):
-            item = next(value for value in self.unloading_proposals if value.id == selected_var.get())
-            fields["x"].set(f"{sum(x for x, _ in item.working_polygon) / len(item.working_polygon):g}")
-            fields["y"].set(f"{sum(y for _, y in item.working_polygon) / len(item.working_polygon):g}")
-            fields["length"].set(f"{item.working_length_m:g}")
-            fields["width"].set(f"{item.working_width_m:g}")
-            fields["angle"].set(f"{item.orientation_deg:g}")
+            choice = choices_by_label[selected_var.get()]
+            item = next(
+                (value for value in self.unloading_proposals if value.id == choice.proposal_id),
+                None,
+            )
+            polygon = choice.polygon
+            fields["x"].set(f"{sum(x for x, _ in polygon) / len(polygon):g}")
+            fields["y"].set(f"{sum(y for _, y in polygon) / len(polygon):g}")
+            fields["length"].set(f"{item.working_length_m if item else max(x for x, _ in polygon) - min(x for x, _ in polygon):g}")
+            fields["width"].set(f"{item.working_width_m if item else max(y for _, y in polygon) - min(y for _, y in polygon):g}")
+            fields["angle"].set(f"{item.orientation_deg if item else 0.0:g}")
+            for entry in field_entries.values():
+                entry.configure(state="normal" if item is not None else "disabled")
+            self._preview_unloading_choice(choice)
 
         combo.bind("<<ComboboxSelected>>", load_values)
         for row, (key, label) in enumerate((
@@ -746,26 +810,34 @@ class CranePlanApp(tk.Tk):
             ("length", "Длина, м"), ("width", "Ширина, м"), ("angle", "Угол, °"),
         ), start=1):
             ttk.Label(dialog, text=label).grid(row=row, column=0, padx=8, pady=4, sticky="w")
-            ttk.Entry(dialog, textvariable=fields[key], width=18).grid(row=row, column=1, padx=8, pady=4, sticky="ew")
+            entry = ttk.Entry(dialog, textvariable=fields[key], width=18)
+            entry.grid(row=row, column=1, padx=8, pady=4, sticky="ew")
+            field_entries[key] = entry
         load_values()
 
         def apply():
             try:
-                self._apply_unloading_selection(
-                    selected_var.get(),
+                self._apply_unloading_choice(
+                    choices_by_label[selected_var.get()],
                     (float(fields["x"].get().replace(",", ".")), float(fields["y"].get().replace(",", "."))),
                     float(fields["length"].get().replace(",", ".")),
                     float(fields["width"].get().replace(",", ".")),
                     float(fields["angle"].get().replace(",", ".")),
                 )
-                self._mark_calculation_changed()
-                self.canvas.delete("markup")
+                self._mark_logistics_changed()
+                self.canvas.delete("unloading_choice_preview")
                 self._redraw_loaded_markup()
                 dialog.destroy()
             except ValueError as exc:
                 messagebox.showerror("Зона не изменена", _public_error(self, exc, "изменить зону"), parent=dialog)
 
-        ttk.Button(dialog, text="Применить", command=apply, style="Accent.TButton").grid(
+        def close():
+            self.canvas.delete("unloading_choice_preview")
+            self._redraw_loaded_markup()
+            dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", close)
+        ttk.Button(dialog, text="Выбрать эту зону", command=apply, style="Accent.TButton").grid(
             row=6, column=0, columnspan=2, pady=8,
         )
 
@@ -1634,9 +1706,9 @@ class CranePlanApp(tk.Tk):
         zones.pack(fill="x", padx=6, pady=(0, 5))
         ttk.Button(zones, text="Нарисовать зону разгрузки", command=self._start_manual_unloading_zone).pack(side="left", padx=3)
         ttk.Button(zones, text="Отменить рисование", command=self._cancel_manual_unloading_zone).pack(side="left", padx=3)
-        ttk.Button(zones, text="Выбрать / изменить предложенную", command=self._edit_selected_unloading_dialog).pack(side="left", padx=3)
-        ttk.Button(zones, text="Зона складирования (необязательно)", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
-        ttk.Button(zones, text="Переместить / изменить зоны", command=lambda: self.set_mode("zone_edit")).pack(side="left", padx=3)
+        ttk.Button(zones, text="Выбрать автоматическую зону", command=self._edit_selected_unloading_dialog).pack(side="left", padx=3)
+        ttk.Button(zones, text="Нарисовать зону складирования", command=lambda: self.set_mode("storage")).pack(side="left", padx=3)
+        ttk.Button(zones, text="Редактировать зоны мышью", command=lambda: self.set_mode("zone_edit")).pack(side="left", padx=3)
         self.no_restricted_confirmed=tk.BooleanVar(value=False)
         ttk.Checkbutton(zones,text="Запретных зон нет (проверено)",variable=self.no_restricted_confirmed).pack(side="left",padx=8)
         ttk.Label(zones, text="Точка подачи — место на здании, куда кран должен доставить груз. Для зон укажите вершины и замкните контур.").pack(side="left", padx=10)

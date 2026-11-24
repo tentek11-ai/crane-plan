@@ -1,6 +1,7 @@
 import pytest
 
 from crane_plan.models import ProjectInput, SiteInput, UnloadingMode, UnloadingZoneSelection
+from crane_plan.project_io import load_project, save_project
 from crane_plan.unloading_zones import (
     DEFAULT_VEHICLE_PROFILES,
     adjust_proposal,
@@ -147,3 +148,25 @@ def test_adjustment_rejects_building_overlap_and_rebuilds_access_corridor():
         entrance=entrance,
     )
     assert moved.access_corridor != proposal.access_corridor
+
+
+def test_selected_proposal_id_and_geometry_survive_save_and_reopen(tmp_path):
+    site = SiteInput(
+        [(0, 0), (60, 0), (60, 50), (0, 50)],
+        [(35, 20), (50, 20), (50, 35), (35, 35)],
+        unloading_mode=UnloadingMode.AUTOMATIC,
+    )
+    entrance = snap_entrance_to_boundary((15, 0), site.boundary, "ENT-1")
+    proposal = generate_unloading_proposals(site, entrance).proposals[0]
+    site.entrances = [entrance]
+    site.unloading_proposals = [proposal]
+    site.unloading_zone = list(proposal.working_polygon)
+    site.unloading_selection = UnloadingZoneSelection([proposal.id], accepted=True)
+    project = ProjectInput("", "", 2026, "", "", 0, 10, site, [], [])
+
+    path = save_project(tmp_path, project)
+    restored = load_project(path)
+
+    assert restored.site.unloading_selection.selected_proposal_ids == [proposal.id]
+    assert restored.site.unloading_proposals[0].id == proposal.id
+    assert restored.site.unloading_proposals[0].working_polygon == proposal.working_polygon

@@ -17,6 +17,7 @@ from crane_plan.models import (  # noqa: E402
     RestrictedZone, RestrictedZoneKind, ScenarioResult, SiteInput, WorkPoint,
 )
 from crane_plan.zone_editor import ZoneEditorResult  # noqa: E402
+from crane_plan.unloading_zone_presentation import build_unloading_zone_choices  # noqa: E402
 
 
 from test_pprk_context import _fixture
@@ -324,6 +325,63 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(app.selected_unloading_proposal_id, proposal.id)
         self.assertEqual(app.unloading_points, proposal.working_polygon)
         self.assertTrue(app.unloading_selection_accepted)
+
+    def test_readable_choice_selects_original_proposal_id_or_manual_polygon(self):
+        app = object.__new__(CranePlanApp)
+        app.site_points = [(0, 0), (60, 0), (60, 50), (0, 50)]
+        app.building_points = [(35, 20), (50, 20), (50, 35), (35, 35)]
+        app.restricted_zones = []
+        app.site_entrances = []
+        app.unloading_proposals = []
+        app.selected_unloading_proposal_id = None
+        app.unloading_points = []
+        app.closed_contours = set()
+        app._create_entrance_at((15, 2))
+        proposal = app.unloading_proposals[0]
+        manual = [(30, 5), (40, 5), (40, 10), (30, 10)]
+        automatic_choice, manual_choice = build_unloading_zone_choices(
+            (proposal,), manual, app.site_entrances,
+        )
+
+        selected = app._apply_unloading_choice(
+            automatic_choice,
+            (
+                sum(x for x, _ in proposal.working_polygon) / 4,
+                sum(y for _, y in proposal.working_polygon) / 4,
+            ),
+            proposal.working_length_m,
+            proposal.working_width_m,
+            proposal.orientation_deg,
+        )
+        self.assertIs(selected, proposal)
+        self.assertEqual(app.selected_unloading_proposal_id, proposal.id)
+
+        selected = app._apply_unloading_choice(manual_choice, (0, 0), 1, 1, 0)
+        self.assertIs(selected, manual_choice)
+        self.assertIsNone(app.selected_unloading_proposal_id)
+        self.assertEqual(app.unloading_points, manual)
+        self.assertIs(app.unloading_mode, app_module.UnloadingMode.MANUAL)
+
+    def test_choice_preview_highlights_polygon_without_selecting_it(self):
+        class Canvas:
+            def __init__(self): self.polygons = []
+            def delete(self, *_args): pass
+            def create_polygon(self, *coordinates, **options):
+                self.polygons.append((coordinates, options))
+
+        app = object.__new__(CranePlanApp)
+        app.canvas = Canvas()
+        app.selected_unloading_proposal_id = "ORIGINAL"
+        app._world_to_canvas = lambda point: point
+        choice = build_unloading_zone_choices(
+            (), [(1, 2), (5, 2), (5, 6), (1, 6)], (),
+        )[0]
+
+        app._preview_unloading_choice(choice)
+
+        self.assertEqual(app.selected_unloading_proposal_id, "ORIGINAL")
+        self.assertEqual(app.canvas.polygons[0][0], (1, 2, 5, 2, 5, 6, 1, 6))
+        self.assertEqual(app.canvas.polygons[0][1]["tags"], "unloading_choice_preview")
 
     def test_low_vector_pdf_is_loaded_as_manual_background(self):
         app = object.__new__(CranePlanApp)
