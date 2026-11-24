@@ -1258,7 +1258,7 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         if getattr(project, "_suppress_no_solution_diagnostics", False):
             return [ScenarioResult(
                 "BLOCKED", [],
-                ["Однокрановый технический поиск не дал допустимого варианта; выполняется поиск двух кранов."],
+                ["Однокрановая схема проверена; допустимый вариант не найден."],
                 [],
             )]
         return [ScenarioResult("BLOCKED", [], diagnose_no_solution(project, configs, step_m), [])]

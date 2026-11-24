@@ -155,7 +155,7 @@ def test_ribbon_uses_half_height_without_losing_commands():
     assert len(ribbons) == 1
     button_labels = {str(widget.options.get("text")) for widget in BuildButton.instances}
     assert {
-        "Открыть", "План PDF", "Разрез PDF", "Стройгенплан", "Разрез", "Грузы",
+        "Открыть", "Загрузить план", "Загрузить разрез", "Стройгенплан", "Разрез", "Грузы",
         "Граница", "Здание", "Запретная зона", "Рассчитать", "Результаты",
         "Каталог кранов", "Нормативы", "Предпросмотр", "Сформировать ППРк",
     } <= button_labels
@@ -346,6 +346,29 @@ def test_concise_dialog_is_at_most_five_lines_while_full_diagnostics_remain_in_p
     assert title
     assert len([line for line in message.splitlines() if line.strip().startswith("•")]) <= 5
     assert "full reason 7" in app.results.value
+
+
+def test_concise_dialog_translates_internal_diagnostics_and_completed_search_wording():
+    diagnostics = (
+        SimpleNamespace(
+            code="SEARCH_REJECTED",
+            message="Однокрановый технический поиск не дал допустимого варианта; выполняется поиск двух кранов.",
+        ),
+        SimpleNamespace(code="SEARCH_GEOMETRY", message="candidate[12] boundary mismatch"),
+    )
+    run = run_result(
+        summary=tuple(f"{item.code} (1): {item.message}" for item in diagnostics),
+        diagnostics=diagnostics,
+        reason="Допустимые варианты не найдены после завершённой проверки.",
+        status="NO_FEASIBLE",
+    )
+
+    _title, message = CranePlanApp._stage1_problem_dialog(run)
+
+    assert "SEARCH_" not in message
+    assert "candidate[" not in message
+    assert "выполняется поиск двух кранов" not in message
+    assert "проверк" in message.casefold() and "завершен" in message.casefold()
 
 
 def test_stage2_gate_widget_is_visible_locked_then_unlocks_with_exact_reason():

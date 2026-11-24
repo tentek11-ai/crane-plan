@@ -84,6 +84,11 @@ from .release_presentation import (
     search_status_label,
     verification_status_label,
 )
+from .diagnostic_presentation import (
+    public_diagnostic,
+    public_exception_message,
+    technical_exception_details,
+)
 from .restricted_zones import validate_zone
 from .runtime_paths import writable_temp_root
 from .sozr_canvas import (
@@ -346,7 +351,7 @@ class _StabilitySettingsDialog(simpledialog.Dialog):
                 max_iterations=self.max_iterations.get(),
             )
         except (ValueError, TypeError) as exc:
-            messagebox.showwarning("Недостаточно данных", str(exc), parent=self)
+            messagebox.showwarning("Недостаточно данных", _public_error(self, exc, "принять параметры оценки"), parent=self)
             return False
         return True
 
@@ -366,6 +371,18 @@ UI = {
     "selection": "#28659a",
     "cyan": "#4fc3f7",
 }
+
+
+def _public_error(owner, exc: Exception, action: str) -> str:
+    details = technical_exception_details(exc)
+    try:
+        owner._last_technical_exception_details = details
+        master = owner.__dict__.get("master")
+        if master is not None:
+            master._last_technical_exception_details = details
+    except (AttributeError, TypeError):
+        pass
+    return public_exception_message(exc, action)
 
 DRAW_COLORS = {
     "site": "#263238",
@@ -698,7 +715,7 @@ class CranePlanApp(tk.Tk):
                 self._redraw_loaded_markup()
                 dialog.destroy()
             except ValueError as exc:
-                messagebox.showerror("Зона не изменена", str(exc), parent=dialog)
+                messagebox.showerror("Зона не изменена", _public_error(self, exc, "изменить зону"), parent=dialog)
 
         ttk.Button(dialog, text="Применить", command=apply, style="Accent.TButton").grid(
             row=6, column=0, columnspan=2, pady=8,
@@ -1012,7 +1029,7 @@ class CranePlanApp(tk.Tk):
             tk.Label(box, text=title, bg=UI["ribbon"], fg=UI["muted"], font=("Segoe UI", 8)).pack(side="bottom")
             tk.Frame(ribbon, bg=UI["border"], width=1).pack(side="left", fill="y", pady=3)
 
-        group("Проект", (("Открыть", self.open_project), ("План PDF", self.choose_plan), ("Разрез PDF", self.choose_section)))
+        group("Проект", (("Открыть", self.open_project), ("Загрузить план", self.choose_plan), ("Загрузить разрез", self.choose_section)))
         group("Виды", (("Стройгенплан", lambda: self._show_tab(1)), ("Разрез", lambda: self._show_tab(2)), ("Грузы", lambda: self._show_tab(3))))
         group("Модель", (("Граница", lambda: self._activate_plan_mode("site")), ("Здание", lambda: self._activate_plan_mode("building")), ("Запретная зона", lambda: self._activate_plan_mode("restricted"))))
         group("Анализ", (("Рассчитать", self._run_stage1_calculation), ("Результаты", lambda: self._show_tab(4))))
@@ -1083,7 +1100,7 @@ class CranePlanApp(tk.Tk):
         try:
             library_root, data = load_library(self.resource_root, library_name)
         except Exception as exc:
-            messagebox.showerror("Локальная библиотека", f"Не удалось загрузить библиотеку:\n{exc}")
+            messagebox.showerror("Локальная библиотека", _public_error(self, exc, "загрузить локальную библиотеку"))
             return
 
         dialog = tk.Toplevel(self)
@@ -1163,7 +1180,7 @@ class CranePlanApp(tk.Tk):
             try:
                 open_local_path(resolve_local_file(library_root, entry.get("local_file", "")))
             except Exception as exc:
-                messagebox.showerror("Локальная библиотека", f"Не удалось открыть файл:\n{exc}", parent=dialog)
+                messagebox.showerror("Локальная библиотека", _public_error(self, exc, "открыть файл библиотеки"), parent=dialog)
 
         actions = tk.Frame(right, bg=UI["panel"])
         actions.pack(fill="x")
@@ -1300,7 +1317,7 @@ class CranePlanApp(tk.Tk):
             try:
                 entries = load_user_cranes(self.user_catalog_path)
             except Exception as exc:
-                messagebox.showerror("Каталог не открыт", str(exc), parent=dialog)
+                messagebox.showerror("Каталог не открыт", _public_error(self, exc, "открыть каталог"), parent=dialog)
                 return
             for index, entry in enumerate(entries):
                 iid = f"user_{index}"
@@ -1330,7 +1347,7 @@ class CranePlanApp(tk.Tk):
                     brochure_var.get().strip() or None,
                 )
             except Exception as exc:
-                messagebox.showerror("Кран не добавлен", str(exc), parent=dialog)
+                messagebox.showerror("Кран не добавлен", _public_error(self, exc, "добавить кран"), parent=dialog)
                 return
             reload_entries(entry["id"])
             self._reset_calculation_results()
@@ -1360,7 +1377,7 @@ class CranePlanApp(tk.Tk):
             try:
                 delete_user_crane(self.user_catalog_path, entry["id"])
             except Exception as exc:
-                messagebox.showerror("Кран не удалён", str(exc), parent=dialog)
+                messagebox.showerror("Кран не удалён", _public_error(self, exc, "удалить кран"), parent=dialog)
                 return
             reload_entries()
             self._reset_calculation_results()
@@ -1374,7 +1391,7 @@ class CranePlanApp(tk.Tk):
             try:
                 open_local_path(resolve_local_file(self.user_crane_root, entry["brochure_file"]))
             except Exception as exc:
-                messagebox.showerror("Брошюра не открыта", str(exc), parent=dialog)
+                messagebox.showerror("Брошюра не открыта", _public_error(self, exc, "открыть брошюру"), parent=dialog)
 
         buttons = tk.Frame(form, bg=UI["panel"])
         buttons.grid(row=curve_row + 5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
@@ -1824,10 +1841,14 @@ class CranePlanApp(tk.Tk):
 
     def _show_release_technical_details(self) -> None:
         issues = tuple(self.__dict__.get("_last_release_issues", ()))
-        text = "\n\n".join(
+        parts = [
             f"{item.code}\nПоле: {item.field_id or '—'}\n{item.message}"
             for item in issues
-        ) or "Технических замечаний нет."
+        ]
+        exception_details = self.__dict__.get("_last_technical_exception_details", "")
+        if exception_details:
+            parts.append(f"Последняя внутренняя ошибка\n{exception_details}")
+        text = "\n\n".join(parts) or "Технических замечаний нет."
         messagebox.showinfo("Технические подробности", text, parent=self)
 
     def _refresh_release_records(self):
@@ -1873,11 +1894,14 @@ class CranePlanApp(tk.Tk):
             ):
                 lines.append(f"{group} • {level}\n{message}")
             if verification.messages:
-                lines.extend(verification.messages)
+                lines.extend(
+                    public_diagnostic(message.partition(":")[0], message)
+                    for message in verification.messages
+                )
             text = "\n\n".join(lines) or "Замечаний нет."
         except (ValueError, OSError) as exc:
             self.release_summary.configure(text=f"Запрошен: {self.release_status_var.get()}  •  Выпуск недоступен")
-            text = f"Блокирует • {exc}"
+            text = f"Блокирует • {_public_error(self, exc, 'проверить комплектность')}"
         self.issue_text.configure(state="normal")
         self.issue_text.delete("1.0", "end")
         self.issue_text.insert("1.0", text)
@@ -1948,7 +1972,7 @@ class CranePlanApp(tk.Tk):
             try:
                 paragraphs = {p.paragraph_id: p for section in load_template_catalog() for p in section.paragraphs}
             except ValueError as exc:
-                messagebox.showwarning(title, f"Проверьте каталог шаблонов. {exc}")
+                messagebox.showwarning(title, _public_error(self, exc, "проверить каталог шаблонов"))
                 return None
         dialog = tk.Toplevel(self)
         dialog.title(title)
@@ -1991,7 +2015,7 @@ class CranePlanApp(tk.Tk):
                                 confirmed_digest = verify_external_revision(selected).verified_sha256
                             except ValueError as exc:
                                 variables["verification_status"].set("UNVERIFIED")
-                                messagebox.showwarning(title, str(exc), parent=dialog)
+                                messagebox.showwarning(title, _public_error(self, exc, "сохранить запись"), parent=dialog)
                     widget.bind("<<ComboboxSelected>>", confirm_revision)
                 else:
                     widget = ttk.Entry(dialog, textvariable=var, width=37)
@@ -2166,7 +2190,7 @@ class CranePlanApp(tk.Tk):
             return target
         except (OSError, ValueError) as exc:
             if "tk" in self.__dict__:
-                messagebox.showwarning("Проект не сохранён", str(exc))
+                messagebox.showwarning("Проект не сохранён", _public_error(self, exc, "сохранить проект"))
                 return None
             raise
 
@@ -2247,7 +2271,7 @@ class CranePlanApp(tk.Tk):
                 self._restore_accepted_release_inputs(project)
             self._refresh_stage2_gate()
             self.status.set(f"Проект открыт: {Path(path).parent}")
-        except Exception as exc: messagebox.showerror("Проект не открыт",str(exc))
+        except Exception as exc: messagebox.showerror("Проект не открыт", _public_error(self, exc, "открыть проект"))
 
     def _world_to_canvas(self, point):
         px=self.origin_px[0]+point[0]/self.m_per_pixel; py=self.origin_px[1]-point[1]/self.m_per_pixel
@@ -2653,7 +2677,7 @@ class CranePlanApp(tk.Tk):
             self.status.set("План загружен. Выберите две точки с известным расстоянием.")
             self._update_properties()
         except Exception as exc:
-            messagebox.showerror("Ошибка PDF", str(exc))
+            messagebox.showerror("Ошибка PDF", _public_error(self, exc, "загрузить PDF"))
 
     def choose_section(self):
         path = filedialog.askopenfilename(title="Выберите PDF-разрез", filetypes=[("PDF", "*.pdf")])
@@ -2785,7 +2809,7 @@ class CranePlanApp(tk.Tk):
         try:
             box=normalize_crop_box((x0/scale/full_w,y0/scale/full_h,x1/scale/full_w,y1/scale/full_h))
         except Exception as exc:
-            messagebox.showwarning("Окно не принято",str(exc)); canvas.delete("crop_preview"); return
+            messagebox.showwarning("Окно не принято", _public_error(self, exc, "принять окно подложки")); canvas.delete("crop_preview"); return
         if section:
             self._rebase_crop(section=True,new_box=box); self.section_crop_active=False; self._show_section(); self._redraw_section_calibration()
             self.status.set("Окно разреза принято; калибровка и контур сохранены.")
@@ -2855,11 +2879,11 @@ class CranePlanApp(tk.Tk):
 
     def apply_plan_background(self):
         try: self._show_plan(); self._redraw_loaded_markup(); self.status.set("Интенсивность подложки плана обновлена.")
-        except Exception as exc: messagebox.showerror("Фон не изменён",str(exc))
+        except Exception as exc: messagebox.showerror("Фон не изменён", _public_error(self, exc, "изменить фон"))
 
     def apply_section_background(self):
         try: self._show_section(); self._redraw_section_calibration(); self.status.set("Интенсивность подложки разреза обновлена.")
-        except Exception as exc: messagebox.showerror("Фон не изменён",str(exc))
+        except Exception as exc: messagebox.showerror("Фон не изменён", _public_error(self, exc, "изменить фон"))
 
     def start_section_calibration(self):
         if not self.section_pdf:
@@ -2916,7 +2940,7 @@ class CranePlanApp(tk.Tk):
                 self.section_canvas.create_line(p1[0]*self.section_image_scale,p1[1]*self.section_image_scale,p2[0]*self.section_image_scale,p2[1]*self.section_image_scale,fill=DRAW_COLORS["section"],width=2,tags="section_markup")
                 self.status.set(f"Масштаб разреза принят: {self.section_m_per_pixel:.5f} м/пиксель. Высотная схема попадёт в ППРк.{order_note}{height_sync_note}")
             except Exception as exc:
-                messagebox.showerror("Ошибка масштаба разреза",str(exc)); self.section_calibration_points.clear()
+                messagebox.showerror("Ошибка масштаба разреза", _public_error(self, exc, "задать масштаб разреза")); self.section_calibration_points.clear()
 
     def start_section_building_contour(self):
         if not self.section_m_per_pixel:
@@ -2970,7 +2994,7 @@ class CranePlanApp(tk.Tk):
                     self.origin_px = self.calibration_points[0]
                     self.status.set(f"Масштаб принят: {self.m_per_pixel:.5f} м/пиксель. Нанесите границу площадки.")
                 except Exception as exc:
-                    messagebox.showerror("Ошибка масштаба", str(exc)); self.calibration_points.clear()
+                    messagebox.showerror("Ошибка масштаба", _public_error(self, exc, "задать масштаб плана")); self.calibration_points.clear()
             elif len(self.calibration_points) > 2:
                 self.calibration_points = [point_px]
             return
@@ -2982,7 +3006,7 @@ class CranePlanApp(tk.Tk):
                 self.canvas.delete("markup")
                 self._redraw_loaded_markup()
             except ValueError as exc:
-                messagebox.showwarning("Въезд не добавлен", str(exc))
+                messagebox.showwarning("Въезд не добавлен", _public_error(self, exc, "добавить въезд"))
             return
         if self.mode in self.contour_pixels and self.mode in self.closed_contours:
             messagebox.showinfo("Контур уже замкнут", "Очистите разметку, если требуется нарисовать этот контур заново.")
@@ -3095,7 +3119,7 @@ class CranePlanApp(tk.Tk):
                 self.canvas.create_polygon(*coords,outline=DRAW_COLORS["site"],fill="",width=2,tags="markup")
                 self.status.set("Автоматическая граница добавлена как черновик. Проверьте её; при ошибке очистите и нанесите вручную.")
         except Exception as exc:
-            messagebox.showerror("Автоматическое предложение не выполнено",str(exc))
+            messagebox.showerror("Автоматическое предложение не выполнено", _public_error(self, exc, "предложить границу площадки"))
 
     def edit_load(self, new=False):
         selected = self.load_tree.selection()
@@ -3131,7 +3155,7 @@ class CranePlanApp(tk.Tk):
                 if new or not selected: self.load_tree.insert("","end",values=row)
                 else: self.load_tree.item(selected[0],values=row)
                 dialog.destroy(); self._invalidate_load_confirmation()
-            except Exception as exc: messagebox.showerror("Груз не сохранён",str(exc),parent=dialog)
+            except Exception as exc: messagebox.showerror("Груз не сохранён", _public_error(self, exc, "сохранить груз"), parent=dialog)
         ttk.Button(dialog,text="Сохранить",command=apply).grid(row=14,column=0,columnspan=2,pady=8)
 
     def set_selected_loads_active(self, active: bool) -> None:
@@ -3244,8 +3268,8 @@ class CranePlanApp(tk.Tk):
             settings = self._stage1_settings()
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
-                messagebox.showwarning("Расчёт не запущен", str(exc))
-            self.status.set(f"Расчёт не запущен: {exc}")
+                messagebox.showwarning("Расчёт не запущен", _public_error(self, exc, "запустить расчёт"))
+            self.status.set(public_exception_message(exc, "запустить расчёт"))
             return False
         self._stage1_restored_settings = settings
         if "_stability_revision" in self.__dict__:
@@ -3330,9 +3354,9 @@ class CranePlanApp(tk.Tk):
             self.stage1_progress_var.set("Расчёт завершён с ошибкой")
             self.calculation_state_var.set("Расчёт этапа 1 не выполнен")
             self.results.delete("1.0", "end")
-            self.results.insert("end", f"Расчёт не выполнен: {exc}")
+            self.results.insert("end", public_exception_message(exc, "выполнить расчёт"))
             if "tk" in self.__dict__:
-                messagebox.showerror("Расчёт не выполнен", str(exc))
+                messagebox.showerror("Расчёт не выполнен", _public_error(self, exc, "выполнить расчёт"))
             return
         self._stage1_run = run
         self._stability_input_stale = False
@@ -3498,7 +3522,7 @@ class CranePlanApp(tk.Tk):
         try:
             results = tuple(future.result())
         except Exception as exc:
-            self.stage1_progress_var.set(f"Ошибка оценки устойчивости: {exc}")
+            self.stage1_progress_var.set(_public_error(self, exc, "выполнить оценку устойчивости"))
             self._refresh_stability_availability()
             return
         run = self.__dict__.get("_stage1_run")
@@ -3527,7 +3551,7 @@ class CranePlanApp(tk.Tk):
             except (OSError, ValueError) as exc:
                 self._stability_protocol = None
                 self.stage1_progress_var.set(
-                    f"Оценка выполнена, но протокол не сохранён: {exc}"
+                    _public_error(self, exc, "сохранить протокол оценки устойчивости")
                 )
         self.results.insert("end", "\nОЦЕНКА ЗАПАСА УСТОЙЧИВОСТИ\n")
         for item in results:
@@ -3576,9 +3600,12 @@ class CranePlanApp(tk.Tk):
 
     @staticmethod
     def _stage1_problem_dialog(run) -> tuple[str, str]:
-        summary = list(run.issue_summary[:5])
+        diagnostics = tuple(run.diagnostics or run.issues)
+        summary = [public_diagnostic(item.code, item.message) for item in diagnostics[:5]]
+        if not summary:
+            summary = [public_diagnostic("", item) for item in run.issue_summary[:5]]
         if not summary and run.no_result_reason:
-            summary = [run.no_result_reason]
+            summary = [public_diagnostic("", run.no_result_reason)]
         lines = [f"Обнаружено проблем: {len(run.diagnostics or run.issues)}."]
         lines.extend(f"• {item}" for item in summary[:5])
         lines.append("Полный список находится на вкладке «5. Расчёт».")
@@ -3590,11 +3617,16 @@ class CranePlanApp(tk.Tk):
             self.results.insert("end", run.no_result_reason + "\n\n")
         if run.issue_summary:
             self.results.insert("end", "КРАТКОЕ РЕЗЮМЕ\n")
-            for item in run.issue_summary[:5]:
+            diagnostics = tuple(run.diagnostics or run.issues)
+            public_items = (
+                [public_diagnostic(item.code, item.message) for item in diagnostics[:5]]
+                if diagnostics else [public_diagnostic("", item) for item in run.issue_summary[:5]]
+            )
+            for item in public_items:
                 self.results.insert("end", f"  • {item}\n")
             self.results.insert("end", "\n")
         if run.diagnostics or run.issues:
-            self.results.insert("end", "ПОЛНЫЙ ЖУРНАЛ ПРОВЕРКИ\n")
+            self.results.insert("end", "ТЕХНИЧЕСКИЕ ПОДРОБНОСТИ ПРОВЕРКИ\n")
             for issue in tuple(run.diagnostics or run.issues):
                 self.results.insert("end", f"  • [{issue.code}] {issue.message}\n")
             self.results.insert("end", "\n")
@@ -3708,7 +3740,7 @@ class CranePlanApp(tk.Tk):
             )
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
-                messagebox.showwarning("Предпросмотр недоступен", str(exc))
+                messagebox.showwarning("Предпросмотр недоступен", _public_error(self, exc, "сформировать предпросмотр"))
                 return
             raise
         self.status.set("Предпросмотр расчётных листов сформирован без принятия варианта.")
@@ -3792,7 +3824,7 @@ class CranePlanApp(tk.Tk):
             )
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
-                messagebox.showerror("Вариант не принят", str(exc))
+                messagebox.showerror("Вариант не принят", _public_error(self, exc, "принять вариант"))
                 return
             raise
         self._current_project_folder = project_dir
@@ -3859,7 +3891,7 @@ class CranePlanApp(tk.Tk):
             )
         except (ValueError, OSError) as exc:
             from .stage1_workflow import Stage2Gate
-            gate = Stage2Gate(False, "CORRUPT", f"Не удалось проверить пакет: {exc}")
+            gate = Stage2Gate(False, "CORRUPT", _public_error(self, exc, "проверить пакет принятого расчёта"))
         self._set_stage2_gate(gate)
 
     def _recalculation_excluded_variables(self) -> tuple[tk.Variable, ...]:
@@ -3943,7 +3975,7 @@ class CranePlanApp(tk.Tk):
         except (OSError, ValueError) as exc:
             messagebox.showwarning(
                 "Маршруты не подтверждены",
-                str(exc),
+                _public_error(self, exc, "подтвердить маршруты"),
                 parent=self,
             )
 
@@ -4152,7 +4184,9 @@ class CranePlanApp(tk.Tk):
                 f"доступно {float(critical_height.limit):g} м; запас {margin:g} м"
             )
         for message in verification.messages:
-            lines.append(f"    • {message}")
+            lines.append(
+                f"    • {public_diagnostic(message.partition(':')[0], message)}"
+            )
         if verification.protocol:
             lines.extend(
                 (
@@ -4211,7 +4245,7 @@ class CranePlanApp(tk.Tk):
                 x,y=canvas_point; self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=DRAW_COLORS["workpoint"],tags="markup")
                 self.canvas.create_text(x+7,y-7,text=str(len(self.work_points)),anchor="w",fill=DRAW_COLORS["workpoint"],tags="markup")
                 dialog.destroy(); self.status.set(f"Добавлена точка подачи для груза «{load_name}».")
-            except Exception as exc: messagebox.showerror("Ошибка точки подачи",str(exc),parent=dialog)
+            except Exception as exc: messagebox.showerror("Ошибка точки подачи", _public_error(self, exc, "сохранить точку подачи"), parent=dialog)
         ttk.Button(dialog,text="Добавить",command=apply).grid(row=3,column=0,columnspan=2,pady=8)
 
     def _collect_loads(self):
@@ -4455,7 +4489,7 @@ class CranePlanApp(tk.Tk):
                 self.results.insert("end","ДОПОЛНИТЬ ДЛЯ ПОЛНОГО ППРк:\n")
                 for text in reminders: self.results.insert("end",f"  • {text}\n")
             self.status.set("Расчёт завершён. Проверьте условия каждого варианта.")
-        except Exception as exc: messagebox.showerror("Расчёт не выполнен",str(exc))
+        except Exception as exc: messagebox.showerror("Расчёт не выполнен", _public_error(self, exc, "выполнить расчёт"))
 
     def preview_report_pages(self):
         temp = None
@@ -4524,7 +4558,7 @@ class CranePlanApp(tk.Tk):
         except Exception as exc:
             if temp is not None:
                 temp.cleanup()
-            messagebox.showerror("Предпросмотр не выполнен", str(exc))
+            messagebox.showerror("Предпросмотр не выполнен", _public_error(self, exc, "сформировать предпросмотр"))
 
     def save_and_report(self):
         try:
@@ -4585,9 +4619,9 @@ class CranePlanApp(tk.Tk):
             self.status.set("Проект и PDF сохранены.")
             messagebox.showinfo("Готово", f"Проект сохранён:\n{folder}")
         except (ValueError, OSError) as exc:
-            messagebox.showwarning("Выпуск ППРк заблокирован", str(exc))
+            messagebox.showwarning("Выпуск ППРк заблокирован", _public_error(self, exc, "сформировать ППРк"))
         except Exception as exc:
-            messagebox.showerror("Ошибка сохранения", str(exc))
+            messagebox.showerror("Ошибка сохранения", _public_error(self, exc, "сохранить проект и PDF"))
 
 
     def destroy(self):
