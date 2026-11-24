@@ -572,6 +572,104 @@ def check_portable_release(directory):
 
 
 class FullPPRkEndToEndTests(unittest.TestCase):
+    def test_preliminary_release_allows_blank_administration_and_post_calculation_zone_switch(self):
+        from crane_plan.accepted_release import AcceptedReleaseInputs
+        from crane_plan.models import SiteEntrance, UnloadingMode, UnloadingZoneSelection
+        from crane_plan.project_io import load_project, save_project
+        from crane_plan.pprk_release_workflow import prepare_publishable_release
+        from crane_plan.recalculation import engineering_input_sha256
+        from crane_plan.unloading_zones import generate_unloading_proposals
+
+        project = deepcopy(self.project)
+        for name in (
+            "name", "city", "author", "email", "organization", "project_code",
+            "checked_by", "approved_by",
+        ):
+            setattr(project, name, "")
+        for name in (
+            "title", "object_address", "developer_organization", "project_code",
+            "developer_position", "developer_name", "developer_date",
+            "manager_position", "manager_name", "manager_date", "issue_city", "issue_date",
+        ):
+            setattr(project.pprk_release, name, "")
+
+        engineering_before = engineering_input_sha256(project)
+        entrance = SiteEntrance("ENT-1", (-50, 0), 3, label="Основной въезд")
+        project.site.entrances = [entrance]
+        generated = generate_unloading_proposals(project.site, entrance).proposals
+        self.assertTrue(generated)
+        project.site.unloading_proposals = list(generated)
+        project.site.unloading_zone = list(generated[0].working_polygon)
+        project.site.unloading_mode = UnloadingMode.AUTOMATIC
+        project.site.unloading_selection = UnloadingZoneSelection([generated[0].id], accepted=True)
+
+        automatic_inputs = AcceptedReleaseInputs(
+            project, self.scenario, self.verification, 0, "VAR-E2E", "accepted-stage1",
+        )
+        automatic_view = prepare_publishable_release(automatic_inputs)
+        self.assertEqual(automatic_view.bundle.effective_status, ReleaseStatus.PRELIMINARY)
+
+        manual = [(-35, -30), (-20, -30), (-20, -22), (-35, -22)]
+        project.site.unloading_mode = UnloadingMode.MANUAL
+        project.site.unloading_zone = manual
+        project.site.unloading_selection = UnloadingZoneSelection()
+        self.assertEqual(engineering_input_sha256(project), engineering_before)
+        manual_inputs = replace(automatic_inputs, project=project)
+        view = prepare_publishable_release(manual_inputs)
+        fingerprint = release_fingerprint(*manual_inputs)
+        output = self.directory / "blank-administration-preliminary.pdf"
+        publish_release(output, view, fingerprint, lambda: fingerprint)
+
+        texts = [page.extract_text() or "" for page in PdfReader(output).pages]
+        self.assertIn("Не заполнено", texts[0])
+        self.assertIn("НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ", texts[0])
+        self.assertTrue(all("НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ" not in text for text in texts[1:]))
+
+        saved = self.directory / "blank-administration-project"
+        path = save_project(saved, project)
+        reopened = load_project(path)
+        self.assertEqual(reopened.site.unloading_mode, UnloadingMode.MANUAL)
+        self.assertEqual(reopened.site.unloading_zone, manual)
+        self.assertEqual(reopened.pprk_release.object_address, "")
+
+    def test_portable_smoke_records_post_acceptance_zone_choices(self):
+        from crane_plan.portable_smoke import _post_acceptance_zone_smoke
+
+        evidence = _post_acceptance_zone_smoke()
+
+        self.assertTrue(evidence["automatic_choice_has_persisted_id"])
+        self.assertFalse(evidence["manual_choice_has_persisted_id"])
+        self.assertTrue(evidence["automatic_id_preserved"])
+        self.assertNotIn("UNLOAD-", " ".join(evidence["labels"]))
+
+    def test_publishable_preliminary_still_rejects_rejected_or_stale_calculation(self):
+        from crane_plan.accepted_release import AcceptedReleaseInputs
+        from crane_plan.app import CranePlanApp
+        from crane_plan.pprk_release_workflow import prepare_publishable_release
+
+        current = AcceptedReleaseInputs(
+            self.project, self.scenario, self.verification, 0, "VAR-E2E", "accepted-stage1",
+        )
+        rejected = replace(
+            self.verification,
+            status=IntegrationStatus.REJECTED,
+            release_allowed=False,
+        )
+        stale_project = deepcopy(self.project)
+        stale_project.loads[0].load_kg += 1
+
+        with self.assertRaises(ValueError):
+            prepare_publishable_release(replace(current, verification=rejected))
+
+        app = object.__new__(CranePlanApp)
+        app._project = lambda: stale_project
+        app.scenarios = [self.scenario]
+        app.scenario_verifications = [self.verification]
+        app.selected_release_index = 0
+        app._calculation_is_current = lambda _project: False
+        with self.assertRaisesRegex(ValueError, "изменились после расчёта"):
+            app._current_release_inputs()
+
     def test_standard_monolithic_case_precedes_optional_special_loads(self):
         (ROOT / "tmp/test-temp").mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=ROOT / "tmp/test-temp") as tmp:

@@ -37,6 +37,8 @@ from .stage1_workflow import (
     run_stage1,
     stage2_gate,
 )
+from .unloading_zone_presentation import build_unloading_zone_choices
+from .unloading_zones import generate_unloading_proposals
 
 
 PAYLOAD_ROOT = Path(__file__).resolve().parents[2]
@@ -125,6 +127,28 @@ def _one_crane_catalog() -> CatalogBundle:
     return CatalogBundle(
         (optimizer,), (verified,), _sha256(CATALOG_PATH), (_packaged_normative_source(),),
     )
+
+
+def _post_acceptance_zone_smoke() -> dict[str, object]:
+    """Exercise post-calculation automatic/manual choice identity without the GUI."""
+
+    project = _one_crane_project()
+    entrance = project.site.entrances[0]
+    proposals = generate_unloading_proposals(project.site, entrance).proposals
+    if not proposals:
+        raise RuntimeError("portable smoke could not generate an unloading-zone choice")
+    proposal = proposals[0]
+    manual_polygon = ((5.0, 5.0), (15.0, 5.0), (15.0, 11.0), (5.0, 11.0))
+    automatic, manual = build_unloading_zone_choices(
+        (proposal,), manual_polygon, project.site.entrances,
+    )
+    return {
+        "labels": [automatic.label, manual.label],
+        "automatic_choice_has_persisted_id": automatic.proposal_id is not None,
+        "manual_choice_has_persisted_id": manual.proposal_id is not None,
+        "automatic_id_preserved": automatic.proposal_id == proposal.id,
+        "manual_polygon_preserved": manual.polygon == manual_polygon,
+    }
 
 
 def _joint_project() -> ProjectInput:
@@ -346,6 +370,7 @@ def run_headless_smoke(output: Path) -> dict:
             "catalog_file": str(CATALOG_PATH.relative_to(PAYLOAD_ROOT)),
             "catalog_sha256": _sha256(CATALOG_PATH),
         },
+        "post_acceptance_zones": _post_acceptance_zone_smoke(),
     }
     (output / "summary.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8",
