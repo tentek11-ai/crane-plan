@@ -28,4 +28,3 @@ CranePlan must let a user issue a preliminary PPRk after accepting a standard-ar
 - If both `operation_assignment_slots` and `routes` are empty, the Stage 2 confirmation action displays: “Для принятого варианта отдельные подъёмные операции не заданы. Подтверждение маршрутов не требуется.” It does not ask for a user name and does not create a misleading confirmation record.
 - If either operations or routes exist, the existing confirmation validation remains in force.
 - `release_fingerprint` ignores only `duration_seconds` in duplicated verification protocol data. All other protocol fields continue to affect the fingerprint.
-

@@ -8,6 +8,11 @@ from .pprk_models import Stage2LogisticsConfirmation
 from .pprk_release_validation import stage2_logistics_issues
 
 
+def stage2_routes_required(scenario: ScenarioResult) -> bool:
+    """Whether the accepted scenario contains any Stage 2 route work."""
+    return bool(scenario.operation_assignment_slots or scenario.routes)
+
+
 def _zone_payload(project: ProjectInput) -> list[dict[str, object]]:
     return [
         {

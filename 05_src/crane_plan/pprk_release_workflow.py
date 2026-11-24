@@ -333,7 +333,12 @@ def prepare_release(
         from .report import _joint_vertical_geometry
         _joint_vertical_geometry(scenario)
     project, scenario = deepcopy((project, scenario))
-    if stage2_state is not None and stage2_state != "CURRENT":
+    from .stage2_logistics import stage2_routes_required
+    if (
+        stage2_state is not None
+        and stage2_state != "CURRENT"
+        and stage2_routes_required(scenario)
+    ):
         project.pprk_release.stage2_logistics_confirmation = None
     config = project.pprk_release
     external_issues = []
@@ -393,7 +398,11 @@ def prepare_release(
         for code, field, message in stage2_logistics_issues(project, scenario)
     )
     stage2_issues = ()
-    if stage2_state is not None and stage2_state != "CURRENT":
+    if (
+        stage2_state is not None
+        and stage2_state != "CURRENT"
+        and stage2_routes_required(scenario)
+    ):
         label = "не подтверждены" if stage2_state == "MISSING" else "устарели после изменения"
         stage2_issues = (CompletenessIssue(
             "PPRK_STAGE2_CONFIRMATION_REQUIRED",

@@ -73,4 +73,3 @@
 - [ ] Increment to version 3.4.1 and build the portable package.
 - [ ] Run launcher/headless and GUI smoke tests against the exact portable artifact.
 - [ ] Commit release metadata and report artifact paths and SHA-256.
-

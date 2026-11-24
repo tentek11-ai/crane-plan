@@ -98,6 +98,25 @@ def test_stage2_confirmation_reports_not_required_without_operations_or_routes()
     assert "Подтверждение маршрутов не требуется" in showinfo.call_args.args[1]
 
 
+def test_no_operation_preliminary_release_omits_route_confirmation_issue():
+    from crane_plan.accepted_release import AcceptedReleaseInputs
+
+    project, scenario, verification = _fixture()
+    scenario = deepcopy(scenario)
+    scenario.operation_assignment_slots = {}
+    scenario.routes = []
+    scenario.accounted_lifts = 0
+    scenario.total_active_lifts = 0
+    inputs = AcceptedReleaseInputs(project, scenario, verification, 0, "VAR-1", "a" * 64)
+
+    view = app.prepare_accepted_release(inputs)
+
+    assert not any(
+        issue.code == "PPRK_STAGE2_CONFIRMATION_REQUIRED"
+        for issue in view.issues
+    )
+
+
 def _accepted_release_fixture(monkeypatch, tmp_path):
     import crane_plan.stage1_workflow as workflow
     from crane_plan.calculation_models import CalculationSettings

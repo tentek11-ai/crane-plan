@@ -126,7 +126,7 @@ from .stage1_workflow import (
     run_stage1,
     stage2_gate,
 )
-from .stage2_logistics import build_stage2_logistics_confirmation
+from .stage2_logistics import build_stage2_logistics_confirmation, stage2_routes_required
 from .unloading_zones import adjust_proposal, generate_unloading_proposals, snap_entrance_to_boundary
 from .unloading_zone_presentation import (
     UnloadingZoneChoice,
@@ -4500,10 +4500,7 @@ class CranePlanApp(tk.Tk):
         """Bind current editable logistics to the accepted Stage 1 result."""
         try:
             inputs = self._current_release_inputs()
-            if (
-                not inputs.scenario.operation_assignment_slots
-                and not inputs.scenario.routes
-            ):
+            if not stage2_routes_required(inputs.scenario):
                 messagebox.showinfo(
                     "Маршруты не требуются",
                     "Для принятого варианта отдельные подъёмные операции не заданы. "
