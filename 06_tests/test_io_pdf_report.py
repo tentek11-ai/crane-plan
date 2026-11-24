@@ -12,7 +12,7 @@ from pypdf import PdfReader  # noqa: E402
 from reportlab.lib import colors  # noqa: E402
 from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.pdfgen.canvas import Canvas  # noqa: E402
-from crane_plan.models import JointCranePlan, Load, Placement, ProjectInput, ScenarioResult, SiteInput, SOZRPlan, WarningAcceptance, WorkPoint  # noqa: E402
+from crane_plan.models import JointCranePlan, Load, LogisticsZone, LogisticsZoneKind, LogisticsZoneState, Placement, ProjectInput, ScenarioResult, SiteInput, SOZRPlan, WarningAcceptance, WorkPoint  # noqa: E402
 from crane_plan.pdf_workspace import PdfViewportTransform, calibration_m_per_pixel, display_size, inspect_pdf, pixel_to_world, render_page, suggest_vector_bounds  # noqa: E402
 from crane_plan.project_io import create_project_folder, load_project, save_project  # noqa: E402
 from crane_plan.pprk_models import ApprovalSlot, ExternalDocument, ReleaseStatus, TemplateOverride  # noqa: E402
@@ -32,6 +32,25 @@ def sample_project():
 
 
 class ProjectIOTests(unittest.TestCase):
+    def test_preliminary_plan_includes_valid_and_warning_committed_logistics(self):
+        project = sample_project()
+        valid = LogisticsZone(
+            "STORE-VALID", LogisticsZoneKind.STORAGE,
+            [(-40, -40), (-30, -40), (-30, -30), (-40, -30)],
+            state=LogisticsZoneState.VALID,
+        )
+        warning = LogisticsZone(
+            "STORE-WARNING", LogisticsZoneKind.STORAGE,
+            [(30, -40), (40, -40), (40, -30), (30, -30)],
+            state=LogisticsZoneState.WARNING,
+        )
+        project.site.logistics_zones = [valid, warning]
+
+        _unloading, storage, unconfirmed = report_module._committed_logistics_polygons(project)
+
+        self.assertEqual(storage, [valid.polygon, warning.polygon])
+        self.assertEqual(unconfirmed, [warning])
+
     def test_status_overlay_can_keep_replacement_pages_free_of_red_title_watermark(self):
         status = "ПРЕДВАРИТЕЛЬНО — НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ"
         with tempfile.TemporaryDirectory() as tmp:

@@ -40,6 +40,7 @@ def build_unloading_zone_choices(
         for index, entrance in enumerate(entrances, 1)
     }
     counters: dict[tuple[str, str], int] = {}
+    visible_counters: dict[tuple[str, str], int] = {}
     choices = []
     for proposal in proposals:
         counter_key = (proposal.entrance_id, proposal.profile_id)
@@ -51,8 +52,10 @@ def build_unloading_zone_choices(
         )
         profile = profile_names.get(proposal.profile_id, "Транспортная зона")
         entrance = entrance_names.get(proposal.entrance_id, "Въезд")
+        visible_key = (entrance, profile)
+        visible_counters[visible_key] = visible_counters.get(visible_key, 0) + 1
         label = (
-            f"{origin} — {profile} — {entrance} — вариант {counters[counter_key]} — "
+            f"{origin} — {profile} — {entrance} — вариант {visible_counters[visible_key]} — "
             f"{proposal.working_length_m:g} × {proposal.working_width_m:g} м"
         )
         choices.append(UnloadingZoneChoice(

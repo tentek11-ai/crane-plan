@@ -332,11 +332,42 @@ def validate_polygon(polygon: list[Point], name: str) -> list[str]:
 
 
 def polygon_inside_polygon(inner: list[Point], outer: list[Point]) -> bool:
-    """Проверить не только вершины, но и рёбра вложенного полигона."""
-    for start,end in zip(inner,inner[1:]+inner[:1]):
-        for index in range(21):
-            ratio=index/20
-            if not point_in_polygon((start[0]+(end[0]-start[0])*ratio,start[1]+(end[1]-start[1])*ratio),outer):
+    """Проверить весь контур точно, разрешая касание общей границы."""
+    if len(inner) < 3 or len(outer) < 3:
+        return False
+    if any(not point_in_polygon(point, outer) for point in inner):
+        return False
+
+    def split_parameters(a: Point, b: Point) -> list[float]:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        result = [0.0, 1.0]
+        for index, c in enumerate(outer):
+            d = outer[(index + 1) % len(outer)]
+            ex, ey = d[0] - c[0], d[1] - c[1]
+            denominator = dx * ey - dy * ex
+            if abs(denominator) > EPS:
+                t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / denominator
+                u = ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) / denominator
+                if -EPS <= t <= 1.0 + EPS and -EPS <= u <= 1.0 + EPS:
+                    result.append(max(0.0, min(1.0, t)))
+            elif abs((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) <= EPS:
+                length_sq = dx * dx + dy * dy
+                if length_sq > EPS:
+                    for point in (c, d):
+                        t = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length_sq
+                        if -EPS <= t <= 1.0 + EPS:
+                            result.append(max(0.0, min(1.0, t)))
+        return sorted(set(round(value, 14) for value in result))
+
+    for start, end in zip(inner, inner[1:] + inner[:1]):
+        parameters = split_parameters(start, end)
+        for first, second in zip(parameters, parameters[1:]):
+            ratio = (first + second) / 2.0
+            point = (
+                start[0] + (end[0] - start[0]) * ratio,
+                start[1] + (end[1] - start[1]) * ratio,
+            )
+            if not point_in_polygon(point, outer):
                 return False
     return True
 

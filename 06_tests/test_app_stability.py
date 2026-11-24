@@ -126,11 +126,13 @@ def test_stability_result_table_includes_limits_evidence_version_and_messages():
     assert "достаточный запас" in text
     assert "ρ ∈ [1.000; 1.125]" in text
     assert "Смещение оси крана" in text
-    assert "условие CLEARANCE" in text
-    assert "операция WP-1" in text
-    assert "кран CR-1" in text
-    assert "SCENARIO_EVALUATED" in text
-    assert "STABILITY-1.0" in text
+    assert "критическое расчётное условие" in text
+    assert "CLEARANCE" not in text
+    assert "WP-1" not in text
+    assert "CR-1" not in text
+    assert "SCENARIO_EVALUATED" not in text
+    assert "проверено расчётными сценариями" in text
+    assert "STABILITY-1.0" not in text
     assert "Проверено восемь направлений" in text
 
 

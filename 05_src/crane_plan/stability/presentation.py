@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .domain import StabilitySourceKind
+from .domain import GuaranteeLevel, StabilitySourceKind
 
 
 _SOURCE_LABELS = {
@@ -11,6 +11,12 @@ _SOURCE_LABELS = {
     StabilitySourceKind.CALIBRATION: "Калибровка",
     StabilitySourceKind.EXPERT_JUDGMENT: "Экспертная оценка",
     StabilitySourceKind.OTHER: "Другой источник",
+}
+
+_GUARANTEE_LABELS = {
+    GuaranteeLevel.CONSERVATIVE_INTERVAL: "консервативный интервал",
+    GuaranteeLevel.SCENARIO_EVALUATED: "проверено расчётными сценариями",
+    GuaranteeLevel.NOT_AVAILABLE: "уровень подтверждения не определён",
 }
 
 
@@ -31,4 +37,8 @@ def stability_source_from_label(label: str) -> StabilitySourceKind:
         return StabilitySourceKind(normalized)
     except ValueError as exc:
         raise ValueError("Выберите источник исходных данных") from exc
+
+
+def stability_guarantee_label(level: GuaranteeLevel | str) -> str:
+    return _GUARANTEE_LABELS[GuaranteeLevel(level)]
 

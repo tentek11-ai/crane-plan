@@ -593,7 +593,7 @@ def test_stage1_warning_descriptions_replace_hashes_and_validation_codes_with_en
     assert CranePlanApp._stage1_warning_descriptions(run, "selected") == (
         candidate_warning,
         "Высота контура 30,57 м отличается от опорной высоты 30,00 м.",
-        "Неизвестное условие «UNKNOWN_REVIEW_CONDITION»: требуется экспертная проверка.",
+        "Дополнительное условие требует экспертной проверки.",
     )
 
 

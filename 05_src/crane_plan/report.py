@@ -158,6 +158,26 @@ def _draw_polygon(canvas, points, transform, stroke, fill=None, width=1.3):
     canvas.drawPath(path, stroke=1, fill=1 if fill else 0)
 
 
+def _committed_logistics_polygons(project: ProjectInput):
+    """Return all persisted zones and the subset awaiting confirmation."""
+    committed = [
+        zone for zone in project.site.logistics_zones
+        if zone.state is not LogisticsZoneState.PREVIEW
+    ]
+    unloading = [
+        zone.polygon for zone in committed
+        if zone.kind is LogisticsZoneKind.UNLOADING
+    ] or ([project.site.unloading_zone] if project.site.unloading_zone else [])
+    storage = [
+        zone.polygon for zone in committed
+        if zone.kind is LogisticsZoneKind.STORAGE
+    ] or list(project.site.storage_zones)
+    unconfirmed = [
+        zone for zone in committed if zone.state is LogisticsZoneState.WARNING
+    ]
+    return unloading, storage, unconfirmed
+
+
 def _draw_lattice(canvas, start, end, width=3*mm, panels=8):
     """Плоская ферма стрелы/противострелы с раскосами."""
     x1,y1=start; x2,y2=end; length=max(hypot(x2-x1,y2-y1),1); nx=-(y2-y1)/length*width/2; ny=(x2-x1)/length*width/2
@@ -317,30 +337,23 @@ def _plan_page(
     _draw_polygon(canvas,project.site.boundary,transform,colors.black)
     _draw_polygon(canvas,project.site.building,transform,colors.HexColor("#0066CC"),colors.HexColor("#DCE6F1"),1.6)
     for zone in project.site.restricted_zones: _draw_polygon(canvas,zone,transform,RED,colors.HexColor("#FADBD8"),1.5)
-    accepted_logistics = [
-        zone for zone in project.site.logistics_zones
-        if zone.state is LogisticsZoneState.VALID
-    ]
-    unloading = [
-        zone.polygon for zone in accepted_logistics
-        if zone.kind is LogisticsZoneKind.UNLOADING
-    ] or ([project.site.unloading_zone] if project.site.unloading_zone else [])
-    storage = [
-        zone.polygon for zone in accepted_logistics
-        if zone.kind is LogisticsZoneKind.STORAGE
-    ] or list(project.site.storage_zones)
+    unloading, storage, unconfirmed_logistics = _committed_logistics_polygons(project)
     logistics_confirmed = (
         project.pprk_release.stage2_logistics_confirmation is not None
     )
-    if not logistics_confirmed and accepted_logistics:
+    if not logistics_confirmed and (unloading or storage):
         canvas.setDash(4, 2)
     for zone in unloading:
         _draw_polygon(canvas,zone,transform,colors.HexColor("#E67E00"),colors.HexColor("#FDEBD0"),1.5)
     for zone in storage:
         _draw_polygon(canvas,zone,transform,colors.HexColor("#7A1FA2"),colors.HexColor("#E8DAEF"),1.5)
-    if not logistics_confirmed and accepted_logistics:
+    if not logistics_confirmed and (unloading or storage):
         canvas.setDash()
-        label_x, label_y = transform(polygon_centroid(accepted_logistics[0].polygon))
+        label_polygon = (
+            unconfirmed_logistics[0].polygon if unconfirmed_logistics
+            else (unloading or storage)[0]
+        )
+        label_x, label_y = transform(polygon_centroid(label_polygon))
         canvas.setFillColor(colors.HexColor("#666666"))
         canvas.setFont(font, 6)
         canvas.drawString(label_x + 2 * mm, label_y + 2 * mm, "Предложение — не подтверждено")

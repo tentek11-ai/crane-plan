@@ -104,3 +104,19 @@ def test_duplicate_custom_entrance_labels_still_produce_unique_choice_labels():
     assert len({choice.label for choice in choices}) == len(choices)
     assert "Въезд 1: Основной въезд" in choices[0].label
     assert "Въезд 2: Основной въезд" in choices[1].label
+
+
+def test_unknown_profile_ids_with_equal_dimensions_have_unique_choice_labels():
+    proposals = (
+        _proposal("UNLOAD-ENT-1-CUSTOM-A-001", "ENT-1", "CUSTOM-A"),
+        _proposal("UNLOAD-ENT-1-CUSTOM-B-001", "ENT-1", "CUSTOM-B"),
+    )
+
+    choices = build_unloading_zone_choices(
+        proposals, (), (SiteEntrance("ENT-1", (0, 0), 0),),
+    )
+
+    assert len({choice.label for choice in choices}) == 2
+    assert {choice.proposal_id for choice in choices} == {
+        "UNLOAD-ENT-1-CUSTOM-A-001", "UNLOAD-ENT-1-CUSTOM-B-001",
+    }

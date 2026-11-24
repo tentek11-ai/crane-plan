@@ -129,3 +129,13 @@ def test_acceptance_persists_only_selected_suggestions_with_stable_valid_ids():
     assert project.site.unloading_zone
     assert project.site.storage_zones
     assert other.suggested_logistics_zones != selected.suggested_logistics_zones
+
+
+def test_polygon_inside_polygon_rejects_edge_crossing_narrow_concavity():
+    outer = [
+        (0, 0), (100, 0), (100, 100), (51, 100),
+        (51, 40), (50, 40), (50, 100), (0, 100),
+    ]
+    crossing = [(10, 50), (90, 50), (90, 60), (10, 60)]
+
+    assert not polygon_inside_polygon(crossing, outer)

@@ -441,6 +441,12 @@ class AppEngineIntegrationTests(unittest.TestCase):
         app.site_entrances = []
         app.unloading_proposals = []
         app.selected_unloading_proposal_id = None
+        app.unloading_points = [(5, 5), (10, 5), (10, 8), (5, 8)]
+        app.storage_zones = []
+        app.logistics_zones = [LogisticsZone(
+            "OLD-ZONE", LogisticsZoneKind.UNLOADING, list(app.unloading_points),
+        )]
+        app._zone_edit_scenario = lambda: None
 
         app._create_entrance_at((15, 2))
 
@@ -448,6 +454,72 @@ class AppEngineIntegrationTests(unittest.TestCase):
         self.assertTrue(app.unloading_proposals)
         self.assertEqual(app.selected_unloading_proposal_id, app.unloading_proposals[0].id)
         self.assertTrue(app.unloading_proposals[0].id.startswith("UNLOAD-ENT-1-"))
+        canonical = next(zone for zone in app.logistics_zones if zone.kind is LogisticsZoneKind.UNLOADING)
+        self.assertEqual(canonical.polygon, app.unloading_points)
+        self.assertNotEqual(canonical.polygon, [(5, 5), (10, 5), (10, 8), (5, 8)])
+
+    def test_storage_redraw_reprojects_open_draft_points(self):
+        app, _automatic = self._manual_unloading_app()
+        app.mode = "storage"
+        app.current_storage_points = [(20, -20), (30, -20)]
+        app.site_points = []
+        app.building_points = []
+        app.restricted_zones = []
+        app.storage_zones = []
+        app.logistics_zones = []
+        app.site_entrances = []
+        app.selected_unloading_proposal_id = None
+        app.work_points = []
+        app.calibration_points = []
+        app._draw_selected_sozr = lambda: None
+        app.canvas.create_polygon = lambda *_args, **_kwargs: 1
+        app.canvas.create_text = lambda *_args, **_kwargs: 1
+        app.canvas.tag_raise = lambda *_args: None
+        app._redraw_loaded_markup = CranePlanApp._redraw_loaded_markup.__get__(app)
+        app.image_scale = 2.0
+
+        app._redraw_loaded_markup()
+
+        self.assertEqual(app.contour_pixels["storage"], [(40.0, 40.0), (60.0, 40.0)])
+
+    def test_adding_first_storage_zone_preserves_legacy_unloading_geometry(self):
+        app, automatic = self._manual_unloading_app()
+        app.logistics_zones = []
+        app.storage_zones = []
+        app._zone_edit_scenario = lambda: None
+
+        app._append_canonical_storage_zone(
+            [(20, -20), (30, -20), (30, -10), (20, -10)],
+        )
+
+        unloading = [
+            zone for zone in app.logistics_zones
+            if zone.kind is LogisticsZoneKind.UNLOADING
+        ]
+        self.assertEqual(len(unloading), 1)
+        self.assertEqual(unloading[0].polygon, automatic)
+        self.assertEqual(app.unloading_points, automatic)
+
+    def test_unloading_commit_requires_an_active_manual_transaction(self):
+        app, automatic = self._manual_unloading_app()
+        app._manual_unloading_snapshot = None
+        app._manual_unloading_draft_points = [(20, -20), (30, -20), (30, -10)]
+        app.contour_pixels["unloading"] = [(20, 20), (30, 20), (30, 10)]
+
+        self.assertFalse(app._commit_manual_unloading_zone())
+        self.assertEqual(app.unloading_points, automatic)
+
+    def test_zone_edit_prefers_accepted_release_scenario_over_preview_selection(self):
+        accepted = SimpleNamespace(name="accepted-rank-2")
+        preview = SimpleNamespace(candidate_id="rank-1", candidate=SimpleNamespace(name="preview-rank-1"))
+        app = object.__new__(CranePlanApp)
+        app._stage1_run = SimpleNamespace(variants=(preview,))
+        app._selected_stage1_variant_id = lambda: "rank-1"
+        app.scenarios = [accepted]
+        app.selected_release_index = 0
+        app._accepted_stage1_variant_id = "rank-2"
+
+        self.assertIs(app._zone_edit_scenario(), accepted)
 
     def test_unloading_adjustment_stays_in_world_coordinates_and_marks_user_edit(self):
         app = object.__new__(CranePlanApp)
