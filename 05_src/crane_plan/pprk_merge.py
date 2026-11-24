@@ -350,7 +350,7 @@ def _finalize_contents(main, accepted, extra, output, bundle, document_status=No
         from .report import _apply_document_status
         contents_path = Path(output).with_name("contents-status.pdf")
         contents_path.write_bytes(buffer.getvalue())
-        _apply_document_status(contents_path, document_status)
+        _apply_document_status(contents_path, document_status, title_page_number=None)
         buffer = io.BytesIO(contents_path.read_bytes())
     contents = PdfReader(buffer)
     writer = PdfWriter()

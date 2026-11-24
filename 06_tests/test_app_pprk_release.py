@@ -66,6 +66,78 @@ def test_resolve_accepted_release_inputs_rejects_missing_or_stale_package(monkey
         resolve_accepted_release_inputs(tmp_path, stale, catalog)
 
 
+def test_preliminary_publishable_release_allows_blank_admin_and_blocks_rejected(
+    monkeypatch, tmp_path,
+):
+    from crane_plan.accepted_release import AcceptedReleaseInputs
+    from crane_plan.engine.integration import IntegrationStatus
+    from crane_plan.pprk_release_workflow import prepare_publishable_release
+
+    project, scenario, verification = _fixture()
+    project.name = ""
+    project.city = ""
+    project.organization = ""
+    project.project_code = ""
+    project.author = ""
+    project.checked_by = ""
+    project.approved_by = ""
+    project.pprk_release.object_address = ""
+    project.pprk_release.status = ReleaseStatus.PRELIMINARY
+    inputs = AcceptedReleaseInputs(
+        project, scenario, verification, 0, "VAR-1", "a" * 64,
+    )
+
+    view = prepare_publishable_release(inputs)
+
+    assert view.bundle.effective_status is ReleaseStatus.PRELIMINARY
+    assert not any(issue.blocking for issue in view.issues)
+
+    rejected = replace(
+        inputs,
+        verification=replace(inputs.verification, status=IntegrationStatus.REJECTED),
+    )
+    with pytest.raises(ValueError, match="отклонён"):
+        prepare_publishable_release(rejected)
+
+    corrupt = replace(
+        inputs,
+        verification=replace(inputs.verification, protocol=None),
+    )
+    with pytest.raises(ValueError, match="протокол"):
+        prepare_publishable_release(corrupt)
+
+
+def test_preview_and_save_share_publishable_release_boundary():
+    import crane_plan.app as app_module
+    from crane_plan.accepted_release import AcceptedReleaseInputs
+
+    project, scenario, verification = _fixture()
+    inputs = AcceptedReleaseInputs(
+        project, scenario, verification, 0, "VAR-1", "a" * 64,
+    )
+    ui = object.__new__(CranePlanApp)
+    ui.scenarios = [scenario]
+    ui._current_release_inputs = lambda: inputs
+    ui._release_stability_kwargs = lambda: {}
+    blocker = ValueError("контрольная блокировка выпуска")
+
+    with (
+        patch.object(app_module, "prepare_publishable_release", side_effect=blocker) as prepare,
+        patch.object(app_module.messagebox, "showerror") as preview_error,
+    ):
+        ui.preview_report_pages()
+    prepare.assert_called_once_with(inputs)
+    preview_error.assert_called_once()
+
+    with (
+        patch.object(app_module, "prepare_publishable_release", side_effect=blocker) as prepare,
+        patch.object(app_module.messagebox, "showwarning") as save_warning,
+    ):
+        ui.save_and_report()
+    prepare.assert_called_once_with(inputs)
+    save_warning.assert_called_once()
+
+
 class ReleaseEditorTests(unittest.TestCase):
     def test_release_revision_fingerprint_excludes_status_and_approval_binding(self):
         from crane_plan.pprk_release_workflow import (

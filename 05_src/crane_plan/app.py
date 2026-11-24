@@ -72,8 +72,8 @@ from .pprk_merge import verify_external_revision
 from .pprk_templates import load_template_catalog
 from .pprk_release_workflow import (
     RELEASE_FIELDS, approval_rows, bind_approved_revision, edit_release_fields, issue_action,
-    prepare_accepted_release, prepare_release, publish_release, release_fingerprint,
-    release_revision_fingerprint, require_selected_protocol, require_saveable_release, source_digest,
+    prepare_accepted_release, prepare_publishable_release, prepare_release, publish_release,
+    release_fingerprint, release_revision_fingerprint, require_selected_protocol, source_digest,
 )
 from .report import generate_report
 from .release_presentation import (
@@ -4474,7 +4474,7 @@ class CranePlanApp(tk.Tk):
                 self.run_calculation()
             inputs = self._current_release_inputs()
             fingerprint = release_fingerprint(*inputs)
-            view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
+            view = prepare_publishable_release(inputs, **self._release_stability_kwargs())
             temp = TemporaryDirectory(dir=writable_temp_root(), prefix="craneplan_preview_")
             preview_path = Path(temp.name) / "preview.pdf"
             self.status.set("Формируется предпросмотр полного ППРк…")
@@ -4533,8 +4533,7 @@ class CranePlanApp(tk.Tk):
             inputs = self._current_release_inputs()
             project, scenario, verification, index = inputs
             fingerprint = release_fingerprint(*inputs)
-            view = prepare_accepted_release(inputs, **self._release_stability_kwargs())
-            require_saveable_release(view, verification)
+            view = prepare_publishable_release(inputs, **self._release_stability_kwargs())
             saved_release_config = project.pprk_release
             if view.bundle.effective_status == ReleaseStatus.APPROVED:
                 saved_release_config = bind_approved_revision(

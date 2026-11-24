@@ -611,6 +611,11 @@ class FullPPRkEndToEndTests(unittest.TestCase):
         self.assertEqual(self.release.bundle.effective_status, ReleaseStatus.PRELIMINARY)
         self.assertIn("предварительная автоматизированная редакция", self.texts[0])
         self.assertIn("НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ", self.texts[0])
+        self.assertTrue(all(
+            "НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ" not in text
+            and "ТРЕБУЕТСЯ ЭКСПЕРТНАЯ ПРОВЕРКА" not in text
+            for text in self.texts[1:]
+        ))
         for index in (0, 1):
             self.assertTrue(any(c.crane_id == f"SCENARIO-1-CRANE-{index + 1}" and c.passed
                 for c in self.verification.engine_result.verification.checks))

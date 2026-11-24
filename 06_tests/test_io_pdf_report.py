@@ -32,6 +32,24 @@ def sample_project():
 
 
 class ProjectIOTests(unittest.TestCase):
+    def test_status_overlay_can_keep_replacement_pages_free_of_red_title_watermark(self):
+        status = "ПРЕДВАРИТЕЛЬНО — НЕ ДЛЯ ПРОИЗВОДСТВА РАБОТ"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "replacement-pages.pdf"
+            canvas = Canvas(str(path), pagesize=A4)
+            for label in ("Состав проекта", "Продолжение"):
+                canvas.drawString(30, 700, label)
+                canvas.showPage()
+            canvas.save()
+
+            report_module._apply_document_status(
+                path, status, title_page_number=None,
+            )
+            texts = [page.extract_text() or "" for page in PdfReader(path).pages]
+
+        self.assertTrue(all(status not in text for text in texts))
+        self.assertTrue(all("Статус: Предварительный" in text for text in texts))
+
     def test_graphical_stamp_uses_gray_visible_placeholders_for_empty_fields(self):
         class RecordingCanvas:
             _pagesize = A4

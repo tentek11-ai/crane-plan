@@ -452,6 +452,22 @@ def prepare_accepted_release(
     )
 
 
+def prepare_publishable_release(
+    inputs: AcceptedReleaseInputs,
+    *,
+    stability_protocol=None,
+    stability_variant_id: str = "",
+) -> ReleaseView:
+    """Build and validate the release view shared by preview and publication."""
+    view = prepare_accepted_release(
+        inputs,
+        stability_protocol=stability_protocol,
+        stability_variant_id=stability_variant_id,
+    )
+    require_saveable_release(view, inputs.verification)
+    return view
+
+
 def issue_action(issue):
     field = issue.field_id
     if field.startswith("external_documents"):

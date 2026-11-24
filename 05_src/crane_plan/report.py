@@ -1019,7 +1019,13 @@ def _restamp_page_numbers(path: Path) -> None:
     temporary.replace(path)
 
 
-def _apply_document_status(path: Path, text: str, *, reference_page_start: int | None = None) -> None:
+def _apply_document_status(
+    path: Path,
+    text: str,
+    *,
+    reference_page_start: int | None = None,
+    title_page_number: int | None = 1,
+) -> None:
     from pypdf import PdfReader, PdfWriter
 
     reader = PdfReader(str(path))
@@ -1030,7 +1036,7 @@ def _apply_document_status(path: Path, text: str, *, reference_page_start: int |
         height = float(page.mediabox.height)
         packet = io.BytesIO()
         overlay = Canvas(packet, pagesize=(width, height))
-        if page_number != 1:
+        if page_number != title_page_number:
             from .pprk_text_report import _draw_cell_text
             compact = (
                 "Статус: Предварительный"
