@@ -489,3 +489,27 @@ def test_build_accepts_untied_height_below_passport_maximum(tmp_path):
 
     assert package.selected_id == "variant-a"
 
+
+def test_build_accepts_verified_tie_plan_structured_text(tmp_path):
+    snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
+    sheet = tmp_path / "plan.pdf"
+    sheet.write_bytes(b"plan")
+    check = {
+        "code": "TIE_PLAN_VERIFIED",
+        "status": "PASS",
+        "passed": True,
+        "measured_value": "height=64.4; levels=(38.4,); sections=(4,)",
+        "limit": "height=64.4; levels=(38.4,); sections=(4,)",
+    }
+
+    package = build_calculation_package(
+        snapshot,
+        (_ranked(),),
+        "variant-a",
+        (check,),
+        {"plan": sheet},
+        "stage1-1.0",
+    )
+
+    assert package.checks == (check,)
+

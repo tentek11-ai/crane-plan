@@ -213,6 +213,34 @@ def test_acceptance_persists_selected_zones_outside_calculation_package(monkeypa
     assert packaged.suggested_logistics_zones == []
 
 
+def test_accept_stage1_variant_persists_verified_tie_plan(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.project_io import load_project_calculation_package
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    tie_evidence = "height=64.4; levels=(38.4,); sections=(4,)"
+    checks = (
+        VerificationCheck(
+            "TIE_PLAN_VERIFIED", True, tie_evidence, tie_evidence, "", None, "K1", (PASSPORT,),
+        ),
+    )
+    _patch_success(monkeypatch, checks=checks)
+    project = _project()
+    run = run_stage1(project, _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+
+    package = accept_stage1_variant(
+        run, run.variants[0].candidate_id, tmp_path / "tie-plan.pdf", tmp_path,
+        current_project=project,
+    )
+    loaded = load_project_calculation_package(tmp_path)
+
+    for accepted in (package, loaded):
+        tie_check = next(check for check in accepted.checks if check["code"] == "TIE_PLAN_VERIFIED")
+        assert tie_check["measured_value"] == tie_evidence
+        assert tie_check["limit"] == tie_evidence
+
+
 def test_engineering_blockers_skip_search_and_keep_five_item_summary(monkeypatch):
     import crane_plan.stage1_workflow as workflow
     from crane_plan.stage1_workflow import run_stage1
