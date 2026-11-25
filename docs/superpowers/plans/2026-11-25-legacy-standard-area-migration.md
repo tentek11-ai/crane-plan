@@ -157,4 +157,3 @@ Expected: 64-символьный SHA-256 для передачи пользов
 git add VERSION 05_src/crane_plan/__init__.py 05_src/crane_plan/app.py README.md CHANGELOG.md
 git commit -m "chore: release CranePlan 3.4.2"
 ```
-

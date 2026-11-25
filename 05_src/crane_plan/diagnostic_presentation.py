@@ -35,8 +35,8 @@ _DIAGNOSTICS = {
         "Скорректируйте границы, ограничения или доступные конфигурации кранов."
     ),
     "POINT_LOAD_MISSING": (
-        "Добавьте точку подачи и назначьте ей активный груз либо включите "
-        "стандартный площадной расчёт."
+        "Добавьте точку подачи и назначьте ей активный груз. Если точка уже "
+        "существует, включите назначенный груз или переназначьте точку подачи."
     ),
 }
 
@@ -71,6 +71,16 @@ def _safe_fallback(text: str) -> str:
 def public_diagnostic(code: str, fallback: str = "") -> str:
     """Return an actionable Russian message without exposing protocol tokens."""
     normalized_code = str(code or "").strip().upper()
+    normalized_fallback = " ".join(str(fallback or "").split())
+    if (
+        normalized_code == "POINT_LOAD_MISSING"
+        or normalized_code.startswith("POINT_LOAD_MISSING:")
+    ) and (
+        normalized_fallback
+        and _CYRILLIC.search(normalized_fallback)
+        and not _TECHNICAL_TOKEN.search(normalized_fallback)
+    ):
+        return normalized_fallback
     if normalized_code in _DIAGNOSTICS:
         return _DIAGNOSTICS[normalized_code]
     for prefix, message in _DIAGNOSTICS.items():

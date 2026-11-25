@@ -83,7 +83,7 @@ def test_unknown_russian_diagnostic_is_preserved_but_technical_tokens_are_not():
     assert public_diagnostic("CUSTOM", "SEARCH_REJECTED: candidate[12]") != "SEARCH_REJECTED: candidate[12]"
 
 
-def test_missing_delivery_point_diagnostic_explains_both_valid_actions_in_russian():
+def test_missing_delivery_point_diagnostic_explains_the_available_gui_action_in_russian():
     from crane_plan.diagnostic_presentation import public_diagnostic
 
     public = public_diagnostic(
@@ -93,7 +93,17 @@ def test_missing_delivery_point_diagnostic_explains_both_valid_actions_in_russia
 
     assert "точк" in public.lower()
     assert "активн" in public.lower()
-    assert "стандарт" in public.lower()
-    assert "площад" in public.lower()
+    assert "стандарт" not in public.lower()
     assert "POINT_LOAD_MISSING" not in public
     assert "delivery point" not in public
+
+
+def test_missing_delivery_point_keeps_more_specific_safe_russian_fallback():
+    from crane_plan.diagnostic_presentation import public_diagnostic
+
+    specific = (
+        "Точке подачи назначен груз, который не включён в проект. "
+        "Включите груз или переназначьте точку подачи."
+    )
+
+    assert public_diagnostic("POINT_LOAD_MISSING", specific) == specific
