@@ -237,8 +237,15 @@ def load_project(path: str | Path) -> ProjectInput:
     fields["schema_version"] = 6
     if source_schema_version in (None, 1, 2, 3, 4):
         fields["workflow_stage"] = WorkflowStage.ARRANGEMENT
-        fields["calculation_input_mode"] = CalculationInputMode.EXPLICIT_OPERATIONS
-        fields["standard_area_case"] = StandardAreaLoadCase(enabled=False)
+        has_explicit_operations = bool(fields["work_points"])
+        fields["calculation_input_mode"] = (
+            CalculationInputMode.EXPLICIT_OPERATIONS
+            if has_explicit_operations
+            else CalculationInputMode.STANDARD_AREA
+        )
+        fields["standard_area_case"] = StandardAreaLoadCase(
+            enabled=not has_explicit_operations,
+        )
         fields["accepted_stage1_sha256"] = ""
     else:
         fields["workflow_stage"] = WorkflowStage(

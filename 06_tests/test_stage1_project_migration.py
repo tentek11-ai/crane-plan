@@ -123,6 +123,22 @@ def test_loading_legacy_project_preserves_assignments_and_every_activity_value(
     assert [load["active"] for load in resaved["loads"]] == [True, False, True, False, True]
 
 
+def test_legacy_project_with_active_loads_but_no_delivery_points_uses_standard_area(
+    tmp_path, legacy_payload
+):
+    legacy_payload["schema_version"] = 4
+    legacy_payload["work_points"] = []
+    path = tmp_path / "project.json"
+    path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    restored = load_project(path)
+
+    assert any(load.active for load in restored.loads)
+    assert restored.work_points == []
+    assert restored.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+    assert restored.standard_area_case.enabled is True
+
+
 def test_migrated_restricted_zone_remains_geometrically_active_but_confirmation_is_not_a_stage1_blocker(
     tmp_path, legacy_payload
 ):
@@ -189,6 +205,26 @@ def test_schema5_round_trip_preserves_minimal_workflow_state(tmp_path, legacy_pa
     assert reloaded.standard_area_case.total_kg == 1800.0
     assert reloaded.standard_area_case.hook_allowance_m == 6.8
     assert reloaded.accepted_stage1_sha256 == "a" * 64
+
+
+def test_schema5_explicit_mode_is_not_inferred_away_when_points_are_empty(
+    tmp_path, legacy_payload
+):
+    legacy_payload.update(
+        {
+            "schema_version": 5,
+            "calculation_input_mode": "EXPLICIT_OPERATIONS",
+            "standard_area_case": {"enabled": False},
+            "work_points": [],
+        }
+    )
+    path = tmp_path / "project.json"
+    path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    restored = load_project(path)
+
+    assert restored.calculation_input_mode is CalculationInputMode.EXPLICIT_OPERATIONS
+    assert restored.standard_area_case.enabled is False
 
 
 def test_schema5_round_trip_preserves_entrance_proposal_and_selection(tmp_path, legacy_payload):
