@@ -81,3 +81,19 @@ def test_unknown_russian_diagnostic_is_preserved_but_technical_tokens_are_not():
     friendly = "Недостаточно места между зданием и границей площадки."
     assert public_diagnostic("CUSTOM", friendly) == friendly
     assert public_diagnostic("CUSTOM", "SEARCH_REJECTED: candidate[12]") != "SEARCH_REJECTED: candidate[12]"
+
+
+def test_missing_delivery_point_diagnostic_explains_both_valid_actions_in_russian():
+    from crane_plan.diagnostic_presentation import public_diagnostic
+
+    public = public_diagnostic(
+        "POINT_LOAD_MISSING",
+        "At least one delivery point with an active load is required.",
+    )
+
+    assert "точк" in public.lower()
+    assert "активн" in public.lower()
+    assert "стандарт" in public.lower()
+    assert "площад" in public.lower()
+    assert "POINT_LOAD_MISSING" not in public
+    assert "delivery point" not in public
