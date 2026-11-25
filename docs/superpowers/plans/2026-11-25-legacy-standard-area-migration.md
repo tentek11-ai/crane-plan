@@ -83,7 +83,7 @@ git commit -m "fix: migrate empty legacy operations to standard area"
 
 - [ ] **Step 1: Добавить падающий тест локализации**
 
-Проверить, что `public_diagnostic("POINT_LOAD_MISSING", english_fallback)` сообщает о точке подачи, активном грузе и стандартном площадном расчёте, не содержит `POINT_LOAD_MISSING` и английского fallback.
+Проверить, что `public_diagnostic("POINT_LOAD_MISSING", english_fallback)` сообщает о точке подачи и активном грузе, не содержит `POINT_LOAD_MISSING` и английского fallback. Для уже существующей точки сохранить более конкретное безопасное русское сообщение валидатора о включении или переназначении груза.
 
 - [ ] **Step 2: Запустить тест и подтвердить RED**
 
