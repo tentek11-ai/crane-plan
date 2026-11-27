@@ -195,6 +195,15 @@ def _sector_text(start, end):
     return f"{start:.1f}°…360°; 0°…{finish:.1f}°"
 
 
+def _accepted_package_identity(package):
+    return (
+        package.selected_id,
+        package.envelope.get("engineering_input_sha256", ""),
+        package.canonical_sha256,
+        package.sheet_manifest_sha256,
+    )
+
+
 def _stage1_acknowledgement_input_error(user: str, comment: str) -> str:
     if not user.strip():
         return "Укажите ФИО или должность ответственного специалиста."
@@ -2636,6 +2645,14 @@ class CranePlanApp(tk.Tk):
                 if not (source_calculation / "accepted-package.json").is_file():
                     raise ValueError("Не найден защищённый пакет принятого расчёта")
                 accepted_package = load_project_calculation_package(accepted_project_dir)
+                accepted_package_sha256 = accepted_package.envelope.get(
+                    "engineering_input_sha256", "",
+                )
+                if accepted_package_sha256 != project.accepted_stage1_sha256:
+                    raise ValueError(
+                        "Принятый расчёт изменён в другом окне КранПлан. "
+                        "Откройте проект заново перед сохранением черновика."
+                    )
                 intended_variant = self.__dict__.get("_accepted_stage1_variant_id", "")
                 if intended_variant and accepted_package.selected_id != intended_variant:
                     raise ValueError(
@@ -2647,7 +2664,9 @@ class CranePlanApp(tk.Tk):
                     target_package_path = target_calculation / "accepted-package.json"
                     if target_package_path.is_file():
                         target_package = load_project_calculation_package(folder)
-                        if target_package.selected_id != accepted_package.selected_id:
+                        source_identity = _accepted_package_identity(accepted_package)
+                        target_identity = _accepted_package_identity(target_package)
+                        if target_identity != source_identity:
                             raise ValueError(
                                 "В папке черновика уже принят другой вариант. "
                                 "Откройте этот проект заново перед сохранением."
@@ -5292,7 +5311,9 @@ class CranePlanApp(tk.Tk):
                 target_package_path = folder / "calculation" / "accepted-package.json"
                 if target_package_path.is_file():
                     target_package = load_project_calculation_package(folder)
-                    if target_package.selected_id != source_package.selected_id:
+                    source_identity = _accepted_package_identity(source_package)
+                    target_identity = _accepted_package_identity(target_package)
+                    if target_identity != source_identity:
                         raise ValueError(
                             "В папке проекта уже принят другой вариант. "
                             "Откройте проект заново перед выпуском ППРк."

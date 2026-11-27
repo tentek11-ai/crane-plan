@@ -20,6 +20,15 @@ from crane_plan.recalculation import CalculationState
 from crane_plan.stage1_workflow import Stage2Gate
 
 
+def accepted_package_stub(variant_id, engineering_sha256="e" * 64, canonical="c" * 64):
+    return SimpleNamespace(
+        selected_id=variant_id,
+        envelope={"engineering_input_sha256": engineering_sha256},
+        canonical_sha256=canonical,
+        sheet_manifest_sha256="s" * 64,
+    )
+
+
 class Var:
     def __init__(self, value=None):
         self.value = value
@@ -1158,8 +1167,8 @@ def test_saving_accepted_draft_copies_protected_calculation_package(tmp_path):
         patch("crane_plan.app.messagebox.showinfo"),
         patch(
             "crane_plan.app.load_project_calculation_package",
-            return_value=SimpleNamespace(
-                selected_id=app.__dict__.get("_accepted_stage1_variant_id", ""),
+            return_value=accepted_package_stub(
+                app.__dict__.get("_accepted_stage1_variant_id", ""),
             ),
         ),
     ):
@@ -1208,14 +1217,14 @@ def test_stale_window_cannot_save_draft_over_other_variant(tmp_path):
     source.workflow_stage = WorkflowStage.PPRK
     source.accepted_stage1_sha256 = "e" * 64
     app._project = lambda **_kwargs: source
-    package = SimpleNamespace(selected_id="variant-b")
+    package = accepted_package_stub("variant-b")
 
     with patch("crane_plan.app.load_project_calculation_package", return_value=package):
         with pytest.raises(ValueError, match="другом окне"):
             app.save_project_draft()
 
 
-def test_legacy_split_draft_cannot_replace_newer_target_variant(tmp_path):
+def test_legacy_split_draft_rejects_same_variant_id_with_newer_engineering_hash(tmp_path):
     from crane_plan.models import WorkflowStage
 
     app = app_shell()
@@ -1236,8 +1245,8 @@ def test_legacy_split_draft_cannot_replace_newer_target_variant(tmp_path):
     app._project = lambda **_kwargs: source
 
     def package_for(folder):
-        variant = "variant-a" if Path(folder) == app._stage1_project_dir else "variant-b"
-        return SimpleNamespace(selected_id=variant)
+        engineering = "e" * 64 if Path(folder) == app._stage1_project_dir else "f" * 64
+        return accepted_package_stub("variant-a", engineering_sha256=engineering)
 
     with patch("crane_plan.app.load_project_calculation_package", side_effect=package_for):
         with pytest.raises(ValueError, match="другой вариант"):
