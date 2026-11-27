@@ -3,6 +3,7 @@ from __future__ import annotations
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
+import json
 from pathlib import Path
 import queue
 import threading
@@ -11,7 +12,7 @@ from unittest.mock import patch
 
 from crane_plan.app import CranePlanApp, _stage1_acknowledgement_input_error
 from crane_plan.calculation_models import SearchProgress
-from crane_plan.models import Load, ProjectInput, SiteInput, WorkPoint
+from crane_plan.models import LogisticsZone, LogisticsZoneKind, Load, ProjectInput, SiteInput, WorkPoint
 from crane_plan.recalculation import CalculationState
 from crane_plan.stage1_workflow import Stage2Gate
 
@@ -428,13 +429,28 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
         canonical_sha256="a" * 64,
         envelope={"engineering_input_sha256": "e" * 64},
     )
-    release_scenario = SimpleNamespace(name="accepted-scenario")
-    release_verification = SimpleNamespace(status=SimpleNamespace(value="VERIFIED"))
-    accepted_zone = SimpleNamespace(id="ZONE-UNLOADING-1")
+    release_scenario = SimpleNamespace(
+        name="accepted-scenario",
+        to_dict=lambda: {"status": "FEASIBLE"},
+    )
+    release_verification = SimpleNamespace(
+        status=SimpleNamespace(value="VERIFIED"),
+        to_dict=lambda: {"status": "VERIFIED"},
+    )
+    accepted_zone = LogisticsZone(
+        "ZONE-UNLOADING-1",
+        LogisticsZoneKind.UNLOADING,
+        [(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)],
+    )
+    storage_zone = LogisticsZone(
+        "ZONE-STORAGE-1",
+        LogisticsZoneKind.STORAGE,
+        [(3.0, 3.0), (4.0, 3.0), (4.0, 4.0)],
+    )
 
     def accept_and_promote(*_args, **kwargs):
         accepted_project = kwargs["current_project"]
-        accepted_project.site.logistics_zones = [accepted_zone]
+        accepted_project.site.logistics_zones = [accepted_zone, storage_zone]
         accepted_project.site.unloading_zone = [(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]
         accepted_project.site.storage_zones = [[(3.0, 3.0), (4.0, 3.0), (4.0, 4.0)]]
         return package
@@ -457,9 +473,68 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     assert app.scenario_verifications == [release_verification]
     assert app.selected_release_index == 0
     assert app._current_project_folder == tmp_path / "project"
-    assert app.logistics_zones == [accepted_zone]
+    assert app.logistics_zones == [accepted_zone, storage_zone]
     assert app.unloading_points == current.site.unloading_zone
     assert app.storage_zones == current.site.storage_zones
+
+
+def test_stage1_accept_paths_use_opened_project_folder(tmp_path):
+    app = app_shell()
+    opened = tmp_path / "opened-project"
+    app._current_project_folder = opened
+    app.project_root = tmp_path / "default-project-root"
+    app._stage1_run = SimpleNamespace(current_project=project())
+
+    report, folder = app._stage1_accept_paths("selected-variant-123456")
+
+    assert folder == opened
+    assert report == opened / "reports" / "Расчётные_листы_selected-var.pdf"
+
+
+def test_accepted_variant_is_persisted_with_selected_scenario(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    project_dir = tmp_path / "opened-project"
+    app._current_project_folder = project_dir
+    app.project_root = tmp_path / "default-project-root"
+    app.workflow_stage = WorkflowStage.ARRANGEMENT
+    app.accepted_stage1_sha256 = ""
+    item = variant("selected")
+    app._stage1_run = run_result(variants=(item,))
+    app._stage1_run.current_project = project()
+    app._stage1_run.warning_codes = {"selected": ()}
+    app._stage1_run.catalog = SimpleNamespace()
+    app._stage1_settings = lambda: "current-settings"
+    app._refresh_stage2_gate = lambda: None
+    source = project()
+
+    def current_project(**_kwargs):
+        restored = deepcopy(source)
+        restored.workflow_stage = app.workflow_stage
+        restored.accepted_stage1_sha256 = app.accepted_stage1_sha256
+        return restored
+
+    app._project = current_project
+    package = SimpleNamespace(envelope={"engineering_input_sha256": "e" * 64})
+    release_scenario = SimpleNamespace(to_dict=lambda: {"status": "FEASIBLE"})
+    release_verification = SimpleNamespace(to_dict=lambda: {"status": "VERIFIED"})
+
+    with (
+        patch("crane_plan.app.accept_stage1_variant", return_value=package),
+        patch(
+            "crane_plan.app.accepted_stage1_release_inputs",
+            return_value=(release_scenario, release_verification),
+        ),
+    ):
+        app._accept_stage1_variant("selected")
+
+    payload = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
+    assert payload["workflow_stage"] == WorkflowStage.PPRK.value
+    assert payload["accepted_stage1_sha256"] == "e" * 64
+    assert payload["scenarios"] == [{"status": "FEASIBLE"}]
+    assert payload["scenario_verifications"] == [{"status": "VERIFIED"}]
+    assert payload["selected_scenario_index"] == 0
 
 
 def test_accept_without_live_stage1_run_starts_calculation_and_continues_after_finish():
@@ -558,7 +633,10 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
         ) as accept,
         patch(
             "crane_plan.app.accepted_stage1_release_inputs",
-            return_value=(SimpleNamespace(), SimpleNamespace()),
+            return_value=(
+                SimpleNamespace(to_dict=lambda: {"status": "FEASIBLE"}),
+                SimpleNamespace(to_dict=lambda: {"status": "VERIFIED"}),
+            ),
         ),
     ):
         app._accept_stage1_variant("selected")

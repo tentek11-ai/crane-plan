@@ -4263,9 +4263,29 @@ class CranePlanApp(tk.Tk):
 
     def _stage1_accept_paths(self, variant_id: str) -> tuple[Path, Path]:
         project = self._stage1_run.current_project
-        folder = create_project_folder(self.project_root, project)
+        opened_folder = self.__dict__.get("_current_project_folder")
+        folder = (
+            Path(opened_folder)
+            if opened_folder is not None
+            else create_project_folder(self.project_root, project)
+        )
         report = folder / "reports" / f"Расчётные_листы_{variant_id[:12]}.pdf"
         return report, folder
+
+    def _persist_accepted_stage1_project(self, project_dir: Path) -> Path:
+        """Save the accepted Stage 1 state beside its protected package."""
+        project = self._project(require_geometry=False)
+        if "release_vars" in self.__dict__:
+            project.pprk_release = self._editor_config()
+        scenarios = [item.to_dict() for item in self.scenarios]
+        verifications = [item.to_dict() for item in self.scenario_verifications]
+        return save_project(
+            project_dir,
+            project,
+            scenarios,
+            selected_scenario_index=0,
+            scenario_verifications=verifications,
+        )
 
     def _stage1_preview_path(self, variant_id: str) -> Path:
         project = self._project(require_geometry=False)
@@ -4395,6 +4415,7 @@ class CranePlanApp(tk.Tk):
         self.scenarios = [scenario]
         self.scenario_verifications = [verification]
         self.selected_release_index = 0
+        self._persist_accepted_stage1_project(project_dir)
         if "release_variant_combo" in self.__dict__:
             self._refresh_release_variant_choices()
         self._refresh_stage2_gate()
