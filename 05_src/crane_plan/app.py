@@ -124,7 +124,9 @@ from .stage1_workflow import (
     accept_stage1_variant,
     load_accepted_stage1_settings,
     preview_stage1_variant,
+    recover_interrupted_stage1_publish,
     run_stage1,
+    stage1_project_guard,
     stage2_gate,
 )
 from .stage2_logistics import build_stage2_logistics_confirmation, stage2_routes_required
@@ -2505,9 +2507,16 @@ class CranePlanApp(tk.Tk):
             and accepted_sha256
             and accepted_project_dir is not None
         ):
-            return resolve_accepted_release_inputs(
+            resolved = resolve_accepted_release_inputs(
                 accepted_project_dir, project, self._stage1_catalog(),
             )
+            intended_variant = self.__dict__.get("_accepted_stage1_variant_id", "")
+            if intended_variant and resolved.variant_id != intended_variant:
+                raise ValueError(
+                    "Принятый вариант изменён в другом окне КранПлан. "
+                    "Откройте проект заново и повторите выпуск."
+                )
+            return resolved
 
         index = self._selected_release_index()
         if index is None or index >= len(self.scenarios):
@@ -2585,6 +2594,22 @@ class CranePlanApp(tk.Tk):
 
     def save_project_draft(self):
         """Persist the editable project independently of calculation/PPRk release gates."""
+        accepted_project_dir = self.__dict__.get("_stage1_project_dir")
+        if accepted_project_dir is None:
+            return self._save_project_draft_locked()
+        try:
+            with stage1_project_guard(Path(accepted_project_dir)):
+                return self._save_project_draft_locked()
+        except (OSError, ValueError) as exc:
+            if "tk" in self.__dict__:
+                messagebox.showwarning(
+                    "Проект не сохранён",
+                    _public_error(self, exc, "сохранить проект"),
+                )
+                return None
+            raise
+
+    def _save_project_draft_locked(self):
         try:
             project = self._project(require_geometry=False)
             if "release_vars" in self.__dict__:
@@ -2624,6 +2649,8 @@ class CranePlanApp(tk.Tk):
                 selected_scenario_index=selected,
                 scenario_verifications=verifications,
             )
+            if "release_config" in self.__dict__:
+                self.release_config = project.pprk_release
             self.status.set(f"Черновик проекта сохранён: {target}")
             if "tk" in self.__dict__:
                 messagebox.showinfo("Проект сохранён", f"Черновик сохранён:\n{target}")
@@ -2655,6 +2682,7 @@ class CranePlanApp(tk.Tk):
         path=filedialog.askopenfilename(title="Открыть проект КранПлан",filetypes=[("Проект КранПлан","project.json"),("JSON","*.json")])
         if not path: return
         try:
+            recover_interrupted_stage1_publish(Path(path).parent)
             project=load_project(path)
             previous_mode = self.mode
             self._manual_unloading_snapshot = None
@@ -5181,6 +5209,19 @@ class CranePlanApp(tk.Tk):
             messagebox.showerror("Предпросмотр не выполнен", _public_error(self, exc, "сформировать предпросмотр"))
 
     def save_and_report(self):
+        accepted_project_dir = self.__dict__.get("_stage1_project_dir")
+        if accepted_project_dir is None:
+            return self._save_and_report_locked()
+        try:
+            with stage1_project_guard(Path(accepted_project_dir)):
+                return self._save_and_report_locked()
+        except (OSError, ValueError) as exc:
+            messagebox.showwarning(
+                "Выпуск ППРк заблокирован",
+                _public_error(self, exc, "сформировать ППРк"),
+            )
+
+    def _save_and_report_locked(self):
         try:
             if not self.scenarios:
                 self.run_calculation()

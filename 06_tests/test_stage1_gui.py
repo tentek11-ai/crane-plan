@@ -10,6 +10,8 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from crane_plan.app import CranePlanApp, _stage1_acknowledgement_input_error
 from crane_plan.calculation_models import SearchProgress
 from crane_plan.models import LogisticsZone, LogisticsZoneKind, Load, ProjectInput, SiteInput, WorkPoint
@@ -1157,6 +1159,48 @@ def test_saving_accepted_draft_copies_protected_calculation_package(tmp_path):
 
     copied = app._current_project_folder / "calculation" / "accepted-package.json"
     assert copied.read_text(encoding="utf-8") == "protected package"
+
+
+def test_saving_draft_updates_release_provenance_baseline(tmp_path):
+    from crane_plan.pprk_models import PPRKReleaseConfig
+
+    app = app_shell()
+    app.project_root = tmp_path
+    app._current_project_folder = tmp_path / "draft"
+    app.release_config = PPRKReleaseConfig(
+        lifting_equipment_type="Generated A",
+        auto_lifting_equipment_type="Generated A",
+    )
+    app.release_vars = {}
+    edited = PPRKReleaseConfig(
+        lifting_equipment_type="Manual B",
+        auto_lifting_equipment_type="",
+    )
+    app._editor_config = lambda: edited
+    app._project = lambda **_kwargs: project()
+
+    with patch("crane_plan.app.messagebox.showinfo"):
+        app.save_project_draft()
+
+    assert app.release_config == edited
+
+
+def test_release_rejects_variant_replaced_by_another_window(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    current = project()
+    app.workflow_stage = WorkflowStage.PPRK
+    app.accepted_stage1_sha256 = "e" * 64
+    app._stage1_project_dir = tmp_path
+    app._accepted_stage1_variant_id = "variant-a"
+    app._project = lambda **_kwargs: current
+    app._stage1_catalog = lambda: SimpleNamespace()
+    resolved = SimpleNamespace(variant_id="variant-b")
+
+    with patch("crane_plan.app.resolve_accepted_release_inputs", return_value=resolved):
+        with pytest.raises(ValueError, match="другом окне"):
+            app._current_release_inputs()
 
 
 def test_restore_populates_visible_and_hidden_nondefault_settings(tmp_path):

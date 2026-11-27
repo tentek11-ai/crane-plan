@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
 import hashlib
 import inspect
+import json
+import os
 from pathlib import Path
 import shutil
 from threading import Lock, RLock
+import time
 from types import MappingProxyType
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -61,6 +65,52 @@ def _project_accept_lock(project_dir: Path) -> RLock:
     key = Path(project_dir).resolve(strict=False)
     with _PROJECT_ACCEPT_LOCKS_GUARD:
         return _PROJECT_ACCEPT_LOCKS.setdefault(key, RLock())
+
+
+@contextmanager
+def _project_accept_guard(project_dir: Path):
+    """Serialize one project's accepted state across threads and processes."""
+    project_dir = Path(project_dir)
+    project_dir.mkdir(parents=True, exist_ok=True)
+    with _project_accept_lock(project_dir):
+        lock_path = project_dir / ".stage1-accept.lock"
+        handle = lock_path.open("a+b")
+        try:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+            handle.seek(0)
+            if os.name == "nt":
+                import msvcrt
+
+                deadline = time.monotonic() + 60.0
+                while True:
+                    try:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise OSError(
+                                "Проект занят другим экземпляром КранПлан. "
+                                "Закройте его или повторите сохранение позже."
+                            )
+                        time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
 
 
 @dataclass(frozen=True)
@@ -392,14 +442,42 @@ def _recover_interrupted_stage1_publish(project_dir: Path) -> None:
     project_dir = Path(project_dir)
     errors: list[str] = []
     for backup_root in sorted(project_dir.glob(".stage1-backup-*")):
+        manifest_path = backup_root / "transaction.json"
+        manifest = None
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, TypeError, ValueError):
+                manifest = None
+        if manifest and manifest.get("phase") == "committed":
+            shutil.rmtree(backup_root)
+            continue
         backup_calculation = backup_root / "calculation"
         backup_project_json = backup_root / "project.json"
         destination = project_dir / "calculation"
         destination_project_json = project_dir / "project.json"
-        for backup, live in (
-            (backup_calculation, destination),
-            (backup_project_json, destination_project_json),
-        ):
+        entries = (
+            (backup_calculation, destination, "had_calculation", True),
+            (
+                backup_project_json,
+                destination_project_json,
+                "had_project",
+                bool(manifest is None or manifest.get("publishes_project", True)),
+            ),
+        )
+        for backup, live, had_key, managed in entries:
+            if not managed:
+                continue
+            had_previous = manifest.get(had_key) if manifest is not None else None
+            if had_previous is False:
+                try:
+                    if live.is_dir():
+                        shutil.rmtree(live)
+                    elif live.exists():
+                        live.unlink()
+                except OSError as exc:
+                    errors.append(f"{live}: {exc}")
+                continue
             if not backup.exists():
                 continue
             try:
@@ -410,6 +488,7 @@ def _recover_interrupted_stage1_publish(project_dir: Path) -> None:
                 backup.replace(live)
             except OSError as exc:
                 errors.append(f"{backup}: {exc}")
+        manifest_path.unlink(missing_ok=True)
         if backup_root.exists() and not any(backup_root.iterdir()):
             backup_root.rmdir()
     if errors:
@@ -418,7 +497,20 @@ def _recover_interrupted_stage1_publish(project_dir: Path) -> None:
         )
 
 
-def _publish_calculation_tree(staged_project: Path, project_dir: Path):
+def recover_interrupted_stage1_publish(project_dir: Path) -> None:
+    """Recover an interrupted accepted-state transaction before project load."""
+    with _project_accept_guard(project_dir):
+        _recover_interrupted_stage1_publish(project_dir)
+
+
+@contextmanager
+def stage1_project_guard(project_dir: Path):
+    """Hold the cross-process guard while reading and publishing accepted state."""
+    with _project_accept_guard(project_dir):
+        yield
+
+
+def _publish_calculation_tree(staged_project: Path, project_dir: Path, *, _guarded: bool = False):
     """Publish the protected package and optional project.json as one rollback unit."""
     staged = staged_project / "calculation"
     destination = project_dir / "calculation"
@@ -428,9 +520,19 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path):
     backup_root = project_dir / f".stage1-backup-{uuid4().hex}"
     backup_calculation = backup_root / "calculation"
     backup_project_json = backup_root / "project.json"
-    with _project_accept_lock(project_dir):
+    guard = nullcontext() if _guarded else _project_accept_guard(project_dir)
+    with guard:
         _recover_interrupted_stage1_publish(project_dir)
         backup_root.mkdir(parents=False, exist_ok=False)
+        manifest_path = backup_root / "transaction.json"
+        manifest = {
+            "schema": 1,
+            "phase": "prepared",
+            "had_calculation": destination.exists(),
+            "had_project": destination_project_json.exists(),
+            "publishes_project": publishes_project,
+        }
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
         calculation_backed_up = False
         project_backed_up = False
         calculation_published = False
@@ -441,14 +543,18 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path):
                 destination.replace(backup_calculation)
                 calculation_backed_up = True
             if publishes_project and destination_project_json.exists():
-                destination_project_json.replace(backup_project_json)
+                shutil.copy2(destination_project_json, backup_project_json)
                 project_backed_up = True
+            manifest["phase"] = "backed_up"
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
             staged.replace(destination)
             calculation_published = True
             if publishes_project:
                 staged_project_json.replace(destination_project_json)
                 project_published = True
             result = load_project_calculation_package(project_dir)
+            manifest["phase"] = "committed"
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
             completed = True
         except Exception as original:
             rollback_errors: list[str] = []
@@ -470,6 +576,7 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path):
                     f"Сбой принятия варианта; резервная копия сохранена в {backup_root}: "
                     + "; ".join(rollback_errors)
                 ) from original
+            manifest_path.unlink(missing_ok=True)
             raise
         else:
             return result
@@ -606,7 +713,7 @@ def accept_stage1_variant(
     transaction = project_dir / f".stage1-{uuid4().hex}"
     staged_project = transaction / "project"
     staged_accepted_project = deepcopy(accepted_project)
-    with _project_accept_lock(project_dir):
+    with _project_accept_guard(project_dir):
         try:
             _recover_interrupted_stage1_publish(project_dir)
             transaction.mkdir(parents=False, exist_ok=False)
@@ -646,7 +753,7 @@ def accept_stage1_variant(
                     stage_project(staged_project, package)
                 else:
                     stage_project(staged_project, package, staged_accepted_project)
-            published = _publish_calculation_tree(staged_project, project_dir)
+            published = _publish_calculation_tree(staged_project, project_dir, _guarded=True)
             accepted_project.site = deepcopy(staged_accepted_project.site)
             try:
                 _publish_report(staged_report, report_path)

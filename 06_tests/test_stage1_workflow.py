@@ -3,6 +3,9 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
+import subprocess
+import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -828,7 +831,7 @@ def test_project_and_package_publish_as_one_transaction(monkeypatch, tmp_path):
     real_replace = Path.replace
 
     def reject_locked_project(source, target):
-        if source == tmp_path / "project.json":
+        if source.name == "project.json" and source.parent.name == "project":
             raise PermissionError("project.json locked")
         return real_replace(source, target)
 
@@ -892,6 +895,86 @@ def test_interrupted_publish_backup_is_recovered(monkeypatch, tmp_path):
     assert (tmp_path / "calculation" / "accepted-package.json").read_text(encoding="utf-8") == "old"
     assert (tmp_path / "project.json").read_text(encoding="utf-8") == "old-project"
     assert not backup.exists()
+
+
+def test_recovery_uses_manifest_for_first_acceptance(tmp_path):
+    import json
+    import crane_plan.stage1_workflow as workflow
+
+    backup = tmp_path / ".stage1-backup-first"
+    backup.mkdir()
+    (backup / "project.json").write_text("old-project", encoding="utf-8")
+    (backup / "transaction.json").write_text(json.dumps({
+        "schema": 1,
+        "phase": "backed_up",
+        "had_calculation": False,
+        "had_project": True,
+        "publishes_project": True,
+    }), encoding="utf-8")
+    (tmp_path / "calculation").mkdir()
+    (tmp_path / "calculation" / "accepted-package.json").write_text("new", encoding="utf-8")
+    (tmp_path / "project.json").write_text("new-project", encoding="utf-8")
+
+    workflow.recover_interrupted_stage1_publish(tmp_path)
+
+    assert not (tmp_path / "calculation").exists()
+    assert (tmp_path / "project.json").read_text(encoding="utf-8") == "old-project"
+    assert not backup.exists()
+
+
+def test_recovery_keeps_completed_commit_and_removes_backup(tmp_path):
+    import json
+    import crane_plan.stage1_workflow as workflow
+
+    backup = tmp_path / ".stage1-backup-committed"
+    (backup / "calculation").mkdir(parents=True)
+    (backup / "calculation" / "accepted-package.json").write_text("old", encoding="utf-8")
+    (backup / "project.json").write_text("old-project", encoding="utf-8")
+    (backup / "transaction.json").write_text(json.dumps({
+        "schema": 1,
+        "phase": "committed",
+        "had_calculation": True,
+        "had_project": True,
+        "publishes_project": True,
+    }), encoding="utf-8")
+    (tmp_path / "calculation").mkdir()
+    (tmp_path / "calculation" / "accepted-package.json").write_text("new", encoding="utf-8")
+    (tmp_path / "project.json").write_text("new-project", encoding="utf-8")
+
+    workflow.recover_interrupted_stage1_publish(tmp_path)
+
+    assert (tmp_path / "calculation" / "accepted-package.json").read_text(encoding="utf-8") == "new"
+    assert (tmp_path / "project.json").read_text(encoding="utf-8") == "new-project"
+    assert not backup.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows portable file lock")
+def test_project_accept_guard_serializes_independent_processes(tmp_path):
+    import crane_plan.stage1_workflow as workflow
+
+    marker = tmp_path / "child-acquired"
+    script = (
+        "from pathlib import Path\n"
+        "import sys\n"
+        "from crane_plan.stage1_workflow import _project_accept_guard\n"
+        "print('ready', flush=True)\n"
+        "with _project_accept_guard(Path(sys.argv[1])):\n"
+        "    Path(sys.argv[2]).write_text('yes', encoding='utf-8')\n"
+    )
+    with workflow._project_accept_guard(tmp_path):
+        child = subprocess.Popen(
+            [sys.executable, "-c", script, str(tmp_path), str(marker)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert child.stdout is not None
+        assert child.stdout.readline().strip() == "ready"
+        time.sleep(0.25)
+        assert not marker.exists()
+    stdout, stderr = child.communicate(timeout=10)
+    assert child.returncode == 0, stdout + stderr
+    assert marker.read_text(encoding="utf-8") == "yes"
 
 
 def test_two_crane_acceptance_requires_joint_work_sheet(monkeypatch, tmp_path):
