@@ -21,6 +21,62 @@ from crane_plan.pprk_models import PPRKReleaseConfig, ApprovalSlot, ExternalDocu
 from test_pprk_context import _fixture
 
 
+def test_prefill_preliminary_release_maps_project_identity_and_selected_cranes():
+    project, _scenario, _verification = _fixture()
+    project.name = "Реконструкция корпуса"
+    project.author = "Иванов Иван Иванович"
+    project.organization = 'ООО "Кранстрой"'
+    project.project_code = "РК-2026-ППРк"
+    project.city = "Москва"
+    project.year = 2026
+    project.pprk_release = PPRKReleaseConfig(object_address="")
+
+    result = app.prefill_preliminary_release(
+        project,
+        ("LIEBHERR-130-ECB", "LIEBHERR-130-ECB", "LIEBHERR-125-ECB", ""),
+    )
+
+    assert result.title == "Реконструкция корпуса"
+    assert result.developer_name == "Иванов Иван Иванович"
+    assert result.developer_organization == 'ООО "Кранстрой"'
+    assert result.project_code == "РК-2026-ППРк"
+    assert result.issue_city == "Москва"
+    assert result.issue_year == 2026
+    assert result.lifting_equipment_type == "LIEBHERR-130-ECB, LIEBHERR-125-ECB"
+    assert result.object_address == ""
+
+
+def test_prefill_preliminary_release_preserves_manual_values():
+    project, _scenario, _verification = _fixture()
+    project.name = "Название из карточки"
+    project.author = "Автор из карточки"
+    project.organization = "Организация из карточки"
+    project.project_code = "КОД-КАРТОЧКИ"
+    project.city = "Город из карточки"
+    project.year = 2026
+    project.pprk_release = PPRKReleaseConfig(
+        title="Ручное название",
+        object_address="Ручной адрес",
+        lifting_equipment_type="Ручной тип крана",
+        developer_organization="Ручная организация",
+        project_code="РУЧНОЙ-КОД",
+        developer_name="Ручной автор",
+        issue_city="Ручной город",
+        issue_year=2030,
+    )
+
+    result = app.prefill_preliminary_release(project, ("Другая модель",))
+
+    assert result.title == "Ручное название"
+    assert result.object_address == "Ручной адрес"
+    assert result.lifting_equipment_type == "Ручной тип крана"
+    assert result.developer_organization == "Ручная организация"
+    assert result.project_code == "РУЧНОЙ-КОД"
+    assert result.developer_name == "Ручной автор"
+    assert result.issue_city == "Ручной город"
+    assert result.issue_year == 2030
+
+
 def test_release_fingerprint_ignores_runtime_but_not_engineering_checks():
     project, scenario, verification = _fixture()
     verification.protocol.duration_seconds = 0.25

@@ -51,6 +51,35 @@ RELEASE_FIELDS = {
 }
 
 
+def prefill_preliminary_release(
+    project: ProjectInput,
+    crane_models: tuple[str, ...],
+) -> PPRKReleaseConfig:
+    """Fill blank release identity fields from known project and crane data."""
+    current = project.pprk_release
+    unique_models = tuple(dict.fromkeys(model.strip() for model in crane_models if model.strip()))
+
+    def blank_only(existing: str, fallback: object) -> str:
+        return existing if existing.strip() else str(fallback).strip()
+
+    return replace(
+        current,
+        title=blank_only(current.title, project.name),
+        lifting_equipment_type=blank_only(
+            current.lifting_equipment_type,
+            ", ".join(unique_models),
+        ),
+        developer_organization=blank_only(
+            current.developer_organization,
+            project.organization,
+        ),
+        project_code=blank_only(current.project_code, project.project_code),
+        developer_name=blank_only(current.developer_name, project.author),
+        issue_city=blank_only(current.issue_city, project.city),
+        issue_year=current.issue_year if current.issue_year is not None else project.year,
+    )
+
+
 def approval_rows(slots, action=None, index=None):
     rows = list(slots[:8])
     rows.extend(ApprovalSlot() for _ in range(8 - len(rows)))
