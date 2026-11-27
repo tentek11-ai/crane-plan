@@ -455,8 +455,16 @@ def _validate_ranked_variants(ranked_variants) -> None:
             for field_name in ("allowed_sector_start_deg", "allowed_sector_end_deg", "tower_exclusion_start_deg", "tower_exclusion_end_deg"):
                 value = placement.get(field_name)
                 _require_optional_number(value, f"ranked_variants[{index}].candidate.placements[{placement_index}].{field_name}", minimum=0.0)
-                if value is not None and value > 360.0:
-                    raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}].{field_name} exceeds 360")
+                maximum = 720.0 if field_name.endswith("end_deg") else 360.0
+                if value is not None and value > maximum:
+                    raise ValueError(f"ranked_variants[{index}].candidate.placements[{placement_index}].{field_name} exceeds {maximum:g}")
+            for prefix in ("allowed_sector", "tower_exclusion"):
+                start = placement.get(f"{prefix}_start_deg")
+                end = placement.get(f"{prefix}_end_deg")
+                if start is not None and end is not None and end >= start and end - start > 360.0:
+                    raise ValueError(
+                        f"ranked_variants[{index}].candidate.placements[{placement_index}].{prefix} exceeds one full turn"
+                    )
             levels = placement["tie_in_levels_m"]
             sections = placement["tie_in_stage_sections"]
             if len(levels) != len(sections):
