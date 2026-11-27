@@ -114,6 +114,35 @@ class CatalogTests(unittest.TestCase):
 
 
 class OptimizerTests(unittest.TestCase):
+    def test_candidate_point_generator_is_not_eagerly_drained_after_cancellation(self):
+        project = ProjectInput(
+            "Стандартная площадь", "Москва", 2026, "", "", 0, 10,
+            SiteInput(
+                [(-15, -15), (15, -15), (15, 15), (-15, 15)],
+                [(-5, -5), (5, -5), (5, 5), (-5, 5)],
+                min_crane_to_building_m=1,
+                max_crane_to_building_m=10,
+            ),
+            [],
+            [],
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+        )
+        crane = CraneConfiguration(
+            "test", "130 EC-B 6", 1, 60, 6000, 44.4,
+            ((0, 6000), (60, 1800)), "test",
+        )
+        consumed = []
+
+        def points():
+            for index in range(100):
+                consumed.append(index)
+                yield (float(index), 0.0)
+
+        result = optimize(project, [crane], candidate_points=points(), checkpoint=lambda: True)
+
+        self.assertEqual(result, [])
+        self.assertLessEqual(len(consumed), 1)
+
     def test_standard_area_reports_capacity_when_legal_bases_exist_but_chart_is_insufficient(self):
         project = ProjectInput(
             "Стандартная площадь", "Москва", 2026, "", "", 0, 10,

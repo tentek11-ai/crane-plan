@@ -491,34 +491,6 @@ def _contour_coverage(point: Point, config: CraneConfiguration, contour: list[Po
     return covered
 
 
-def _standard_capacity_witness(
-    project: ProjectInput,
-    configs: list[CraneConfiguration],
-    contour: list[Point],
-    step_m: float,
-    candidate_points,
-    passport_dimensions,
-) -> Point | None:
-    """Return an uncovered contour point only when at least one legal crane base exists."""
-    points = candidate_grid(project.site.boundary, step_m) if candidate_points is None else candidate_points
-    dimensions = passport_dimensions or {}
-    legal_base_exists = False
-    covered_by_any: set[int] = set()
-    for point in points:
-        for config in configs:
-            tower_width, _ = dimensions.get(
-                config.id, (TOWER_PROTECTION_RADIUS_M * 2.0, JIB_STRUCTURAL_HEIGHT_M)
-            )
-            if not _valid_base(point, project, tower_width / 2.0):
-                continue
-            legal_base_exists = True
-            covered_by_any.update(_contour_coverage(point, config, contour, project))
-    if not legal_base_exists:
-        return None
-    uncovered = sorted(set(range(len(contour))) - covered_by_any)
-    return contour[uncovered[0]] if uncovered else None
-
-
 def _mounted_jib_length(required_radius_m: float, maximum_jib_m: float) -> float | None:
     """Pick the shortest erectable jib, normally in 5 m increments."""
     if required_radius_m < 0 or maximum_jib_m <= 0 or required_radius_m > maximum_jib_m + 1e-6:
@@ -561,7 +533,8 @@ def _with_tie_in_plan(placement: Placement, config: CraneConfiguration, project:
 
 
 def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguration], step_m: float,
-                          candidate_points=None, passport_dimensions=None, checkpoint=None, on_evaluated=None) -> list[tuple[Placement, list[str], set[int], set[int]]]:
+                          candidate_points=None, passport_dimensions=None, checkpoint=None, on_evaluated=None,
+                          diagnostic_coverage=None) -> list[tuple[Placement, list[str], set[int], set[int]]]:
     result: list[tuple[Placement, list[str], set[int], set[int]]] = []
     contour = _sample_building_contour(project.site.building)
     points = candidate_grid(project.site.boundary, step_m) if candidate_points is None else candidate_points
@@ -577,6 +550,8 @@ def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguratio
             )
             if not _valid_base(point, project, tower_width / 2.0):
                 continue
+            if diagnostic_coverage is not None:
+                diagnostic_coverage["legal_base_exists"] = True
             covered, max_radius, max_height, warnings = _coverage(point, config, project, jib_height)
             if (
                 project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
@@ -591,6 +566,8 @@ def _candidate_placements(project: ProjectInput, configs: list[CraneConfiguratio
             logistics_covered, logistics_warnings = _logistics_coverage(point, config, project)
             warnings += logistics_warnings
             contour_covered = _contour_coverage(point, config, contour, project)
+            if diagnostic_coverage is not None:
+                diagnostic_coverage["contour_covered"].update(contour_covered)
             if covered or contour_covered or logistics_covered:
                 if contour_covered:
                     max_radius = max(max_radius, max(distance(point, contour[index]) for index in contour_covered))
@@ -1003,8 +980,6 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         return [ScenarioResult("BLOCKED",[],geometry_issues,[])]
     if not polygon_inside_polygon(project.site.building,project.site.boundary):
         return [ScenarioResult("BLOCKED",[],["Контур здания должен полностью находиться внутри границы площадки"],[])]
-    if candidate_points is not None and not isinstance(candidate_points, (list, tuple)):
-        candidate_points = tuple(candidate_points)
     standard_mode = (
         project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
         and project.standard_area_case.enabled
@@ -1033,8 +1008,11 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
     ec_b_configs=[config for config in configs if "EC-B" in config.model]
     if ec_b_configs:
         configs=ec_b_configs
-    candidates = _candidate_placements(project, configs, step_m, candidate_points, passport_dimensions, is_stopped,
-                                       lambda: notify("placement"))
+    diagnostic_coverage = {"legal_base_exists": False, "contour_covered": set()}
+    candidates = _candidate_placements(
+        project, configs, step_m, candidate_points, passport_dimensions, is_stopped,
+        lambda: notify("placement"), diagnostic_coverage,
+    )
     candidate_models={placement.crane_id for placement,_,_,_ in candidates}
     all_points = set(range(len(project.work_points)))
     contour = _sample_building_contour(project.site.building)
@@ -1290,11 +1268,10 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             return []
         if coverage_reasons:
             return [ScenarioResult("BLOCKED", [], list(dict.fromkeys(coverage_reasons)), [])]
-        if standard_mode:
-            witness = _standard_capacity_witness(
-                project, configs, contour, step_m, candidate_points, passport_dimensions,
-            )
-            if witness is not None:
+        if standard_mode and diagnostic_coverage["legal_base_exists"]:
+            uncovered = sorted(all_contour - diagnostic_coverage["contour_covered"])
+            if uncovered:
+                witness = contour[uncovered[0]]
                 return [ScenarioResult(
                     "BLOCKED",
                     [],
