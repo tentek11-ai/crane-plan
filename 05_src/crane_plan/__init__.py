@@ -1,6 +1,6 @@
 """Расчётное ядро Crane Plan."""
 
-__version__ = "3.4.2"
+__version__ = "3.4.3"
 
 from .normative import (
     NormativeInputError,
