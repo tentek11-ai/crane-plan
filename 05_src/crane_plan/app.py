@@ -83,6 +83,7 @@ from .pprk_merge import verify_external_revision
 from .pprk_templates import load_template_catalog
 from .pprk_release_workflow import (
     RELEASE_FIELDS, approval_rows, bind_approved_revision, edit_release_fields, issue_action,
+    prefill_preliminary_release,
     prepare_accepted_release, prepare_publishable_release, prepare_release, publish_release,
     release_fingerprint, release_revision_fingerprint, require_selected_protocol, source_digest,
 )
@@ -2118,7 +2119,7 @@ class CranePlanApp(tk.Tk):
         self.release_variant_combo.bind("<<ComboboxSelected>>", self._on_release_variant_selected)
         ttk.Button(
             release_bar,
-            text="Принять выбранный вариант",
+            text="Выбрать вариант и сформировать ППРк",
             command=self._accept_selected_stage1_variant,
         ).pack(side="left", padx=4)
         self.stage1_cards_frame = ttk.Frame(frame)
@@ -4210,7 +4211,7 @@ class CranePlanApp(tk.Tk):
                 ).pack(anchor="w", padx=6, pady=(0, 3))
                 ttk.Button(
                     panel,
-                    text="Принять вариант и перейти к ППРк",
+                    text="Выбрать вариант и сформировать ППРк",
                     command=lambda identity=card["variant_id"]: self._accept_stage1_variant(identity),
                 ).pack(anchor="w", padx=6, pady=(0, 6))
         for card in cards:
@@ -4388,6 +4389,10 @@ class CranePlanApp(tk.Tk):
         report_path, project_dir = self._stage1_accept_paths(variant_id)
         try:
             current_project = self._project(require_geometry=False)
+            if "release_vars" in self.__dict__:
+                current_project.pprk_release = self._editor_config()
+            elif "release_config" in self.__dict__:
+                current_project.pprk_release = self.release_config
             current_settings = self._stage1_settings()
             package = accept_stage1_variant(
                 self._stage1_run, variant_id, report_path, project_dir,
@@ -4415,13 +4420,28 @@ class CranePlanApp(tk.Tk):
         self.scenarios = [scenario]
         self.scenario_verifications = [verification]
         self.selected_release_index = 0
+        selected = next(
+            item for item in self._stage1_run.variants
+            if item.candidate_id == variant_id
+        )
+        crane_models = tuple(
+            placement.model for placement in selected.candidate.placements
+        )
+        current_project.pprk_release = prefill_preliminary_release(
+            current_project,
+            crane_models,
+        )
+        if "release_vars" in self.__dict__:
+            self._load_release_config(current_project.pprk_release)
+        else:
+            self.release_config = current_project.pprk_release
         self._persist_accepted_stage1_project(project_dir)
         if "release_variant_combo" in self.__dict__:
             self._refresh_release_variant_choices()
         self._refresh_stage2_gate()
-        self.status.set("Вариант этапа 1 принят. Этап 2 разблокирован.")
-        if "tk" in self.__dict__:
-            self._open_stage1_report(report_path)
+        self.status.set("Вариант этапа 1 принят. Формируется предварительный ППРк.")
+        self._show_tab(5)
+        self.save_and_report()
 
     def _set_stage2_gate(self, gate) -> None:
         self.stage2_gate_var.set(f"{gate_status_label(gate.status)} — {gate.reason}")
@@ -5158,7 +5178,12 @@ class CranePlanApp(tk.Tk):
                     approved_by=project.approved_by,
                     approved_at=datetime.now(timezone.utc).astimezone().isoformat(),
                 )
-            folder = create_project_folder(self.project_root, project)
+            opened_folder = self.__dict__.get("_current_project_folder")
+            folder = (
+                Path(opened_folder)
+                if opened_folder is not None
+                else create_project_folder(self.project_root, project)
+            )
             self._current_project_folder = folder
             names = {ReleaseStatus.PRELIMINARY: "предварительный", ReleaseStatus.REVIEW: "на_проверку",
                      ReleaseStatus.COORDINATION: "на_согласование", ReleaseStatus.APPROVED: "утверждённый",

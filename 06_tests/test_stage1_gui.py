@@ -101,6 +101,12 @@ class BuildWidget:
     def add_command(self, **_options):
         return None
 
+    def winfo_children(self):
+        return list(self.children)
+
+    def destroy(self):
+        return None
+
 
 class BuildButton(BuildWidget):
     instances = []
@@ -338,6 +344,32 @@ def test_result_cards_are_bounded_and_show_score_components_and_page_count():
     assert rows[0]["variant_id"] == "v1"
 
 
+def test_variant_card_uses_explicit_select_and_build_pprk_label():
+    app = app_shell()
+    app.stage1_cards_frame = BuildWidget()
+    app._refresh_stability_availability = lambda: None
+    selected = []
+    app._accept_stage1_variant = selected.append
+    BuildButton.instances = []
+
+    with (
+        patch("crane_plan.app.ttk.LabelFrame", BuildWidget),
+        patch("crane_plan.app.ttk.Label", BuildWidget),
+        patch("crane_plan.app.ttk.Button", BuildButton),
+    ):
+        app._render_stage1_results(
+            run_result(variants=(variant("first"), variant("second", cranes=2))),
+        )
+
+    choose_buttons = [
+        widget for widget in BuildButton.instances
+        if widget.options.get("text") == "Выбрать вариант и сформировать ППРк"
+    ]
+    assert len(choose_buttons) == 2
+    choose_buttons[1].options["command"]()
+    assert selected == ["second"]
+
+
 def test_concise_dialog_is_at_most_five_lines_while_full_diagnostics_remain_in_panel():
     diagnostics = tuple(SimpleNamespace(code=f"E{n}", message=f"full reason {n}") for n in range(8))
     run = run_result(summary=tuple(f"summary {n}" for n in range(8)), diagnostics=diagnostics, reason="none")
@@ -425,6 +457,8 @@ def test_accept_uses_public_service_and_refreshes_gate(tmp_path):
     app._refresh_stage2_gate = lambda: setattr(app, "refreshed", True)
     app._render_stage1_results = lambda _run: None
     app._open_stage1_report = lambda _path: None
+    app._show_tab = lambda _index: None
+    app.save_and_report = lambda: None
     package = SimpleNamespace(
         canonical_sha256="a" * 64,
         envelope={"engineering_input_sha256": "e" * 64},
@@ -507,6 +541,8 @@ def test_accepted_variant_is_persisted_with_selected_scenario(tmp_path):
     app._stage1_run.catalog = SimpleNamespace()
     app._stage1_settings = lambda: "current-settings"
     app._refresh_stage2_gate = lambda: None
+    app._show_tab = lambda _index: None
+    app.save_and_report = lambda: None
     source = project()
 
     def current_project(**_kwargs):
@@ -535,6 +571,182 @@ def test_accepted_variant_is_persisted_with_selected_scenario(tmp_path):
     assert payload["scenarios"] == [{"status": "FEASIBLE"}]
     assert payload["scenario_verifications"] == [{"status": "VERIFIED"}]
     assert payload["selected_scenario_index"] == 0
+
+
+def test_selecting_second_card_accepts_only_second_variant_and_builds_release(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.workflow_stage = WorkflowStage.ARRANGEMENT
+    app.accepted_stage1_sha256 = ""
+    source = project()
+    source.name = "Объект из карточки"
+    source.author = "Автор из карточки"
+    source.organization = "Организация из карточки"
+    source.project_code = "ШИФР-1"
+    source.city = "Москва"
+    source.year = 2026
+    first, second = variant("first"), variant("second", cranes=2)
+    app._stage1_run = run_result(variants=(first, second))
+    app._stage1_run.current_project = source
+    app._stage1_run.warning_codes = {"first": (), "second": ()}
+    app._stage1_run.catalog = SimpleNamespace()
+    app._current_project_folder = tmp_path
+    app._project = lambda **_kwargs: source
+    app._stage1_settings = lambda: "settings"
+    app.release_vars = {}
+    app._editor_config = lambda: source.pprk_release
+    order = []
+    app._load_release_config = lambda config: (
+        order.append("prefill"), setattr(app, "loaded_release", config)
+    )[-1]
+    app._persist_accepted_stage1_project = lambda _folder: order.append("persist")
+    app._refresh_stage2_gate = lambda: order.append("gate")
+    app._show_tab = lambda index: order.append(f"tab:{index}")
+    app.save_and_report = lambda: order.append("publish")
+    package = SimpleNamespace(envelope={"engineering_input_sha256": "2" * 64})
+    scenario = SimpleNamespace(to_dict=lambda: {"variant": "second"})
+    verification = SimpleNamespace(to_dict=lambda: {"variant": "second"})
+
+    def accept(*args, **_kwargs):
+        order.append(f"accept:{args[1]}")
+        return package
+
+    with (
+        patch("crane_plan.app.accept_stage1_variant", side_effect=accept),
+        patch(
+            "crane_plan.app.accepted_stage1_release_inputs",
+            return_value=(scenario, verification),
+        ),
+    ):
+        app._accept_stage1_variant("second")
+
+    assert order == ["accept:second", "prefill", "persist", "gate", "tab:5", "publish"]
+    assert app.scenarios == [scenario]
+    assert app.accepted_stage1_sha256 == "2" * 64
+    assert app.loaded_release.title == "Объект из карточки"
+    assert app.loaded_release.lifting_equipment_type == "Crane 1, Crane 2"
+
+
+def test_cancelled_warning_acknowledgement_does_not_persist_or_publish(tmp_path):
+    app = app_shell()
+    selected = variant("selected")
+    app._stage1_run = run_result(variants=(selected,))
+    app._stage1_run.warning_codes = {"selected": ("WARN",)}
+    app._current_project_folder = tmp_path
+    events = []
+    app._request_stage1_warning_acknowledgement = lambda *_args: None
+    app._persist_accepted_stage1_project = lambda _folder: events.append("persist")
+    app.save_and_report = lambda: events.append("publish")
+
+    with patch("crane_plan.app.accept_stage1_variant") as accept:
+        app._accept_stage1_variant("selected")
+
+    accept.assert_not_called()
+    assert events == []
+    assert not (tmp_path / "project.json").exists()
+
+
+def test_publish_failure_keeps_accepted_project_recoverable(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.workflow_stage = WorkflowStage.ARRANGEMENT
+    app.accepted_stage1_sha256 = ""
+    selected = variant("selected")
+    app._stage1_run = run_result(variants=(selected,))
+    app._stage1_run.current_project = project()
+    app._stage1_run.warning_codes = {"selected": ()}
+    app._current_project_folder = tmp_path
+    app._stage1_settings = lambda: "settings"
+    source = project()
+
+    def current_project(**_kwargs):
+        restored = deepcopy(source)
+        restored.workflow_stage = app.workflow_stage
+        restored.accepted_stage1_sha256 = app.accepted_stage1_sha256
+        return restored
+
+    app._project = current_project
+    app._refresh_stage2_gate = lambda: None
+    app._show_tab = lambda _index: None
+    app.save_and_report = lambda: (_ for _ in ()).throw(OSError("PDF failed"))
+    scenario = SimpleNamespace(to_dict=lambda: {"variant": "selected"})
+    verification = SimpleNamespace(to_dict=lambda: {"variant": "selected"})
+
+    try:
+        with (
+            patch(
+                "crane_plan.app.accept_stage1_variant",
+                return_value=SimpleNamespace(
+                    envelope={"engineering_input_sha256": "e" * 64},
+                ),
+            ),
+            patch(
+                "crane_plan.app.accepted_stage1_release_inputs",
+                return_value=(scenario, verification),
+            ),
+        ):
+            app._accept_stage1_variant("selected")
+    except OSError as exc:
+        assert str(exc) == "PDF failed"
+    else:  # pragma: no cover - the test deliberately injects the failure
+        raise AssertionError("Ошибка формирования PDF не была воспроизведена")
+
+    payload = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
+    assert payload["workflow_stage"] == WorkflowStage.PPRK.value
+    assert payload["accepted_stage1_sha256"] == "e" * 64
+    assert payload["selected_scenario_index"] == 0
+
+
+def test_reaccepting_another_card_replaces_only_explicit_selection(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.workflow_stage = WorkflowStage.ARRANGEMENT
+    app.accepted_stage1_sha256 = ""
+    first, second = variant("first"), variant("second")
+    app._stage1_run = run_result(variants=(first, second))
+    app._stage1_run.current_project = project()
+    app._stage1_run.warning_codes = {"first": (), "second": ()}
+    app._current_project_folder = tmp_path
+    app._stage1_settings = lambda: "settings"
+    base = project()
+
+    def current_project(**_kwargs):
+        restored = deepcopy(base)
+        restored.workflow_stage = app.workflow_stage
+        restored.accepted_stage1_sha256 = app.accepted_stage1_sha256
+        return restored
+
+    app._project = current_project
+    app._refresh_stage2_gate = lambda: None
+    app._show_tab = lambda _index: None
+    app.save_and_report = lambda: None
+
+    def package(_run, variant_id, *_args, **_kwargs):
+        return SimpleNamespace(
+            envelope={"engineering_input_sha256": variant_id[0] * 64},
+        )
+
+    def release_inputs(_run, variant_id):
+        return (
+            SimpleNamespace(to_dict=lambda: {"variant": variant_id}),
+            SimpleNamespace(to_dict=lambda: {"variant": variant_id}),
+        )
+
+    with (
+        patch("crane_plan.app.accept_stage1_variant", side_effect=package),
+        patch("crane_plan.app.accepted_stage1_release_inputs", side_effect=release_inputs),
+    ):
+        app._accept_stage1_variant("first")
+        app._accept_stage1_variant("second")
+
+    payload = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
+    assert payload["scenarios"] == [{"variant": "second"}]
+    assert payload["scenario_verifications"] == [{"variant": "second"}]
+    assert payload["accepted_stage1_sha256"] == "s" * 64
+    assert app._accepted_stage1_variant_id == "second"
 
 
 def test_accept_without_live_stage1_run_starts_calculation_and_continues_after_finish():
@@ -619,6 +831,8 @@ def test_warning_acceptance_records_user_comment_and_exact_codes(tmp_path):
     app._project = lambda **_kwargs: project()
     app._stage1_settings = lambda: "current-settings"
     app._refresh_stage2_gate = lambda: None
+    app._show_tab = lambda _index: None
+    app.save_and_report = lambda: None
     with (
         patch.object(
             app,
