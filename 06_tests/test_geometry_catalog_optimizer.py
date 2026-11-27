@@ -114,6 +114,94 @@ class CatalogTests(unittest.TestCase):
 
 
 class OptimizerTests(unittest.TestCase):
+    def test_standard_area_reports_capacity_when_legal_bases_exist_but_chart_is_insufficient(self):
+        project = ProjectInput(
+            "Стандартная площадь", "Москва", 2026, "", "", 0, 10,
+            SiteInput(
+                [(-15, -15), (15, -15), (15, 15), (-15, 15)],
+                [(-5, -5), (5, -5), (5, 5), (-5, 5)],
+                min_crane_to_building_m=1,
+                max_crane_to_building_m=10,
+            ),
+            [],
+            [],
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+        )
+        crane = CraneConfiguration(
+            "test", "130 EC-B 6", 1, 60, 1000, 44.4,
+            ((0, 1000), (60, 1000)), "test",
+        )
+
+        result = optimize(project, [crane], step_m=2)[0]
+
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertTrue(any("грузовой характеристике" in reason for reason in result.reasons))
+
+    def test_standard_area_empty_legacy_capacity_curve_is_a_safe_blocked_result(self):
+        project = ProjectInput(
+            "Стандартная площадь", "Москва", 2026, "", "", 0, 10,
+            SiteInput(
+                [(-15, -15), (15, -15), (15, 15), (-15, 15)],
+                [(-5, -5), (5, -5), (5, 5), (-5, 5)],
+                min_crane_to_building_m=1,
+                max_crane_to_building_m=10,
+            ),
+            [],
+            [],
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+        )
+        crane = CraneConfiguration(
+            "legacy", "130 EC-B legacy", 1, 60, 6000, 44.4,
+            (), "legacy",
+        )
+
+        result = optimize(project, [crane], step_m=2)[0]
+
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertTrue(any("грузовой характеристике" in reason for reason in result.reasons))
+
+    def test_standard_area_empty_catalog_keeps_explicit_catalog_diagnostic(self):
+        project = ProjectInput(
+            "Стандартная площадь", "Москва", 2026, "", "", 0, 10,
+            SiteInput(
+                [(-15, -15), (15, -15), (15, 15), (-15, 15)],
+                [(-5, -5), (5, -5), (5, 5), (-5, 5)],
+                min_crane_to_building_m=1,
+                max_crane_to_building_m=10,
+            ),
+            [],
+            [],
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+        )
+
+        result = optimize(project, [], step_m=2)[0]
+
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertTrue(any("каталог кранов пуст" in reason for reason in result.reasons))
+
+    def test_standard_area_no_legal_base_keeps_installation_diagnostic(self):
+        project = ProjectInput(
+            "Стандартная площадь", "Москва", 2026, "", "", 0, 10,
+            SiteInput(
+                [(-15, -15), (15, -15), (15, 15), (-15, 15)],
+                [(-5, -5), (5, -5), (5, 5), (-5, 5)],
+                min_crane_to_building_m=100,
+                max_crane_to_building_m=120,
+            ),
+            [],
+            [],
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+        )
+        crane = CraneConfiguration(
+            "test", "130 EC-B 6", 1, 60, 6000, 44.4,
+            ((0, 6000), (60, 1800)), "test",
+        )
+
+        result = optimize(project, [crane], step_m=2)[0]
+
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertTrue(any("ни одной допустимой точки установки" in reason for reason in result.reasons))
+
     def test_standard_area_keeps_spatially_separated_pair_for_rcp01_geometry(self):
         project = ProjectInput(
             name="RCP-01",

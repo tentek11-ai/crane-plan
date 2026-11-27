@@ -16,6 +16,12 @@ import crane_plan.stage1_search as search_module
 import crane_plan.optimizer as optimizer_module
 
 
+def test_capacity_diagnostic_classifies_russian_load_chart_message():
+    assert search_module._diagnostic_code(
+        "Контур здания не покрыт по грузовой характеристике для 1800 кг"
+    ) == "SEARCH_CAPACITY"
+
+
 def test_evidence_only_review_is_technically_feasible():
     check = SimpleNamespace(code="SOURCE_EVIDENCE", passed=True, review_required=True)
     verification = SimpleNamespace(

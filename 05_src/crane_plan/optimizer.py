@@ -491,6 +491,34 @@ def _contour_coverage(point: Point, config: CraneConfiguration, contour: list[Po
     return covered
 
 
+def _standard_capacity_witness(
+    project: ProjectInput,
+    configs: list[CraneConfiguration],
+    contour: list[Point],
+    step_m: float,
+    candidate_points,
+    passport_dimensions,
+) -> Point | None:
+    """Return an uncovered contour point only when at least one legal crane base exists."""
+    points = candidate_grid(project.site.boundary, step_m) if candidate_points is None else candidate_points
+    dimensions = passport_dimensions or {}
+    legal_base_exists = False
+    covered_by_any: set[int] = set()
+    for point in points:
+        for config in configs:
+            tower_width, _ = dimensions.get(
+                config.id, (TOWER_PROTECTION_RADIUS_M * 2.0, JIB_STRUCTURAL_HEIGHT_M)
+            )
+            if not _valid_base(point, project, tower_width / 2.0):
+                continue
+            legal_base_exists = True
+            covered_by_any.update(_contour_coverage(point, config, contour, project))
+    if not legal_base_exists:
+        return None
+    uncovered = sorted(set(range(len(contour))) - covered_by_any)
+    return contour[uncovered[0]] if uncovered else None
+
+
 def _mounted_jib_length(required_radius_m: float, maximum_jib_m: float) -> float | None:
     """Pick the shortest erectable jib, normally in 5 m increments."""
     if required_radius_m < 0 or maximum_jib_m <= 0 or required_radius_m > maximum_jib_m + 1e-6:
@@ -975,6 +1003,8 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         return [ScenarioResult("BLOCKED",[],geometry_issues,[])]
     if not polygon_inside_polygon(project.site.building,project.site.boundary):
         return [ScenarioResult("BLOCKED",[],["Контур здания должен полностью находиться внутри границы площадки"],[])]
+    if candidate_points is not None and not isinstance(candidate_points, (list, tuple)):
+        candidate_points = tuple(candidate_points)
     standard_mode = (
         project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
         and project.standard_area_case.enabled
@@ -1261,10 +1291,10 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
         if coverage_reasons:
             return [ScenarioResult("BLOCKED", [], list(dict.fromkeys(coverage_reasons)), [])]
         if standard_mode:
-            covered_by_any = set().union(*(covered for _, _, covered, _ in candidates)) if candidates else set()
-            uncovered = sorted(all_contour - covered_by_any)
-            if uncovered:
-                witness = contour[uncovered[0]]
+            witness = _standard_capacity_witness(
+                project, configs, contour, step_m, candidate_points, passport_dimensions,
+            )
+            if witness is not None:
                 return [ScenarioResult(
                     "BLOCKED",
                     [],

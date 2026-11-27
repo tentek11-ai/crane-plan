@@ -45,6 +45,8 @@ def load_catalog(
 
 def allowed_capacity_kg(config: CraneConfiguration, radius_m: float) -> float:
     curve = config.capacity_curve
+    if not curve:
+        return 0.0
     if radius_m < 0 or radius_m > curve[-1][0]:
         return 0.0
     if radius_m <= curve[0][0]:

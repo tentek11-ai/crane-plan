@@ -40,7 +40,7 @@
 
 - [ ] **Step 1: Добавить падающий регрессионный тест RCP-01**
 
-Добавить `test_standard_area_keeps_spatially_separated_pair_for_rcp01_geometry` в `OptimizerTests`. Создать `ProjectInput` с фактическими `boundary`, `building`, высотной привязкой и параметрами пристёжек из сохранённого RCP-01, пустыми `loads/work_points`, режимом `STANDARD_AREA` и расстояниями 1–25 м. Использовать конфигурацию 130 EC-B 6 со стрелой 60 м, свободной высотой 44,4 м и паспортными габаритами `(1.8, 2.1)`. Вызвать `optimize(..., step_m=1, allowed_crane_counts=(2,), defer_logistics=True)` и проверить допустимый результат с двумя кранами и расстоянием между осями более 60 м.
+Добавить `test_standard_area_keeps_spatially_separated_pair_for_rcp01_geometry` в `OptimizerTests`. Создать `ProjectInput` с фактическими `boundary`, `building`, высотной привязкой и параметрами пристёжек из сохранённого RCP-01, пустыми `loads/work_points`, режимом `STANDARD_AREA` и расстояниями 1–25 м. Использовать конфигурацию 130 EC-B 6 со стрелой 60 м, свободной высотой 44,4 м и паспортными габаритами `(1.8, 2.1)`. Вызвать `optimize(..., step_m=1, allowed_crane_counts=(2,), defer_logistics=True)` и проверить допустимый результат с двумя кранами и расстоянием между осями более 40 м.
 
 - [ ] **Step 2: Проверить RED**
 

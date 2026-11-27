@@ -161,7 +161,7 @@ def _diagnostic_code(message: str) -> str:
     normalized = message.casefold()
     categories = (
         ("SEARCH_REACH", ("reach", "jib", "вылет", "стрел")),
-        ("SEARCH_CAPACITY", ("capacity", "грузопод", "масса", "weight")),
+        ("SEARCH_CAPACITY", ("capacity", "грузопод", "грузовой характерист", "масса", "weight")),
         ("SEARCH_HEIGHT", ("height", "высот")),
         ("SEARCH_ROUTE", ("route", "маршрут", "пронос")),
         ("SEARCH_GEOMETRY", ("geometry", "геометр", "boundary", "границ", "контур")),
