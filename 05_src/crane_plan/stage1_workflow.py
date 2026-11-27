@@ -449,7 +449,12 @@ def _discard_committed_backup(backup_root: Path) -> None:
     if not backup_root.exists():
         return
     cleanup = backup_root.with_name(f".stage1-cleanup-{uuid4().hex}")
-    backup_root.replace(cleanup)
+    try:
+        backup_root.replace(cleanup)
+    except OSError:
+        # The committed journal remains authoritative and recovery will retry
+        # cleanup on the next open.  Publication itself already succeeded.
+        return
     shutil.rmtree(cleanup, ignore_errors=True)
 
 

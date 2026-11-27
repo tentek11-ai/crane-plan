@@ -1009,6 +1009,33 @@ def test_failed_recovery_keeps_manifest_for_retry(monkeypatch, tmp_path):
     assert not backup.exists()
 
 
+def test_committed_cleanup_failure_is_deferred_without_failing_publish(monkeypatch, tmp_path):
+    import json
+    import crane_plan.stage1_workflow as workflow
+
+    backup = tmp_path / ".stage1-backup-committed-later"
+    backup.mkdir()
+    (backup / "transaction.json").write_text(json.dumps({
+        "schema": 1,
+        "phase": "committed",
+        "had_calculation": False,
+        "had_project": False,
+        "publishes_project": True,
+    }), encoding="utf-8")
+    real_replace = Path.replace
+
+    def block_backup_rename(source, target):
+        if source == backup:
+            raise PermissionError("antivirus scan")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", block_backup_rename)
+    workflow._discard_committed_backup(backup)
+
+    assert backup.is_dir()
+    assert (backup / "transaction.json").is_file()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows portable file lock")
 def test_project_accept_guard_serializes_independent_processes(tmp_path):
     import crane_plan.stage1_workflow as workflow
