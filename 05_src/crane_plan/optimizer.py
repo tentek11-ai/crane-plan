@@ -474,7 +474,21 @@ def _sample_building_contour(polygon: list[Point], spacing_m: float = 5.0) -> li
 
 
 def _contour_coverage(point: Point, config: CraneConfiguration, contour: list[Point], project: ProjectInput) -> set[int]:
-    return {index for index, target in enumerate(contour) if distance(point, target) <= config.jib_length_m + 1e-6}
+    standard_payload = (
+        project.standard_area_case.total_kg
+        if project.calculation_input_mode is CalculationInputMode.STANDARD_AREA
+        and project.standard_area_case.enabled
+        else None
+    )
+    covered = set()
+    for index, target in enumerate(contour):
+        radius = distance(point, target)
+        if radius > config.jib_length_m + 1e-6:
+            continue
+        if standard_payload is not None and allowed_capacity_kg(config, radius) + 1e-6 < standard_payload:
+            continue
+        covered.add(index)
+    return covered
 
 
 def _mounted_jib_length(required_radius_m: float, maximum_jib_m: float) -> float | None:
@@ -584,7 +598,7 @@ def _compress_candidates(candidates):
     return result
 
 
-def _pair_frontier(candidates, limit: int = 128):
+def _pair_frontier(candidates, limit: int = 1024):
     """Small deterministic spatially diverse frontier for quadratic pairing."""
     groups = {}
     for item in _compress_candidates(candidates):
@@ -1246,6 +1260,21 @@ def optimize(project: ProjectInput, configs: list[CraneConfiguration], max_varia
             return []
         if coverage_reasons:
             return [ScenarioResult("BLOCKED", [], list(dict.fromkeys(coverage_reasons)), [])]
+        if standard_mode:
+            covered_by_any = set().union(*(covered for _, _, covered, _ in candidates)) if candidates else set()
+            uncovered = sorted(all_contour - covered_by_any)
+            if uncovered:
+                witness = contour[uncovered[0]]
+                return [ScenarioResult(
+                    "BLOCKED",
+                    [],
+                    [
+                        "Контур здания не покрыт по грузовой характеристике "
+                        f"для {project.standard_area_case.total_kg:.0f} кг; контрольная точка "
+                        f"({witness[0]:.2f}; {witness[1]:.2f})."
+                    ],
+                    [],
+                )]
         if route_diagnostics:
             unique_failures = list({(item.code, item.message, item.zone_id): item for item in route_diagnostics}.values())
             return [ScenarioResult(

@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -14,11 +15,12 @@ from crane_plan.models import (  # noqa: E402
     CalculationInputMode,
     CraneConfiguration,
     Load,
+    Placement,
     ProjectInput,
     SiteInput,
     WorkPoint,
 )
-from crane_plan.optimizer import optimize  # noqa: E402
+from crane_plan.optimizer import _pair_frontier, optimize  # noqa: E402
 from crane_plan.user_cranes import add_user_crane  # noqa: E402
 
 
@@ -112,6 +114,114 @@ class CatalogTests(unittest.TestCase):
 
 
 class OptimizerTests(unittest.TestCase):
+    def test_standard_area_keeps_spatially_separated_pair_for_rcp01_geometry(self):
+        project = ProjectInput(
+            name="RCP-01",
+            city="Москва",
+            year=2025,
+            author="",
+            email="",
+            pit_bottom_m=0,
+            parapet_m=15,
+            site=SiteInput(
+                boundary=[
+                    (-154.96953963964307, -38.96740666922164),
+                    (-124.79377737864985, 63.03516998765687),
+                    (-86.5428111323204, 64.73521293193818),
+                    (-79.74263935519517, 84.71071752724356),
+                    (-18.11608262499773, 90.2358570961578),
+                    (-17.691071888927407, 58.7850626269536),
+                    (-11.315910847872471, 57.93504115481295),
+                    (-11.315910847872471, 45.184719072703125),
+                    (-3.6657175986066073, 38.809558031648216),
+                    (-4.940749806817569, -41.51747108564363),
+                    (-24.491243666052632, -41.51747108564363),
+                    (-24.491243666052632, -49.16766433490949),
+                    (-30.01638323496688, -50.017685807050164),
+                    (-27.04130808247459, -69.14316893021487),
+                ],
+                building=[
+                    (-41.916683844936045, -8.366633672158097),
+                    (-76.76756420270287, -8.791644408228416),
+                    (-77.19257493877319, -30.04218121174478),
+                    (-15.566018208575775, -30.04218121174478),
+                    (-16.841050416786736, 50.70985864161738),
+                    (-21.091157777490004, 53.25992305803934),
+                    (-21.51616851356034, 60.48510557123491),
+                    (-26.191286610333933, 61.33512704337556),
+                    (-27.891329554615247, 82.1606531108216),
+                    (-74.64251052235124, 82.1606531108216),
+                    (-75.91754273056222, 63.03516998765687),
+                    (-39.36661942851408, 63.46018072372719),
+                    (-38.0915872203031, 55.38497673839098),
+                    (-44.466748261358, 54.109944530179995),
+                ],
+                min_crane_to_building_m=1,
+                max_crane_to_building_m=25,
+            ),
+            loads=[],
+            work_points=[],
+            floors=5,
+            tie_ins_possible=True,
+            tie_length_m=12,
+            tie_angle_deg=60,
+            section_building_contour=[
+                (-6.144542183126752, 0.0),
+                (7.96481407437026, 0.4678128748500587),
+                (7.892842862854858, 11.869252299080367),
+                (0.30287884846061797, 14.871051579368261),
+                (-5.61375449820072, 11.539384246301486),
+            ],
+            calculation_input_mode=CalculationInputMode.STANDARD_AREA,
+        )
+        crane = load_catalog(ROOT / "02_processed_data/cranes/crane_configurations.json")[0]
+
+        result = optimize(
+            project,
+            [crane],
+            step_m=1,
+            allowed_crane_counts=(2,),
+            passport_dimensions={crane.id: (1.8, 2.1)},
+            defer_logistics=True,
+        )[0]
+
+        self.assertIn(result.status, {"PASS", "PASS_WITH_CONDITIONS"}, result.reasons)
+        self.assertEqual(len(result.placements), 2)
+        axis_distance = math.dist(
+            (result.placements[0].x, result.placements[0].y),
+            (result.placements[1].x, result.placements[1].y),
+        )
+        self.assertGreater(axis_distance, 40)
+
+    def test_pair_frontier_is_deterministic_and_bounded_at_1024(self):
+        candidates = [
+            (
+                Placement(
+                    crane_id="test",
+                    model="130 EC-B 6",
+                    x=float(index),
+                    y=float(index % 17),
+                    assigned_work_points=[],
+                    max_radius_m=float(index % 61),
+                    required_hook_height_m=20,
+                    jib_length_m=60,
+                ),
+                [],
+                {index},
+                set(),
+            )
+            for index in range(1100)
+        ]
+
+        first = _pair_frontier(candidates)
+        second = _pair_frontier(candidates)
+
+        self.assertEqual(len(first), 1024)
+        self.assertEqual(
+            [(item[0].x, item[0].y, item[2]) for item in first],
+            [(item[0].x, item[0].y, item[2]) for item in second],
+        )
+
     def test_optimizer_validates_and_respects_explicit_crane_count_phase(self):
         project = ProjectInput(
             "Phase", "Moscow", 2026, "", "", 0, 10,
