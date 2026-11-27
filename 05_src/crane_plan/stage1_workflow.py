@@ -377,25 +377,55 @@ def _publish_report(staged_report: Path, target: Path) -> None:
 
 
 def _publish_calculation_tree(staged_project: Path, project_dir: Path):
+    """Publish the protected package and optional project.json as one rollback unit."""
     staged = staged_project / "calculation"
     destination = project_dir / "calculation"
-    backup = project_dir / f".calculation-backup-{uuid4().hex}"
-    had_previous = destination.exists()
-    if had_previous:
-        destination.replace(backup)
+    staged_project_json = staged_project / "project.json"
+    publishes_project = staged_project_json.is_file()
+    destination_project_json = project_dir / "project.json"
+    backup_root = project_dir / f".stage1-backup-{uuid4().hex}"
+    backup_calculation = backup_root / "calculation"
+    backup_project_json = backup_root / "project.json"
+    backup_root.mkdir(parents=False, exist_ok=False)
+    had_previous_calculation = destination.exists()
+    had_previous_project = destination_project_json.exists()
+    calculation_backed_up = False
+    project_backed_up = False
+    calculation_published = False
+    project_published = False
+    completed = False
     try:
+        if had_previous_calculation:
+            destination.replace(backup_calculation)
+            calculation_backed_up = True
+        if publishes_project and had_previous_project:
+            destination_project_json.replace(backup_project_json)
+            project_backed_up = True
         staged.replace(destination)
+        calculation_published = True
+        if publishes_project:
+            staged_project_json.replace(destination_project_json)
+            project_published = True
         result = load_project_calculation_package(project_dir)
+        completed = True
     except Exception:
-        if destination.exists():
+        if calculation_published and destination.exists():
             shutil.rmtree(destination, ignore_errors=True)
-        if backup.exists():
-            backup.replace(destination)
+        if project_published and destination_project_json.exists():
+            destination_project_json.unlink()
+        if calculation_backed_up and backup_calculation.exists():
+            backup_calculation.replace(destination)
+        if project_backed_up and backup_project_json.exists():
+            backup_project_json.replace(destination_project_json)
         raise
     else:
-        if backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
         return result
+    finally:
+        # Keep an unrecovered backup on disk if rollback itself fails.  A
+        # successful publish, or a successful rollback, leaves no recovery
+        # value behind and can be cleaned immediately.
+        if completed or not any(backup_root.iterdir()):
+            shutil.rmtree(backup_root, ignore_errors=True)
 
 
 def stage1_run_is_current(
@@ -506,6 +536,7 @@ def accept_stage1_variant(
     *,
     current_project: ProjectInput | None = None,
     current_settings: CalculationSettings | None = None,
+    stage_project: Callable[[Path, CalculationPackage], None] | None = None,
 ) -> CalculationPackage:
     """Generate sheets, freeze the selected variant and persist an accepted package."""
 
@@ -552,11 +583,14 @@ def accept_stage1_variant(
         package = replace(package, envelope=envelope)
         save_project_calculation_package(staged_project, package)
         load_project_calculation_package(staged_project)
+        # Promotion is applied only to the caller-owned working copy.  The
+        # durable project is staged beside the package and both replace the
+        # previous accepted selection under the same rollback boundary.
+        accept_logistics_suggestions(accepted_project, variant_id, selected.candidate)
+        if stage_project is not None:
+            stage_project(staged_project, package)
         _publish_report(staged_report, report_path)
         published = _publish_calculation_tree(staged_project, project_dir)
-        # Only a successfully published selection may promote transient zone
-        # proposals into the editable project model.
-        accept_logistics_suggestions(accepted_project, variant_id, selected.candidate)
         return published
     finally:
         shutil.rmtree(transaction, ignore_errors=True)

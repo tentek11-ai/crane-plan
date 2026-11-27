@@ -513,6 +513,27 @@ def test_build_accepts_unwrapped_sector_end_for_zero_crossing(tmp_path):
     assert stored["allowed_sector_end_deg"] == 380.0
 
 
+@pytest.mark.parametrize("prefix", ("allowed_sector", "tower_exclusion"))
+def test_build_rejects_unwrapped_sector_end_without_start(tmp_path, prefix):
+    snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
+    ranked = _ranked()
+    placement = ranked.candidate.placements[0]
+    setattr(placement, f"{prefix}_start_deg", None)
+    setattr(placement, f"{prefix}_end_deg", 700.0)
+    sheet = tmp_path / "plan.pdf"
+    sheet.write_bytes(b"plan")
+
+    with pytest.raises(ValueError, match="requires a start"):
+        build_calculation_package(
+            snapshot,
+            (ranked,),
+            "variant-a",
+            ({"code": "CAPACITY", "status": "PASS", "measured": 3500.0, "limit": 6000.0},),
+            {"plan": sheet},
+            "stage1-1.0",
+        )
+
+
 def test_build_accepts_verified_tie_plan_structured_text(tmp_path):
     snapshot = canonical_input_snapshot(_project(), CalculationSettings(), "catalog-v1")
     sheet = tmp_path / "plan.pdf"

@@ -413,6 +413,9 @@ class PPRKReleaseConfig:
     title: str = ""
     object_address: str = ""
     lifting_equipment_type: str = ""
+    # Internal provenance for a crane type filled from the selected Stage 1
+    # variant.  It is intentionally not exposed as a separate editor field.
+    auto_lifting_equipment_type: str = ""
     developer_organization: str = ""
     project_code: str = ""
     developer_position: str = ""

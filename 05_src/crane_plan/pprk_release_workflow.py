@@ -58,6 +58,13 @@ def prefill_preliminary_release(
     """Fill blank release identity fields from known project and crane data."""
     current = project.pprk_release
     unique_models = tuple(dict.fromkeys(model.strip() for model in crane_models if model.strip()))
+    generated_crane_type = ", ".join(unique_models)
+    previous_generated = current.auto_lifting_equipment_type.strip()
+    current_crane_type = current.lifting_equipment_type.strip()
+    refresh_generated_crane_type = (
+        not current_crane_type
+        or bool(previous_generated and current_crane_type == previous_generated)
+    )
 
     def blank_only(existing: str, fallback: object) -> str:
         return existing if existing.strip() else str(fallback).strip()
@@ -65,9 +72,15 @@ def prefill_preliminary_release(
     return replace(
         current,
         title=blank_only(current.title, project.name),
-        lifting_equipment_type=blank_only(
-            current.lifting_equipment_type,
-            ", ".join(unique_models),
+        lifting_equipment_type=(
+            generated_crane_type
+            if refresh_generated_crane_type
+            else current.lifting_equipment_type
+        ),
+        auto_lifting_equipment_type=(
+            generated_crane_type
+            if refresh_generated_crane_type
+            else current.auto_lifting_equipment_type
         ),
         developer_organization=blank_only(
             current.developer_organization,

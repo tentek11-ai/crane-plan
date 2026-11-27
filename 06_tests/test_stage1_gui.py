@@ -13,6 +13,7 @@ from unittest.mock import patch
 from crane_plan.app import CranePlanApp, _stage1_acknowledgement_input_error
 from crane_plan.calculation_models import SearchProgress
 from crane_plan.models import LogisticsZone, LogisticsZoneKind, Load, ProjectInput, SiteInput, WorkPoint
+from crane_plan.pprk_models import PPRKReleaseConfig, ReleaseStatus
 from crane_plan.recalculation import CalculationState
 from crane_plan.stage1_workflow import Stage2Gate
 
@@ -556,8 +557,12 @@ def test_accepted_variant_is_persisted_with_selected_scenario(tmp_path):
     release_scenario = SimpleNamespace(to_dict=lambda: {"status": "FEASIBLE"})
     release_verification = SimpleNamespace(to_dict=lambda: {"status": "VERIFIED"})
 
+    def accept_with_staging(*_args, **kwargs):
+        kwargs["stage_project"](project_dir, package)
+        return package
+
     with (
-        patch("crane_plan.app.accept_stage1_variant", return_value=package),
+        patch("crane_plan.app.accept_stage1_variant", side_effect=accept_with_staging),
         patch(
             "crane_plan.app.accepted_stage1_release_inputs",
             return_value=(release_scenario, release_verification),
@@ -586,6 +591,7 @@ def test_selecting_second_card_accepts_only_second_variant_and_builds_release(tm
     source.project_code = "ШИФР-1"
     source.city = "Москва"
     source.year = 2026
+    source.pprk_release = PPRKReleaseConfig(status=ReleaseStatus.REVIEW)
     first, second = variant("first"), variant("second", cranes=2)
     app._stage1_run = run_result(variants=(first, second))
     app._stage1_run.current_project = source
@@ -600,7 +606,7 @@ def test_selecting_second_card_accepts_only_second_variant_and_builds_release(tm
     app._load_release_config = lambda config: (
         order.append("prefill"), setattr(app, "loaded_release", config)
     )[-1]
-    app._persist_accepted_stage1_project = lambda _folder: order.append("persist")
+    app._persist_accepted_stage1_project = lambda _folder, **_kwargs: order.append("persist")
     app._refresh_stage2_gate = lambda: order.append("gate")
     app._show_tab = lambda index: order.append(f"tab:{index}")
     app.save_and_report = lambda: order.append("publish")
@@ -608,8 +614,9 @@ def test_selecting_second_card_accepts_only_second_variant_and_builds_release(tm
     scenario = SimpleNamespace(to_dict=lambda: {"variant": "second"})
     verification = SimpleNamespace(to_dict=lambda: {"variant": "second"})
 
-    def accept(*args, **_kwargs):
+    def accept(*args, **kwargs):
         order.append(f"accept:{args[1]}")
+        kwargs["stage_project"](tmp_path, package)
         return package
 
     with (
@@ -621,17 +628,19 @@ def test_selecting_second_card_accepts_only_second_variant_and_builds_release(tm
     ):
         app._accept_stage1_variant("second")
 
-    assert order == ["accept:second", "prefill", "persist", "gate", "tab:5", "publish"]
+    assert order == ["accept:second", "persist", "prefill", "gate", "tab:5", "publish"]
     assert app.scenarios == [scenario]
     assert app.accepted_stage1_sha256 == "2" * 64
     assert app.loaded_release.title == "Объект из карточки"
     assert app.loaded_release.lifting_equipment_type == "Crane 1, Crane 2"
+    assert app.loaded_release.status is ReleaseStatus.PRELIMINARY
 
 
 def test_cancelled_warning_acknowledgement_does_not_persist_or_publish(tmp_path):
     app = app_shell()
     selected = variant("selected")
     app._stage1_run = run_result(variants=(selected,))
+    app._stage1_run.current_project = project()
     app._stage1_run.warning_codes = {"selected": ("WARN",)}
     app._current_project_folder = tmp_path
     events = []
@@ -675,12 +684,16 @@ def test_publish_failure_keeps_accepted_project_recoverable(tmp_path):
     verification = SimpleNamespace(to_dict=lambda: {"variant": "selected"})
 
     try:
+        package = SimpleNamespace(envelope={"engineering_input_sha256": "e" * 64})
+
+        def accept_with_staging(*_args, **kwargs):
+            kwargs["stage_project"](tmp_path, package)
+            return package
+
         with (
             patch(
                 "crane_plan.app.accept_stage1_variant",
-                return_value=SimpleNamespace(
-                    envelope={"engineering_input_sha256": "e" * 64},
-                ),
+                side_effect=accept_with_staging,
             ),
             patch(
                 "crane_plan.app.accepted_stage1_release_inputs",
@@ -697,6 +710,54 @@ def test_publish_failure_keeps_accepted_project_recoverable(tmp_path):
     assert payload["workflow_stage"] == WorkflowStage.PPRK.value
     assert payload["accepted_stage1_sha256"] == "e" * 64
     assert payload["selected_scenario_index"] == 0
+
+
+def test_project_persistence_failure_does_not_update_gui_or_publish(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.tk = object()
+    app.workflow_stage = WorkflowStage.ARRANGEMENT
+    app.accepted_stage1_sha256 = "old-hash"
+    app._accepted_stage1_variant_id = "old-variant"
+    old_scenario = object()
+    app.scenarios = [old_scenario]
+    selected = variant("selected")
+    app._stage1_run = run_result(variants=(selected,))
+    app._stage1_run.current_project = project()
+    app._stage1_run.warning_codes = {"selected": ()}
+    app._current_project_folder = tmp_path
+    app._stage1_settings = lambda: "settings"
+    app._project = lambda **_kwargs: project()
+    published = []
+    app.save_and_report = lambda: published.append(True)
+    app._persist_accepted_stage1_project = (
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(PermissionError("project locked"))
+    )
+    package = SimpleNamespace(envelope={"engineering_input_sha256": "n" * 64})
+    scenario = SimpleNamespace(to_dict=lambda: {"variant": "selected"})
+    verification = SimpleNamespace(to_dict=lambda: {"variant": "selected"})
+
+    def accept_with_staging(*_args, **kwargs):
+        kwargs["stage_project"](tmp_path, package)
+        return package
+
+    with (
+        patch("crane_plan.app.accept_stage1_variant", side_effect=accept_with_staging),
+        patch(
+            "crane_plan.app.accepted_stage1_release_inputs",
+            return_value=(scenario, verification),
+        ),
+        patch("crane_plan.app.messagebox.showerror") as error,
+    ):
+        app._accept_stage1_variant("selected")
+
+    error.assert_called_once()
+    assert app.workflow_stage is WorkflowStage.ARRANGEMENT
+    assert app.accepted_stage1_sha256 == "old-hash"
+    assert app._accepted_stage1_variant_id == "old-variant"
+    assert app.scenarios == [old_scenario]
+    assert published == []
 
 
 def test_reaccepting_another_card_replaces_only_explicit_selection(tmp_path):
@@ -724,10 +785,12 @@ def test_reaccepting_another_card_replaces_only_explicit_selection(tmp_path):
     app._show_tab = lambda _index: None
     app.save_and_report = lambda: None
 
-    def package(_run, variant_id, *_args, **_kwargs):
-        return SimpleNamespace(
+    def package(_run, variant_id, *_args, **kwargs):
+        result = SimpleNamespace(
             envelope={"engineering_input_sha256": variant_id[0] * 64},
         )
+        kwargs["stage_project"](tmp_path, result)
+        return result
 
     def release_inputs(_run, variant_id):
         return (
@@ -749,7 +812,7 @@ def test_reaccepting_another_card_replaces_only_explicit_selection(tmp_path):
     assert app._accepted_stage1_variant_id == "second"
 
 
-def test_accept_without_live_stage1_run_starts_calculation_and_continues_after_finish():
+def test_accept_without_explicit_variant_does_not_start_or_queue_acceptance():
     app = app_shell()
     app._stage1_run = None
     app._stage1_future = None
@@ -760,9 +823,9 @@ def test_accept_without_live_stage1_run_starts_calculation_and_continues_after_f
     with patch("crane_plan.app.messagebox.showwarning") as warning:
         app._accept_selected_stage1_variant()
 
-    assert started == [True]
-    assert app._pending_stage1_accept
-    warning.assert_not_called()
+    assert started == []
+    assert not app._pending_stage1_accept
+    warning.assert_called_once()
 
 
 def test_legacy_current_state_is_not_presented_as_completed_stage1_calculation():
@@ -775,7 +838,7 @@ def test_legacy_current_state_is_not_presented_as_completed_stage1_calculation()
     assert "этапа 1 не выполнен" in app.calculation_state_var.get().lower()
 
 
-def test_finished_stage1_run_resumes_pending_acceptance_on_idle():
+def test_finished_stage1_run_never_resumes_pending_acceptance_on_idle():
     app = app_shell()
     calculated = run_result(variants=(variant("selected"),))
     app._pending_stage1_accept = True
@@ -794,8 +857,20 @@ def test_finished_stage1_run_resumes_pending_acceptance_on_idle():
 
     assert not app._pending_stage1_accept
     assert "accept_resumed" not in app.__dict__
-    app.idle_callback()
-    assert app.accept_resumed
+    assert "idle_callback" not in app.__dict__
+
+
+def test_variant_selector_has_no_implicit_first_choice():
+    app = app_shell()
+    app.release_variant_var = Var("old")
+    app.release_variant_combo = Widget()
+    calculated = run_result(variants=(variant("first"), variant("second")))
+    app._stage1_run = calculated
+
+    app._refresh_stage1_variant_choices(calculated)
+
+    assert app.release_variant_var.get() == ""
+    assert app._selected_stage1_variant_id() is None
 
 
 def test_finished_stage1_status_never_exposes_internal_search_codes():
@@ -966,8 +1041,8 @@ def test_finished_stage1_run_replaces_stale_legacy_release_choices():
         "Вариант 1 — рассчитан (1 кран)",
         "Вариант 2 — рассчитан (2 крана)",
     )
-    assert app.release_variant_var.get() == "Вариант 1 — рассчитан (1 кран)"
-    assert app._selected_stage1_variant_id() == "best"
+    assert app.release_variant_var.get() == ""
+    assert app._selected_stage1_variant_id() is None
 
 
 def test_global_preview_dispatches_to_selected_stage1_variant_before_acceptance():

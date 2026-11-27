@@ -787,6 +787,64 @@ def test_failed_acceptance_does_not_replace_existing_current_package(monkeypatch
     assert stage2_gate(tmp_path, _project(), CalculationSettings(), "c" * 64, run.algorithm_version).unlocked
 
 
+def test_project_and_package_publish_as_one_transaction(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    _patch_success(monkeypatch)
+    run = run_stage1(_project(), _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+
+    def stage_first(folder, _package):
+        (folder / "project.json").write_text('{"selection":"first"}', encoding="utf-8")
+
+    accept_stage1_variant(
+        run,
+        run.variants[0].candidate_id,
+        tmp_path / "first.pdf",
+        tmp_path,
+        stage_project=stage_first,
+    )
+    package_before = _calculation_tree_bytes(tmp_path)
+    project_before = (tmp_path / "project.json").read_bytes()
+
+    def fail_staging(folder, _package):
+        (folder / "project.json").write_text('{"selection":"second"}', encoding="utf-8")
+        raise PermissionError("project locked")
+
+    with pytest.raises(PermissionError, match="project locked"):
+        accept_stage1_variant(
+            run,
+            run.variants[0].candidate_id,
+            tmp_path / "second.pdf",
+            tmp_path,
+            stage_project=fail_staging,
+        )
+
+    assert (tmp_path / "project.json").read_bytes() == project_before
+    assert _calculation_tree_bytes(tmp_path) == package_before
+
+    real_replace = Path.replace
+
+    def reject_locked_project(source, target):
+        if source == tmp_path / "project.json":
+            raise PermissionError("project.json locked")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", reject_locked_project)
+    with pytest.raises(PermissionError, match="project.json locked"):
+        accept_stage1_variant(
+            run,
+            run.variants[0].candidate_id,
+            tmp_path / "locked.pdf",
+            tmp_path,
+            stage_project=stage_first,
+        )
+
+    assert (tmp_path / "project.json").read_bytes() == project_before
+    assert _calculation_tree_bytes(tmp_path) == package_before
+
+
 def test_two_crane_acceptance_requires_joint_work_sheet(monkeypatch, tmp_path):
     import crane_plan.stage1_workflow as workflow
     from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1

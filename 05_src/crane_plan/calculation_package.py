@@ -461,6 +461,10 @@ def _validate_ranked_variants(ranked_variants) -> None:
             for prefix in ("allowed_sector", "tower_exclusion"):
                 start = placement.get(f"{prefix}_start_deg")
                 end = placement.get(f"{prefix}_end_deg")
+                if end is not None and end > 360.0 and start is None:
+                    raise ValueError(
+                        f"ranked_variants[{index}].candidate.placements[{placement_index}].{prefix} end above 360 requires a start"
+                    )
                 if start is not None and end is not None and end >= start and end - start > 360.0:
                     raise ValueError(
                         f"ranked_variants[{index}].candidate.placements[{placement_index}].{prefix} exceeds one full turn"

@@ -77,6 +77,27 @@ def test_prefill_preliminary_release_preserves_manual_values():
     assert result.issue_year == 2030
 
 
+def test_prefill_preliminary_release_updates_previous_generated_crane_type_only():
+    project, _scenario, _verification = _fixture()
+    project.pprk_release = PPRKReleaseConfig(
+        lifting_equipment_type="Crane A",
+        auto_lifting_equipment_type="Crane A",
+    )
+
+    refreshed = app.prefill_preliminary_release(project, ("Crane B", "Crane C"))
+
+    assert refreshed.lifting_equipment_type == "Crane B, Crane C"
+    assert refreshed.auto_lifting_equipment_type == "Crane B, Crane C"
+
+    project.pprk_release = replace(
+        refreshed,
+        lifting_equipment_type="Ручное обозначение крана",
+    )
+    manual = app.prefill_preliminary_release(project, ("Crane D",))
+    assert manual.lifting_equipment_type == "Ручное обозначение крана"
+    assert manual.auto_lifting_equipment_type == "Crane B, Crane C"
+
+
 def test_release_fingerprint_ignores_runtime_but_not_engineering_checks():
     project, scenario, verification = _fixture()
     verification.protocol.duration_seconds = 0.25
@@ -289,6 +310,42 @@ def test_preview_and_save_share_publishable_release_boundary():
         ui.save_and_report()
     prepare.assert_called_once_with(inputs)
     save_warning.assert_called_once()
+
+
+def test_save_to_opened_project_creates_missing_reports_directory(tmp_path):
+    import crane_plan.app as app_module
+    from crane_plan.accepted_release import AcceptedReleaseInputs
+
+    project, scenario, verification = _fixture()
+    project.pprk_release.status = ReleaseStatus.PRELIMINARY
+    inputs = AcceptedReleaseInputs(
+        project, scenario, verification, 0, "VAR-1", "a" * 64,
+    )
+    opened = tmp_path / "opened-project"
+    opened.mkdir()
+    ui = object.__new__(CranePlanApp)
+    ui.scenarios = [scenario]
+    ui._current_release_inputs = lambda: inputs
+    ui._release_stability_kwargs = lambda: {}
+    ui._current_release_fingerprint = lambda: "fingerprint"
+    ui._current_project_folder = opened
+    ui.project_root = tmp_path / "default-root"
+    ui.report_path_var = MagicMock()
+    ui.status = MagicMock()
+    view = MagicMock()
+    view.bundle.effective_status = ReleaseStatus.PRELIMINARY
+
+    def assert_parent_exists(report, *_args, **_kwargs):
+        assert report.parent == opened / "reports"
+        assert report.parent.is_dir()
+
+    with (
+        patch.object(app_module, "prepare_publishable_release", return_value=view),
+        patch.object(app_module, "release_fingerprint", return_value="fingerprint"),
+        patch.object(app_module, "publish_release", side_effect=assert_parent_exists),
+        patch.object(app_module.messagebox, "showinfo"),
+    ):
+        ui.save_and_report()
 
 
 class ReleaseEditorTests(unittest.TestCase):

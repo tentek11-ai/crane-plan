@@ -3907,10 +3907,7 @@ class CranePlanApp(tk.Tk):
         if not run.variants and "tk" in self.__dict__:
             title, text = self._stage1_problem_dialog(run)
             messagebox.showwarning(title, text)
-        if self.__dict__.get("_pending_stage1_accept", False):
-            self._pending_stage1_accept = False
-            if run.variants:
-                self.after_idle(self._accept_selected_stage1_variant)
+        self._pending_stage1_accept = False
 
     def _stability_available(self) -> bool:
         run = self.__dict__.get("_stage1_run")
@@ -4235,7 +4232,7 @@ class CranePlanApp(tk.Tk):
         if "release_variant_combo" in self.__dict__:
             self.release_variant_combo.configure(values=tuple(choices))
         if "release_variant_var" in self.__dict__:
-            self.release_variant_var.set(choices[0] if choices else "")
+            self.release_variant_var.set("")
 
     def _selected_stage1_variant_id(self) -> str | None:
         if self._stage1_run is None or not self._stage1_run.variants:
@@ -4243,22 +4240,16 @@ class CranePlanApp(tk.Tk):
         choices = self.__dict__.get("_stage1_choice_variant_ids", {})
         value = self.release_variant_var.get() if "release_variant_var" in self.__dict__ else ""
         selected = choices.get(value)
-        if selected is not None:
-            return selected
-        return self._stage1_run.variants[0].candidate_id
+        return selected
 
     def _accept_selected_stage1_variant(self) -> None:
         variant_id = self._selected_stage1_variant_id()
         if variant_id is None:
-            self._pending_stage1_accept = True
-            active = self.__dict__.get("_stage1_future")
-            if active is not None and not active.done():
-                self.status.set("После завершения расчёта выбранный вариант будет предложен к принятию.")
-                return
-            if not self._run_stage1_calculation():
-                self._pending_stage1_accept = False
-            else:
-                self.status.set("Запущен расчёт этапа 1; после завершения откроется принятие варианта.")
+            self._pending_stage1_accept = False
+            messagebox.showwarning(
+                "Вариант не выбран",
+                "Сначала выполните расчёт, затем явно выберите вариант в списке или на его карточке.",
+            )
             return
         self._accept_stage1_variant(variant_id)
 
@@ -4273,19 +4264,28 @@ class CranePlanApp(tk.Tk):
         report = folder / "reports" / f"Расчётные_листы_{variant_id[:12]}.pdf"
         return report, folder
 
-    def _persist_accepted_stage1_project(self, project_dir: Path) -> Path:
+    def _persist_accepted_stage1_project(
+        self,
+        project_dir: Path,
+        *,
+        project: ProjectInput | None = None,
+        scenarios: list | None = None,
+        verifications: list | None = None,
+    ) -> Path:
         """Save the accepted Stage 1 state beside its protected package."""
-        project = self._project(require_geometry=False)
-        if "release_vars" in self.__dict__:
+        project = project if project is not None else self._project(require_geometry=False)
+        if project is None:  # pragma: no cover - guarded by the assignment above
+            raise ValueError("Проект для сохранения не задан")
+        if "release_vars" in self.__dict__ and scenarios is None:
             project.pprk_release = self._editor_config()
-        scenarios = [item.to_dict() for item in self.scenarios]
-        verifications = [item.to_dict() for item in self.scenario_verifications]
+        scenario_items = self.scenarios if scenarios is None else scenarios
+        verification_items = self.scenario_verifications if verifications is None else verifications
         return save_project(
             project_dir,
             project,
-            scenarios,
+            [item.to_dict() for item in scenario_items],
             selected_scenario_index=0,
-            scenario_verifications=verifications,
+            scenario_verifications=[item.to_dict() for item in verification_items],
         )
 
     def _stage1_preview_path(self, variant_id: str) -> Path:
@@ -4394,11 +4394,39 @@ class CranePlanApp(tk.Tk):
             elif "release_config" in self.__dict__:
                 current_project.pprk_release = self.release_config
             current_settings = self._stage1_settings()
+            scenario, verification = accepted_stage1_release_inputs(
+                self._stage1_run, variant_id,
+            )
+            selected = next(
+                item for item in self._stage1_run.variants
+                if item.candidate_id == variant_id
+            )
+            crane_models = tuple(
+                placement.model for placement in selected.candidate.placements
+            )
+            current_project.pprk_release = replace(
+                prefill_preliminary_release(current_project, crane_models),
+                status=ReleaseStatus.PRELIMINARY,
+            )
+
+            def stage_selected_project(staged_project_dir, staged_package):
+                current_project.workflow_stage = WorkflowStage.PPRK
+                current_project.accepted_stage1_sha256 = (
+                    staged_package.envelope["engineering_input_sha256"]
+                )
+                self._persist_accepted_stage1_project(
+                    staged_project_dir,
+                    project=current_project,
+                    scenarios=[scenario],
+                    verifications=[verification],
+                )
+
             package = accept_stage1_variant(
                 self._stage1_run, variant_id, report_path, project_dir,
                 warning_ack=acknowledgement,
                 current_project=current_project,
                 current_settings=current_settings,
+                stage_project=stage_selected_project,
             )
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
@@ -4414,32 +4442,19 @@ class CranePlanApp(tk.Tk):
         self.workflow_stage = WorkflowStage.PPRK
         self.accepted_stage1_sha256 = package.envelope["engineering_input_sha256"]
         self._accepted_stage1_variant_id = variant_id
-        scenario, verification = accepted_stage1_release_inputs(
-            self._stage1_run, variant_id,
-        )
         self.scenarios = [scenario]
         self.scenario_verifications = [verification]
         self.selected_release_index = 0
-        selected = next(
-            item for item in self._stage1_run.variants
-            if item.candidate_id == variant_id
-        )
-        crane_models = tuple(
-            placement.model for placement in selected.candidate.placements
-        )
-        current_project.pprk_release = prefill_preliminary_release(
-            current_project,
-            crane_models,
-        )
         if "release_vars" in self.__dict__:
             self._load_release_config(current_project.pprk_release)
         else:
             self.release_config = current_project.pprk_release
-        self._persist_accepted_stage1_project(project_dir)
         if "release_variant_combo" in self.__dict__:
             self._refresh_release_variant_choices()
         self._refresh_stage2_gate()
         self.status.set("Вариант этапа 1 принят. Формируется предварительный ППРк.")
+        if "report_path_var" in self.__dict__:
+            self.report_path_var.set("PDF для выбранного варианта ещё не сформирован")
         self._show_tab(5)
         self.save_and_report()
 
@@ -5189,6 +5204,7 @@ class CranePlanApp(tk.Tk):
                      ReleaseStatus.COORDINATION: "на_согласование", ReleaseStatus.APPROVED: "утверждённый",
                      ReleaseStatus.PRODUCTION: "в_производство"}
             report = folder / "reports" / f"ППРк_{names[view.bundle.effective_status]}.pdf"
+            report.parent.mkdir(parents=True, exist_ok=True)
             sources = [project.source_plan_pdf, project.source_section_pdf,
                        *(doc.attachment_path for doc in project.pprk_release.external_documents)]
             if any(source and (Path(source).resolve() == report.resolve()
