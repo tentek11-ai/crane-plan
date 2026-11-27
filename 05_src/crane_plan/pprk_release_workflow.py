@@ -174,7 +174,9 @@ def release_fingerprint(project, scenario, verification, index):
     sources.extend(doc.attachment_path for doc in project.pprk_release.external_documents)
     paths = [*release_resource_paths(), *(Path(source) for source in sources if source)]
     hashes = {str(path): source_digest(path) for path in paths}
-    return sha256_hex((project.to_dict(), index, scenario_render_snapshot(scenario),
+    project_payload = project.to_dict()
+    project_payload.get("pprk_release", {}).pop("auto_lifting_equipment_type", None)
+    return sha256_hex((project_payload, index, scenario_render_snapshot(scenario),
                        _release_verification_snapshot(verification), hashes))
 
 
@@ -569,6 +571,8 @@ def issue_action(issue):
 
 def publish_release(output, release, fingerprint, current_fingerprint, *, render=None, stage_files=None):
     release.require_requested_status()
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent, prefix=".pprk-release-") as directory:
         staged = Path(directory) / "report.pdf"
         render_kwargs = {
@@ -597,6 +601,7 @@ def publish_release(output, release, fingerprint, current_fingerprint, *, render
         backups = []
         try:
             for source, target in files:
+                target.parent.mkdir(parents=True, exist_ok=True)
                 backup = Path(directory) / f"backup-{len(backups)}" if target.exists() else None
                 if backup is not None:
                     target.replace(backup)

@@ -5,8 +5,10 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, replace
 import hashlib
+import inspect
 from pathlib import Path
 import shutil
+from threading import Lock, RLock
 from types import MappingProxyType
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -50,6 +52,15 @@ from .zone_postprocessor import attach_logistics_suggestions, accept_logistics_s
 
 
 ALGORITHM_VERSION = f"stage1-workflow-1.0/{ENGINE_VERSION}"
+
+_PROJECT_ACCEPT_LOCKS_GUARD = Lock()
+_PROJECT_ACCEPT_LOCKS: dict[Path, RLock] = {}
+
+
+def _project_accept_lock(project_dir: Path) -> RLock:
+    key = Path(project_dir).resolve(strict=False)
+    with _PROJECT_ACCEPT_LOCKS_GUARD:
+        return _PROJECT_ACCEPT_LOCKS.setdefault(key, RLock())
 
 
 @dataclass(frozen=True)
@@ -376,6 +387,37 @@ def _publish_report(staged_report: Path, target: Path) -> None:
             temporary.unlink()
 
 
+def _recover_interrupted_stage1_publish(project_dir: Path) -> None:
+    """Roll back durable backup remnants left by an interrupted publication."""
+    project_dir = Path(project_dir)
+    errors: list[str] = []
+    for backup_root in sorted(project_dir.glob(".stage1-backup-*")):
+        backup_calculation = backup_root / "calculation"
+        backup_project_json = backup_root / "project.json"
+        destination = project_dir / "calculation"
+        destination_project_json = project_dir / "project.json"
+        for backup, live in (
+            (backup_calculation, destination),
+            (backup_project_json, destination_project_json),
+        ):
+            if not backup.exists():
+                continue
+            try:
+                if live.is_dir():
+                    shutil.rmtree(live)
+                elif live.exists():
+                    live.unlink()
+                backup.replace(live)
+            except OSError as exc:
+                errors.append(f"{backup}: {exc}")
+        if backup_root.exists() and not any(backup_root.iterdir()):
+            backup_root.rmdir()
+    if errors:
+        raise OSError(
+            "Не удалось восстановить прерванное принятие варианта: " + "; ".join(errors)
+        )
+
+
 def _publish_calculation_tree(staged_project: Path, project_dir: Path):
     """Publish the protected package and optional project.json as one rollback unit."""
     staged = staged_project / "calculation"
@@ -386,46 +428,54 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path):
     backup_root = project_dir / f".stage1-backup-{uuid4().hex}"
     backup_calculation = backup_root / "calculation"
     backup_project_json = backup_root / "project.json"
-    backup_root.mkdir(parents=False, exist_ok=False)
-    had_previous_calculation = destination.exists()
-    had_previous_project = destination_project_json.exists()
-    calculation_backed_up = False
-    project_backed_up = False
-    calculation_published = False
-    project_published = False
-    completed = False
-    try:
-        if had_previous_calculation:
-            destination.replace(backup_calculation)
-            calculation_backed_up = True
-        if publishes_project and had_previous_project:
-            destination_project_json.replace(backup_project_json)
-            project_backed_up = True
-        staged.replace(destination)
-        calculation_published = True
-        if publishes_project:
-            staged_project_json.replace(destination_project_json)
-            project_published = True
-        result = load_project_calculation_package(project_dir)
-        completed = True
-    except Exception:
-        if calculation_published and destination.exists():
-            shutil.rmtree(destination, ignore_errors=True)
-        if project_published and destination_project_json.exists():
-            destination_project_json.unlink()
-        if calculation_backed_up and backup_calculation.exists():
-            backup_calculation.replace(destination)
-        if project_backed_up and backup_project_json.exists():
-            backup_project_json.replace(destination_project_json)
-        raise
-    else:
-        return result
-    finally:
-        # Keep an unrecovered backup on disk if rollback itself fails.  A
-        # successful publish, or a successful rollback, leaves no recovery
-        # value behind and can be cleaned immediately.
-        if completed or not any(backup_root.iterdir()):
-            shutil.rmtree(backup_root, ignore_errors=True)
+    with _project_accept_lock(project_dir):
+        _recover_interrupted_stage1_publish(project_dir)
+        backup_root.mkdir(parents=False, exist_ok=False)
+        calculation_backed_up = False
+        project_backed_up = False
+        calculation_published = False
+        project_published = False
+        completed = False
+        try:
+            if destination.exists():
+                destination.replace(backup_calculation)
+                calculation_backed_up = True
+            if publishes_project and destination_project_json.exists():
+                destination_project_json.replace(backup_project_json)
+                project_backed_up = True
+            staged.replace(destination)
+            calculation_published = True
+            if publishes_project:
+                staged_project_json.replace(destination_project_json)
+                project_published = True
+            result = load_project_calculation_package(project_dir)
+            completed = True
+        except Exception as original:
+            rollback_errors: list[str] = []
+            for published, live, backup, backed_up in (
+                (calculation_published, destination, backup_calculation, calculation_backed_up),
+                (project_published, destination_project_json, backup_project_json, project_backed_up),
+            ):
+                try:
+                    if published and live.is_dir():
+                        shutil.rmtree(live)
+                    elif published and live.exists():
+                        live.unlink()
+                    if backed_up and backup.exists():
+                        backup.replace(live)
+                except OSError as exc:
+                    rollback_errors.append(f"{live}: {exc}")
+            if rollback_errors:
+                raise OSError(
+                    f"Сбой принятия варианта; резервная копия сохранена в {backup_root}: "
+                    + "; ".join(rollback_errors)
+                ) from original
+            raise
+        else:
+            return result
+        finally:
+            if completed or (backup_root.exists() and not any(backup_root.iterdir())):
+                shutil.rmtree(backup_root, ignore_errors=True)
 
 
 def stage1_run_is_current(
@@ -536,7 +586,7 @@ def accept_stage1_variant(
     *,
     current_project: ProjectInput | None = None,
     current_settings: CalculationSettings | None = None,
-    stage_project: Callable[[Path, CalculationPackage], None] | None = None,
+    stage_project: Callable[..., None] | None = None,
 ) -> CalculationPackage:
     """Generate sheets, freeze the selected variant and persist an accepted package."""
 
@@ -555,45 +605,58 @@ def accept_stage1_variant(
     project_dir.mkdir(parents=True, exist_ok=True)
     transaction = project_dir / f".stage1-{uuid4().hex}"
     staged_project = transaction / "project"
-    try:
-        transaction.mkdir(parents=False, exist_ok=False)
-        calculation_root = project_dir / "calculation"
-        if calculation_root.exists():
-            shutil.copytree(calculation_root, staged_project / "calculation")
-        else:
-            staged_project.mkdir(parents=True)
-        staged_report = transaction / "full-report.pdf"
-        generated = generate_stage1_report(
-            staged_report, run.project, selected, checks, metadata=run.metadata,
-        )
-        generated_path = Path(generated)
-        if (
-            generated_path.is_symlink()
-            or not staged_report.is_file()
-            or generated_path.resolve(strict=False) != staged_report.resolve(strict=False)
-        ):
-            raise ValueError("Report renderer escaped the Stage 1 transaction")
-        expected_pages = 3 if len(selected.candidate.placements) == 2 else 2
-        sheet_files = _split_report(staged_report, transaction / "sheets", expected_pages)
-        package = build_calculation_package(
-            run.input_snapshot, run.variants, variant_id,
-            tuple(_check_snapshot(check) for check in checks),
-            sheet_files, run.algorithm_version,
-        )
-        package = replace(package, envelope=envelope)
-        save_project_calculation_package(staged_project, package)
-        load_project_calculation_package(staged_project)
-        # Promotion is applied only to the caller-owned working copy.  The
-        # durable project is staged beside the package and both replace the
-        # previous accepted selection under the same rollback boundary.
-        accept_logistics_suggestions(accepted_project, variant_id, selected.candidate)
-        if stage_project is not None:
-            stage_project(staged_project, package)
-        _publish_report(staged_report, report_path)
-        published = _publish_calculation_tree(staged_project, project_dir)
-        return published
-    finally:
-        shutil.rmtree(transaction, ignore_errors=True)
+    staged_accepted_project = deepcopy(accepted_project)
+    with _project_accept_lock(project_dir):
+        try:
+            _recover_interrupted_stage1_publish(project_dir)
+            transaction.mkdir(parents=False, exist_ok=False)
+            calculation_root = project_dir / "calculation"
+            if calculation_root.exists():
+                shutil.copytree(calculation_root, staged_project / "calculation")
+            else:
+                staged_project.mkdir(parents=True)
+            staged_report = transaction / "full-report.pdf"
+            generated = generate_stage1_report(
+                staged_report, run.project, selected, checks, metadata=run.metadata,
+            )
+            generated_path = Path(generated)
+            if (
+                generated_path.is_symlink()
+                or not staged_report.is_file()
+                or generated_path.resolve(strict=False) != staged_report.resolve(strict=False)
+            ):
+                raise ValueError("Report renderer escaped the Stage 1 transaction")
+            expected_pages = 3 if len(selected.candidate.placements) == 2 else 2
+            sheet_files = _split_report(staged_report, transaction / "sheets", expected_pages)
+            package = build_calculation_package(
+                run.input_snapshot, run.variants, variant_id,
+                tuple(_check_snapshot(check) for check in checks),
+                sheet_files, run.algorithm_version,
+            )
+            package = replace(package, envelope=envelope)
+            save_project_calculation_package(staged_project, package)
+            load_project_calculation_package(staged_project)
+            accept_logistics_suggestions(staged_accepted_project, variant_id, selected.candidate)
+            if stage_project is not None:
+                try:
+                    inspect.signature(stage_project).bind(
+                        staged_project, package, staged_accepted_project,
+                    )
+                except TypeError:
+                    stage_project(staged_project, package)
+                else:
+                    stage_project(staged_project, package, staged_accepted_project)
+            published = _publish_calculation_tree(staged_project, project_dir)
+            accepted_project.site = deepcopy(staged_accepted_project.site)
+            try:
+                _publish_report(staged_report, report_path)
+            except OSError:
+                # The protected pair is authoritative; this convenience PDF
+                # can be regenerated without invalidating the accepted choice.
+                pass
+            return published
+        finally:
+            shutil.rmtree(transaction, ignore_errors=True)
 
 
 def stage2_gate(

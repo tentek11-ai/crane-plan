@@ -124,6 +124,19 @@ def test_release_fingerprint_ignores_runtime_but_not_engineering_checks():
     assert app.release_fingerprint(project, scenario, changed, 0) != baseline
 
 
+def test_release_fingerprint_ignores_internal_autofill_provenance():
+    project, scenario, verification = _fixture()
+    project.pprk_release.auto_lifting_equipment_type = "Generated Crane"
+    with_provenance = app.release_fingerprint(project, scenario, verification, 0)
+
+    legacy_payload = project.to_dict()
+    legacy_payload["pprk_release"].pop("auto_lifting_equipment_type", None)
+    with patch.object(type(project), "to_dict", return_value=legacy_payload):
+        legacy = app.release_fingerprint(project, scenario, verification, 0)
+
+    assert with_provenance == legacy
+
+
 @pytest.mark.parametrize("case", ("assignments", "routes"))
 def test_stage2_confirmation_no_operation_shortcut_requires_both_collections_empty(case):
     import crane_plan.app as app_module
@@ -338,6 +351,8 @@ def test_save_to_opened_project_creates_missing_reports_directory(tmp_path):
     def assert_parent_exists(report, *_args, **_kwargs):
         assert report.parent == opened / "reports"
         assert report.parent.is_dir()
+        assert (opened / "revisions").is_dir()
+        assert (opened / "sources").is_dir()
 
     with (
         patch.object(app_module, "prepare_publishable_release", return_value=view),
@@ -346,6 +361,54 @@ def test_save_to_opened_project_creates_missing_reports_directory(tmp_path):
         patch.object(app_module.messagebox, "showinfo"),
     ):
         ui.save_and_report()
+
+
+def test_publish_release_creates_nested_target_parents(tmp_path):
+    project, scenario, verification = _fixture()
+    release = app.prepare_release(project, scenario, verification)
+    output = tmp_path / "reports" / "report.pdf"
+
+    def render(path, *_args, **_kwargs):
+        path.write_bytes(b"pdf")
+
+    def stage_files(directory):
+        source = directory / "revision.json"
+        source.write_text("{}", encoding="utf-8")
+        return [(source, tmp_path / "revisions" / "2026" / "revision.json")]
+
+    with patch.object(app, "validate_release_pdf"):
+        app.publish_release(
+            output, release, "same", lambda: "same",
+            render=render, stage_files=stage_files,
+        )
+
+    assert output.read_bytes() == b"pdf"
+    assert (tmp_path / "revisions" / "2026" / "revision.json").read_text(encoding="utf-8") == "{}"
+
+
+def test_editor_clears_generated_crane_provenance_after_manual_change():
+    from crane_plan.release_presentation import release_status_label
+
+    ui = object.__new__(CranePlanApp)
+    ui.release_config = PPRKReleaseConfig(
+        lifting_equipment_type="Ручное обозначение",
+        auto_lifting_equipment_type="Автоматическое обозначение",
+    )
+    ui.release_vars = {
+        field: MagicMock(get=lambda value=getattr(ui.release_config, field): str(value or ""))
+        for field in app.RELEASE_FIELDS
+    }
+    ui.release_vars["lifting_equipment_type"].get = MagicMock(
+        return_value="Автоматическое обозначение",
+    )
+    ui.release_status_var = MagicMock(
+        get=MagicMock(return_value=release_status_label(ReleaseStatus.PRELIMINARY)),
+    )
+
+    edited = ui._editor_config()
+
+    assert edited.lifting_equipment_type == "Автоматическое обозначение"
+    assert edited.auto_lifting_equipment_type == ""
 
 
 class ReleaseEditorTests(unittest.TestCase):

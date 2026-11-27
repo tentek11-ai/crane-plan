@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -843,6 +844,54 @@ def test_project_and_package_publish_as_one_transaction(monkeypatch, tmp_path):
 
     assert (tmp_path / "project.json").read_bytes() == project_before
     assert _calculation_tree_bytes(tmp_path) == package_before
+
+
+def test_failed_publish_does_not_mutate_caller_or_expose_report(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+    from crane_plan.stage1_workflow import accept_stage1_variant, run_stage1
+
+    _patch_success(monkeypatch)
+    project = _project()
+    run = run_stage1(project, _catalog(), CalculationSettings())
+    monkeypatch.setattr(workflow, "generate_stage1_report", _fake_report)
+    before_site = deepcopy(project.site)
+    report = tmp_path / "locked.pdf"
+
+    def stage_locked(folder, _package, _staged_project=None):
+        (folder / "project.json").write_text('{"selection":"new"}', encoding="utf-8")
+
+    real_replace = Path.replace
+
+    def reject_project(source, target):
+        if source.name == "project.json" and source.parent.name == "project":
+            raise PermissionError("project.json locked")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", reject_project)
+    with pytest.raises(PermissionError, match="project.json locked"):
+        accept_stage1_variant(
+            run, run.variants[0].candidate_id, report, tmp_path,
+            current_project=project,
+            stage_project=stage_locked,
+        )
+
+    assert project.site == before_site
+    assert not report.exists()
+
+
+def test_interrupted_publish_backup_is_recovered(monkeypatch, tmp_path):
+    import crane_plan.stage1_workflow as workflow
+
+    backup = tmp_path / ".stage1-backup-interrupted"
+    (backup / "calculation").mkdir(parents=True)
+    (backup / "calculation" / "accepted-package.json").write_text("old", encoding="utf-8")
+    (backup / "project.json").write_text("old-project", encoding="utf-8")
+
+    workflow._recover_interrupted_stage1_publish(tmp_path)
+
+    assert (tmp_path / "calculation" / "accepted-package.json").read_text(encoding="utf-8") == "old"
+    assert (tmp_path / "project.json").read_text(encoding="utf-8") == "old-project"
+    assert not backup.exists()
 
 
 def test_two_crane_acceptance_requires_joint_work_sheet(monkeypatch, tmp_path):

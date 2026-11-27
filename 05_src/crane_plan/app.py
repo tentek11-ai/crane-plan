@@ -2255,6 +2255,8 @@ class CranePlanApp(tk.Tk):
 
     def _editor_config(self):
         config = edit_release_fields(self.release_config, {key: var.get() for key, var in self.release_vars.items()})
+        if config.lifting_equipment_type.strip() != self.release_config.lifting_equipment_type.strip():
+            config = replace(config, auto_lifting_equipment_type="")
         return replace(config, status=release_status_from_label(self.release_status_var.get()))
 
     def _select_preliminary_release(self) -> None:
@@ -4409,14 +4411,15 @@ class CranePlanApp(tk.Tk):
                 status=ReleaseStatus.PRELIMINARY,
             )
 
-            def stage_selected_project(staged_project_dir, staged_package):
-                current_project.workflow_stage = WorkflowStage.PPRK
-                current_project.accepted_stage1_sha256 = (
+            def stage_selected_project(staged_project_dir, staged_package, staged_project=None):
+                project_to_save = staged_project if staged_project is not None else current_project
+                project_to_save.workflow_stage = WorkflowStage.PPRK
+                project_to_save.accepted_stage1_sha256 = (
                     staged_package.envelope["engineering_input_sha256"]
                 )
                 self._persist_accepted_stage1_project(
                     staged_project_dir,
-                    project=current_project,
+                    project=project_to_save,
                     scenarios=[scenario],
                     verifications=[verification],
                 )
@@ -5204,7 +5207,8 @@ class CranePlanApp(tk.Tk):
                      ReleaseStatus.COORDINATION: "на_согласование", ReleaseStatus.APPROVED: "утверждённый",
                      ReleaseStatus.PRODUCTION: "в_производство"}
             report = folder / "reports" / f"ППРк_{names[view.bundle.effective_status]}.pdf"
-            report.parent.mkdir(parents=True, exist_ok=True)
+            for child in ("reports", "revisions", "sources"):
+                (folder / child).mkdir(parents=True, exist_ok=True)
             sources = [project.source_plan_pdf, project.source_section_pdf,
                        *(doc.attachment_path for doc in project.pprk_release.external_documents)]
             if any(source and (Path(source).resolve() == report.resolve()
