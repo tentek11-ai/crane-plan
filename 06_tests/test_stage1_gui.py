@@ -1215,6 +1215,39 @@ def test_stale_window_cannot_save_draft_over_other_variant(tmp_path):
             app.save_project_draft()
 
 
+def test_legacy_split_draft_cannot_replace_newer_target_variant(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.project_root = tmp_path
+    app._current_project_folder = tmp_path / "opened"
+    app._stage1_project_dir = tmp_path / "legacy-accepted"
+    app._accepted_stage1_variant_id = "variant-a"
+    for folder, content in (
+        (app._stage1_project_dir, "legacy-a"),
+        (app._current_project_folder, "newer-b"),
+    ):
+        package_path = folder / "calculation" / "accepted-package.json"
+        package_path.parent.mkdir(parents=True)
+        package_path.write_text(content, encoding="utf-8")
+    source = project()
+    source.workflow_stage = WorkflowStage.PPRK
+    source.accepted_stage1_sha256 = "e" * 64
+    app._project = lambda **_kwargs: source
+
+    def package_for(folder):
+        variant = "variant-a" if Path(folder) == app._stage1_project_dir else "variant-b"
+        return SimpleNamespace(selected_id=variant)
+
+    with patch("crane_plan.app.load_project_calculation_package", side_effect=package_for):
+        with pytest.raises(ValueError, match="другой вариант"):
+            app.save_project_draft()
+
+    assert (
+        app._current_project_folder / "calculation" / "accepted-package.json"
+    ).read_text(encoding="utf-8") == "newer-b"
+
+
 def test_release_rejects_variant_replaced_by_another_window(tmp_path):
     from crane_plan.models import WorkflowStage
 

@@ -126,6 +126,7 @@ from .stage1_workflow import (
     preview_stage1_variant,
     run_stage1,
     stage1_project_guard,
+    stage1_project_guards,
     stage2_gate,
 )
 from .stage2_logistics import build_stage2_logistics_confirmation, stage2_routes_required
@@ -2596,8 +2597,12 @@ class CranePlanApp(tk.Tk):
         accepted_project_dir = self.__dict__.get("_stage1_project_dir")
         if accepted_project_dir is None:
             return self._save_project_draft_locked()
+        opened_folder = self.__dict__.get("_current_project_folder")
+        guarded_folders = [Path(accepted_project_dir)]
+        if opened_folder is not None:
+            guarded_folders.append(Path(opened_folder))
         try:
-            with stage1_project_guard(Path(accepted_project_dir)):
+            with stage1_project_guards(*guarded_folders):
                 return self._save_project_draft_locked()
         except (OSError, ValueError) as exc:
             if "tk" in self.__dict__:
@@ -2639,6 +2644,14 @@ class CranePlanApp(tk.Tk):
                     )
                 target_calculation = Path(folder) / "calculation"
                 if source_calculation.resolve() != target_calculation.resolve():
+                    target_package_path = target_calculation / "accepted-package.json"
+                    if target_package_path.is_file():
+                        target_package = load_project_calculation_package(folder)
+                        if target_package.selected_id != accepted_package.selected_id:
+                            raise ValueError(
+                                "В папке черновика уже принят другой вариант. "
+                                "Откройте этот проект заново перед сохранением."
+                            )
                     shutil.copytree(source_calculation, target_calculation, dirs_exist_ok=True)
 
             self._persist_current_stability_protocol(Path(folder))
@@ -2693,6 +2706,18 @@ class CranePlanApp(tk.Tk):
             project_guard.__enter__()
             guard_entered = True
             project=load_project(path)
+            opened_folder = Path(path).parent
+            resolved_stage1_folder = self._resolve_stage1_project_dir(opened_folder, project)
+            if resolved_stage1_folder.resolve(strict=False) != opened_folder.resolve(strict=False):
+                project_guard.__exit__(None, None, None)
+                guard_entered = False
+                project_guard = stage1_project_guards(opened_folder, resolved_stage1_folder)
+                project_guard.__enter__()
+                guard_entered = True
+                project = load_project(path)
+                confirmed_stage1_folder = self._resolve_stage1_project_dir(opened_folder, project)
+                if confirmed_stage1_folder.resolve(strict=False) != resolved_stage1_folder.resolve(strict=False):
+                    raise ValueError("Папка принятого расчёта изменилась. Откройте проект повторно.")
             previous_mode = self.mode
             self._manual_unloading_snapshot = None
             self._manual_unloading_draft_points = []
@@ -2700,9 +2725,9 @@ class CranePlanApp(tk.Tk):
                 self.mode = "calibration"
             if "canvas" in self.__dict__:
                 self.canvas.delete("draw_unloading_draft")
-            self._current_project_folder = Path(path).parent
+            self._current_project_folder = opened_folder
             self._stage1_run = None
-            self._stage1_project_dir = self._resolve_stage1_project_dir(Path(path).parent, project)
+            self._stage1_project_dir = resolved_stage1_folder
             self._stage1_restored_settings = None
             self._load_release_config(project.pprk_release)
             for var,value in (
@@ -5225,8 +5250,12 @@ class CranePlanApp(tk.Tk):
         accepted_project_dir = self.__dict__.get("_stage1_project_dir")
         if accepted_project_dir is None:
             return self._save_and_report_locked()
+        opened_folder = self.__dict__.get("_current_project_folder")
+        guarded_folders = [Path(accepted_project_dir)]
+        if opened_folder is not None:
+            guarded_folders.append(Path(opened_folder))
         try:
-            with stage1_project_guard(Path(accepted_project_dir)):
+            with stage1_project_guards(*guarded_folders):
                 return self._save_and_report_locked()
         except (OSError, ValueError) as exc:
             messagebox.showwarning(
@@ -5257,6 +5286,17 @@ class CranePlanApp(tk.Tk):
                 else create_project_folder(self.project_root, project)
             )
             self._current_project_folder = folder
+            accepted_project_dir = self.__dict__.get("_stage1_project_dir")
+            if accepted_project_dir is not None and Path(accepted_project_dir).resolve() != folder.resolve():
+                source_package = load_project_calculation_package(accepted_project_dir)
+                target_package_path = folder / "calculation" / "accepted-package.json"
+                if target_package_path.is_file():
+                    target_package = load_project_calculation_package(folder)
+                    if target_package.selected_id != source_package.selected_id:
+                        raise ValueError(
+                            "В папке проекта уже принят другой вариант. "
+                            "Откройте проект заново перед выпуском ППРк."
+                        )
             names = {ReleaseStatus.PRELIMINARY: "предварительный", ReleaseStatus.REVIEW: "на_проверку",
                      ReleaseStatus.COORDINATION: "на_согласование", ReleaseStatus.APPROVED: "утверждённый",
                      ReleaseStatus.PRODUCTION: "в_производство"}

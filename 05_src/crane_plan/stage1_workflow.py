@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, ExitStack, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
 import hashlib
@@ -532,8 +532,19 @@ def recover_interrupted_stage1_publish(project_dir: Path) -> None:
 @contextmanager
 def stage1_project_guard(project_dir: Path):
     """Hold the cross-process guard while reading and publishing accepted state."""
-    with _project_accept_guard(project_dir):
-        _recover_interrupted_stage1_publish(project_dir)
+    with stage1_project_guards(project_dir):
+        yield
+
+
+@contextmanager
+def stage1_project_guards(*project_dirs: Path):
+    """Lock multiple project folders in canonical order for legacy split projects."""
+    directories = sorted({Path(item).resolve(strict=False) for item in project_dirs})
+    with ExitStack() as stack:
+        for directory in directories:
+            stack.enter_context(_project_accept_guard(directory))
+        for directory in directories:
+            _recover_interrupted_stage1_publish(directory)
         yield
 
 
