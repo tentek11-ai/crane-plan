@@ -1154,7 +1154,15 @@ def test_saving_accepted_draft_copies_protected_calculation_package(tmp_path):
     source.accepted_stage1_sha256 = "e" * 64
     app._project = lambda **_kwargs: source
 
-    with patch("crane_plan.app.messagebox.showinfo"):
+    with (
+        patch("crane_plan.app.messagebox.showinfo"),
+        patch(
+            "crane_plan.app.load_project_calculation_package",
+            return_value=SimpleNamespace(
+                selected_id=app.__dict__.get("_accepted_stage1_variant_id", ""),
+            ),
+        ),
+    ):
         app.save_project_draft()
 
     copied = app._current_project_folder / "calculation" / "accepted-package.json"
@@ -1183,6 +1191,28 @@ def test_saving_draft_updates_release_provenance_baseline(tmp_path):
         app.save_project_draft()
 
     assert app.release_config == edited
+
+
+def test_stale_window_cannot_save_draft_over_other_variant(tmp_path):
+    from crane_plan.models import WorkflowStage
+
+    app = app_shell()
+    app.project_root = tmp_path
+    app._current_project_folder = tmp_path / "project"
+    app._stage1_project_dir = app._current_project_folder
+    app._accepted_stage1_variant_id = "variant-a"
+    package_path = app._stage1_project_dir / "calculation" / "accepted-package.json"
+    package_path.parent.mkdir(parents=True)
+    package_path.write_text("protected", encoding="utf-8")
+    source = project()
+    source.workflow_stage = WorkflowStage.PPRK
+    source.accepted_stage1_sha256 = "e" * 64
+    app._project = lambda **_kwargs: source
+    package = SimpleNamespace(selected_id="variant-b")
+
+    with patch("crane_plan.app.load_project_calculation_package", return_value=package):
+        with pytest.raises(ValueError, match="другом окне"):
+            app.save_project_draft()
 
 
 def test_release_rejects_variant_replaced_by_another_window(tmp_path):

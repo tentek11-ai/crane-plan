@@ -437,11 +437,28 @@ def _publish_report(staged_report: Path, target: Path) -> None:
             temporary.unlink()
 
 
+def _write_transaction_manifest(backup_root: Path, manifest: Mapping[str, object]) -> None:
+    target = backup_root / "transaction.json"
+    temporary = backup_root / "transaction.json.tmp"
+    temporary.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, target)
+
+
+def _discard_committed_backup(backup_root: Path) -> None:
+    """Move a committed backup out of recovery discovery before deleting it."""
+    if not backup_root.exists():
+        return
+    cleanup = backup_root.with_name(f".stage1-cleanup-{uuid4().hex}")
+    backup_root.replace(cleanup)
+    shutil.rmtree(cleanup, ignore_errors=True)
+
+
 def _recover_interrupted_stage1_publish(project_dir: Path) -> None:
     """Roll back durable backup remnants left by an interrupted publication."""
     project_dir = Path(project_dir)
     errors: list[str] = []
     for backup_root in sorted(project_dir.glob(".stage1-backup-*")):
+        backup_error_count = len(errors)
         manifest_path = backup_root / "transaction.json"
         manifest = None
         if manifest_path.is_file():
@@ -450,7 +467,7 @@ def _recover_interrupted_stage1_publish(project_dir: Path) -> None:
             except (OSError, TypeError, ValueError):
                 manifest = None
         if manifest and manifest.get("phase") == "committed":
-            shutil.rmtree(backup_root)
+            _discard_committed_backup(backup_root)
             continue
         backup_calculation = backup_root / "calculation"
         backup_project_json = backup_root / "project.json"
@@ -488,9 +505,13 @@ def _recover_interrupted_stage1_publish(project_dir: Path) -> None:
                 backup.replace(live)
             except OSError as exc:
                 errors.append(f"{backup}: {exc}")
-        manifest_path.unlink(missing_ok=True)
-        if backup_root.exists() and not any(backup_root.iterdir()):
-            backup_root.rmdir()
+        if len(errors) == backup_error_count:
+            manifest_path.unlink(missing_ok=True)
+            for pattern in ("*.copying", "*.tmp"):
+                for partial in backup_root.glob(pattern):
+                    partial.unlink(missing_ok=True)
+            if backup_root.exists() and not any(backup_root.iterdir()):
+                backup_root.rmdir()
     if errors:
         raise OSError(
             "Не удалось восстановить прерванное принятие варианта: " + "; ".join(errors)
@@ -507,6 +528,7 @@ def recover_interrupted_stage1_publish(project_dir: Path) -> None:
 def stage1_project_guard(project_dir: Path):
     """Hold the cross-process guard while reading and publishing accepted state."""
     with _project_accept_guard(project_dir):
+        _recover_interrupted_stage1_publish(project_dir)
         yield
 
 
@@ -532,7 +554,7 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path, *, _guard
             "had_project": destination_project_json.exists(),
             "publishes_project": publishes_project,
         }
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        _write_transaction_manifest(backup_root, manifest)
         calculation_backed_up = False
         project_backed_up = False
         calculation_published = False
@@ -543,10 +565,12 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path, *, _guard
                 destination.replace(backup_calculation)
                 calculation_backed_up = True
             if publishes_project and destination_project_json.exists():
-                shutil.copy2(destination_project_json, backup_project_json)
+                copying_project_json = backup_root / "project.json.copying"
+                shutil.copy2(destination_project_json, copying_project_json)
+                copying_project_json.replace(backup_project_json)
                 project_backed_up = True
             manifest["phase"] = "backed_up"
-            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            _write_transaction_manifest(backup_root, manifest)
             staged.replace(destination)
             calculation_published = True
             if publishes_project:
@@ -554,7 +578,7 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path, *, _guard
                 project_published = True
             result = load_project_calculation_package(project_dir)
             manifest["phase"] = "committed"
-            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            _write_transaction_manifest(backup_root, manifest)
             completed = True
         except Exception as original:
             rollback_errors: list[str] = []
@@ -581,8 +605,10 @@ def _publish_calculation_tree(staged_project: Path, project_dir: Path, *, _guard
         else:
             return result
         finally:
-            if completed or (backup_root.exists() and not any(backup_root.iterdir())):
-                shutil.rmtree(backup_root, ignore_errors=True)
+            if completed:
+                _discard_committed_backup(backup_root)
+            elif backup_root.exists() and not any(backup_root.iterdir()):
+                backup_root.rmdir()
 
 
 def stage1_run_is_current(

@@ -948,6 +948,67 @@ def test_recovery_keeps_completed_commit_and_removes_backup(tmp_path):
     assert not backup.exists()
 
 
+def test_recovery_ignores_partial_project_backup_from_prepared_phase(tmp_path):
+    import json
+    import crane_plan.stage1_workflow as workflow
+
+    backup = tmp_path / ".stage1-backup-copying"
+    (backup / "calculation").mkdir(parents=True)
+    (backup / "calculation" / "accepted-package.json").write_text("old", encoding="utf-8")
+    (backup / "project.json.copying").write_text("partial", encoding="utf-8")
+    (backup / "transaction.json").write_text(json.dumps({
+        "schema": 1,
+        "phase": "prepared",
+        "had_calculation": True,
+        "had_project": True,
+        "publishes_project": True,
+    }), encoding="utf-8")
+    (tmp_path / "project.json").write_text("valid-live-project", encoding="utf-8")
+
+    workflow.recover_interrupted_stage1_publish(tmp_path)
+
+    assert (tmp_path / "calculation" / "accepted-package.json").read_text(encoding="utf-8") == "old"
+    assert (tmp_path / "project.json").read_text(encoding="utf-8") == "valid-live-project"
+    assert not backup.exists()
+
+
+def test_failed_recovery_keeps_manifest_for_retry(monkeypatch, tmp_path):
+    import json
+    import crane_plan.stage1_workflow as workflow
+
+    backup = tmp_path / ".stage1-backup-retry"
+    backup.mkdir()
+    (backup / "project.json").write_text("old-project", encoding="utf-8")
+    (backup / "transaction.json").write_text(json.dumps({
+        "schema": 1,
+        "phase": "backed_up",
+        "had_calculation": False,
+        "had_project": True,
+        "publishes_project": True,
+    }), encoding="utf-8")
+    (tmp_path / "calculation").mkdir()
+    (tmp_path / "calculation" / "accepted-package.json").write_text("new", encoding="utf-8")
+    (tmp_path / "project.json").write_text("new-project", encoding="utf-8")
+    real_rmtree = workflow.shutil.rmtree
+
+    def fail_live_calculation(path, *args, **kwargs):
+        if Path(path) == tmp_path / "calculation":
+            raise PermissionError("calculation locked")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(workflow.shutil, "rmtree", fail_live_calculation)
+    with pytest.raises(OSError, match="восстановить"):
+        workflow.recover_interrupted_stage1_publish(tmp_path)
+
+    assert (backup / "transaction.json").is_file()
+    assert (tmp_path / "project.json").read_text(encoding="utf-8") == "old-project"
+    monkeypatch.setattr(workflow.shutil, "rmtree", real_rmtree)
+    workflow.recover_interrupted_stage1_publish(tmp_path)
+    assert not (tmp_path / "calculation").exists()
+    assert (tmp_path / "project.json").read_text(encoding="utf-8") == "old-project"
+    assert not backup.exists()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows portable file lock")
 def test_project_accept_guard_serializes_independent_processes(tmp_path):
     import crane_plan.stage1_workflow as workflow

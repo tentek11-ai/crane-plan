@@ -124,7 +124,6 @@ from .stage1_workflow import (
     accept_stage1_variant,
     load_accepted_stage1_settings,
     preview_stage1_variant,
-    recover_interrupted_stage1_publish,
     run_stage1,
     stage1_project_guard,
     stage2_gate,
@@ -2631,6 +2630,13 @@ class CranePlanApp(tk.Tk):
                 source_calculation = Path(accepted_project_dir) / "calculation"
                 if not (source_calculation / "accepted-package.json").is_file():
                     raise ValueError("Не найден защищённый пакет принятого расчёта")
+                accepted_package = load_project_calculation_package(accepted_project_dir)
+                intended_variant = self.__dict__.get("_accepted_stage1_variant_id", "")
+                if intended_variant and accepted_package.selected_id != intended_variant:
+                    raise ValueError(
+                        "Принятый вариант изменён в другом окне КранПлан. "
+                        "Откройте проект заново перед сохранением черновика."
+                    )
                 target_calculation = Path(folder) / "calculation"
                 if source_calculation.resolve() != target_calculation.resolve():
                     shutil.copytree(source_calculation, target_calculation, dirs_exist_ok=True)
@@ -2681,8 +2687,11 @@ class CranePlanApp(tk.Tk):
     def open_project(self):
         path=filedialog.askopenfilename(title="Открыть проект КранПлан",filetypes=[("Проект КранПлан","project.json"),("JSON","*.json")])
         if not path: return
+        project_guard = stage1_project_guard(Path(path).parent)
+        guard_entered = False
         try:
-            recover_interrupted_stage1_publish(Path(path).parent)
+            project_guard.__enter__()
+            guard_entered = True
             project=load_project(path)
             previous_mode = self.mode
             self._manual_unloading_snapshot = None
@@ -2746,7 +2755,11 @@ class CranePlanApp(tk.Tk):
                 self._restore_accepted_release_inputs(project)
             self._refresh_stage2_gate()
             self.status.set(f"Проект открыт: {Path(path).parent}")
-        except Exception as exc: messagebox.showerror("Проект не открыт", _public_error(self, exc, "открыть проект"))
+        except Exception as exc:
+            messagebox.showerror("Проект не открыт", _public_error(self, exc, "открыть проект"))
+        finally:
+            if guard_entered:
+                project_guard.__exit__(None, None, None)
 
     def _world_to_canvas(self, point):
         px=self.origin_px[0]+point[0]/self.m_per_pixel; py=self.origin_px[1]-point[1]/self.m_per_pixel
