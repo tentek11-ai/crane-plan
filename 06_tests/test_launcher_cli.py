@@ -124,7 +124,7 @@ def test_portable_launcher_forwards_arguments_and_python_exit_code():
         runtime = root / 'runtime'
         runtime.mkdir(parents=True)
         base = Path(sys.base_prefix)
-        for name in ('python.exe', 'python312.dll', 'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
+        for name in ('python.exe', 'python312.dll', 'python313.dll', 'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
             if (base / name).is_file():
                 shutil.copy2(base / name, runtime / name)
         shutil.copytree(base / 'Lib/encodings', runtime / 'Lib/encodings',
@@ -155,7 +155,7 @@ def test_portable_launcher_uses_safe_short_alias_when_subst_fails_and_release_pa
         runtime = root / 'runtime'
         runtime.mkdir(parents=True)
         python_root = Path(sys.base_prefix)
-        for name in ('python.exe', 'python312.dll', 'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
+        for name in ('python.exe', 'python312.dll', 'python313.dll', 'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
             if (python_root / name).is_file():
                 shutil.copy2(python_root / name, runtime / name)
         shutil.copytree(python_root / 'Lib/encodings', runtime / 'Lib/encodings',

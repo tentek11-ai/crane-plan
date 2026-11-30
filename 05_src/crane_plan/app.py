@@ -5359,9 +5359,21 @@ class CranePlanApp(tk.Tk):
                 saved = replace(project)
                 saved.pprk_release = saved_release_config
                 saved.app_version = APP_VERSION
-                saved.engine_version = verification.protocol.algorithm_version
-                saved.catalog_version = verification.protocol.catalog_version
-                saved.calculated_at = verification.protocol.created_at
+                saved.engine_version = getattr(
+                    verification.protocol,
+                    "algorithm_version",
+                    saved.engine_version,
+                )
+                saved.catalog_version = getattr(
+                    verification.protocol,
+                    "catalog_version",
+                    saved.catalog_version,
+                )
+                saved.calculated_at = getattr(
+                    verification.protocol,
+                    "created_at",
+                    saved.calculated_at,
+                )
                 saved.release_id = RELEASE_ID
                 (directory / "sources").mkdir()
                 (directory / "reports").mkdir()
