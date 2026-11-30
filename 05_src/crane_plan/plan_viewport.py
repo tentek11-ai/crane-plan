@@ -14,6 +14,7 @@ from .pdf_workspace import render_page, rendered_crop_size
 
 Point = tuple[float, float]
 Rect = tuple[float, float, float, float]
+NOMINAL_POINTS_PER_METRE = 5.0 * 72.0 / 25.4
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,11 @@ def build_plan_viewport(
         union_h = union_max_y - union_min_y
         if union_w <= 0 or union_h <= 0:
             raise ValueError("Инженерные границы планового листа должны иметь положительную площадь")
-        points_per_metre = min(draw_w / union_w, draw_h / union_h)
+        points_per_metre = min(
+            NOMINAL_POINTS_PER_METRE,
+            draw_w / union_w,
+            draw_h / union_h,
+        )
         shown_union_w = union_w * points_per_metre
         shown_union_h = union_h * points_per_metre
         plot_left = left + (draw_w - shown_union_w) / 2
@@ -140,7 +145,7 @@ def build_plan_viewport(
     world_w, world_h = max_x - min_x, max_y - min_y
     if world_w <= 0 or world_h <= 0:
         raise ValueError("Инженерные границы планового листа должны иметь положительную площадь")
-    scale = min(draw_w / world_w, draw_h / world_h)
+    scale = min(NOMINAL_POINTS_PER_METRE, draw_w / world_w, draw_h / world_h)
     shown_w, shown_h = world_w * scale, world_h * scale
     plot_left = left + (draw_w - shown_w) / 2
     plot_bottom = bottom + (draw_h - shown_h) / 2

@@ -27,6 +27,19 @@ def _project(source: Path) -> ProjectInput:
 
 
 class PlanViewportTests(unittest.TestCase):
+    def test_rendered_crop_size_matches_pdfium_fractional_pixel_rounding(self):
+        from crane_plan.pdf_workspace import render_page, rendered_crop_size
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "odd-size.pdf"
+            canvas = Canvas(str(source), pagesize=(103, 100))
+            canvas.drawString(5, 5, "X")
+            canvas.save()
+
+            image = render_page(source, scale=1.5)
+
+            self.assertEqual(rendered_crop_size(source, scale=1.5), image.size)
+
     def test_calibrated_underlay_and_engineering_bounds_share_one_fitted_viewport(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "plan.pdf"

@@ -439,22 +439,17 @@ def _format_for_kind(
         min_x, min_y, max_x, max_y = combined_plan_world_bounds(
             project, (min_x, min_y, max_x, max_y)
         )
-        # Every plan-based sheet is first attempted at the nominal 1:200.
-        # СОЗР sheets reserve a fixed 170 mm band for their point table.
-        plot_scale = 5.0
-        reserve = 170.0 if kind in {"sozr", "route_plan"} else 0.0
-        required = (
-            0.0,
-            0.0,
-            max(1.0, (max_x - min_x) * plot_scale) + reserve,
-            max(1.0, (max_y - min_y) * plot_scale),
-        )
-        try:
-            return choose_sheet_format(required, 2.5)
-        except ValueError:
-            # Plan renderers use a fitted world-to-paper transform.  A1 is the
-            # maximum issue format; the actual reduced scale is printed.
-            return _FORMATS[-1]
+        # Choose against the real viewport of each sheet at the nominal 1:200,
+        # including its title/footer and the СОЗР or coordination table band.
+        required_width = max(1.0, max_x - min_x) * 5.0 * mm
+        required_height = max(1.0, max_y - min_y) * 5.0 * mm
+        for candidate in _FORMATS:
+            _, _, draw_width, draw_height = _drawing_rect_for_kind(kind, candidate)
+            if required_width <= draw_width and required_height <= draw_height:
+                return candidate
+        # A1 is the maximum issue format; its viewport auto-fits at a reduced
+        # scale and the resulting denominator is printed on the sheet.
+        return _FORMATS[-1]
     return _FORMATS[0]
 
 

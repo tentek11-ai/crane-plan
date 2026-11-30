@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hashlib import sha256
-from math import hypot
+from math import ceil, hypot
 from pathlib import Path
 
 import pdfplumber
@@ -186,8 +186,8 @@ def rendered_crop_size(
         page = pdf[page_index]
         oriented_width, oriented_height = page.get_size()
         full_size = (
-            max(1, round(oriented_width * scale)),
-            max(1, round(oriented_height * scale)),
+            max(1, ceil(oriented_width * scale)),
+            max(1, ceil(oriented_height * scale)),
         )
         left, top, right, bottom = crop_pixel_box(full_size, crop_box)
         return right - left, bottom - top

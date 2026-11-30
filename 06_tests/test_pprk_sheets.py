@@ -381,15 +381,19 @@ class PPRKSheetTests(unittest.TestCase):
         route = plan_calculated_sheets(_bundle(("ROUTE_PLAN",)), project, scenario)[0]
 
         self.assertEqual(route.sheet_format.name, "A2")
-        self.assertLessEqual(route.actual_scale_denominator, 200.01)
+        self.assertAlmostEqual(route.actual_scale_denominator, 200.0, places=1)
 
     def test_joint_work_plan_uses_available_a1_width_instead_of_fixed_a3_viewport(self):
         from reportlab.lib.units import mm
-        from crane_plan.pprk_sheets import _FORMATS, _drawing_rect_for_kind
+        from crane_plan.pprk_sheets import _FORMATS, _drawing_rect_for_kind, plan_calculated_sheets
 
         drawing = _drawing_rect_for_kind("joint_work_plan", _FORMATS[-1])
 
         self.assertGreater(drawing[2], 500 * mm)
+
+        project = _project()
+        joint = plan_calculated_sheets(_bundle(("JOINT_WORK_PLAN",)), project, _scenario())[0]
+        self.assertAlmostEqual(joint.actual_scale_denominator, 200.0, places=1)
 
     def test_oversized_plan_auto_fits_a1_and_prints_actual_scale(self):
         from crane_plan.pprk_sheets import (
