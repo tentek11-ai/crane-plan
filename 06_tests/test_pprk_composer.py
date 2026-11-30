@@ -152,6 +152,39 @@ def complete_approvals():
 
 
 class PPRKComposerTests(unittest.TestCase):
+    def test_conditional_verification_adds_expert_conditions_and_provenance(self):
+        values = complete_values(
+            expert_condition_codes=("STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION",),
+            expert_condition_reasons=("UNLOADING_SOURCE_MISSING",),
+            verification_messages=("Требуется подтвердить логистику этапа 2.",),
+            app_version="3.4.6",
+            engine_version="3.2.7",
+            catalog_version="3.0.0-2026-10-20",
+            calculated_at="2026-11-30T12:00:00+03:00",
+            release_id="CRANEPLAN-3.4.6",
+        )
+        context = replace(
+            make_context(),
+            verification_status="VERIFIED_WITH_CONDITIONS",
+            values=values,
+        )
+
+        bundle = compose(context, complete_release())
+        part = bundle.part("expert.conditions")
+
+        self.assertIn("УСЛОВИЯ ЭКСПЕРТНОГО ПОДТВЕРЖДЕНИЯ", part.rendered_text)
+        self.assertIn("Зона разгрузки", part.rendered_text)
+        self.assertIn("Ф.И.О. специалиста", part.rendered_text)
+        self.assertIn("CRANEPLAN-3.4.6", part.rendered_text)
+        title_fields = dict(bundle.part("service.title").sheets[0].fields)
+        self.assertEqual(title_fields["expert_warning"], "ТРЕБУЕТСЯ ЭКСПЕРТНОЕ ПОДТВЕРЖДЕНИЕ УСЛОВИЙ")
+        self.assertEqual(title_fields["release_id"], "CRANEPLAN-3.4.6")
+
+    def test_fully_verified_release_has_no_expert_conditions_part(self):
+        bundle = compose(make_context(), complete_release())
+
+        self.assertNotIn("expert.conditions", tuple(part.part_id for part in bundle.parts))
+
     def test_release_presentation_uses_only_russian_status_labels(self):
         from crane_plan.release_presentation import release_status_label
 
@@ -599,9 +632,21 @@ class PPRKComposerTests(unittest.TestCase):
             "issue_city",
             "issue_year",
             "issue_date",
+            "expert_warning",
+            "app_version",
+            "engine_version",
+            "catalog_version",
+            "calculated_at",
+            "release_id",
+            "protocol_run_id",
+            "protocol_result_sha256",
         }
         self.assertEqual(set(fields), expected)
-        self.assertTrue(all(fields[name] for name in expected))
+        optional = {
+            "expert_warning", "app_version", "engine_version", "catalog_version",
+            "calculated_at", "release_id", "protocol_run_id", "protocol_result_sha256",
+        }
+        self.assertTrue(all(fields[name] for name in expected - optional))
 
         missing = compose(config=complete_release(status=ReleaseStatus.APPROVED, developer_name=""))
         self.assertIn("PPRK_TITLE_FIELD_REQUIRED", {issue.code for issue in check_completeness(missing)})

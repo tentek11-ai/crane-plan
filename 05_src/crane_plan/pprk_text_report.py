@@ -198,6 +198,12 @@ def draw_title_page(
     }
     canvas.setFont(_font(), 10)
     canvas.drawCentredString(width / 2, height - 82 * mm, status_labels[status])
+    expert_warning = str(fields.get("expert_warning") or "").strip()
+    if expert_warning:
+        canvas.setFillColor(colors.HexColor("#A40000"))
+        canvas.setFont(_font(), 7.5)
+        canvas.drawCentredString(width / 2, height - 88 * mm, expert_warning)
+        canvas.setFillColor(colors.black)
     title, title_missing = _field_text(fields.get("title"))
     _draw_cell_text(
         canvas,
@@ -253,6 +259,15 @@ def draw_title_page(
     canvas.setFillColor(colors.HexColor("#808080") if date_missing else colors.black)
     canvas.setFont(_font(), 7)
     canvas.drawCentredString(width / 2, 18 * mm, f"Дата выпуска: {issue_date}")
+    provenance = (
+        f"КранПлан {fields.get('app_version') or 'Не заполнено'}; "
+        f"ядро {fields.get('engine_version') or 'Не заполнено'}; "
+        f"каталог {fields.get('catalog_version') or 'Не заполнено'}; "
+        f"ID {fields.get('release_id') or 'Не заполнено'}"
+    )
+    canvas.setFillColor(colors.HexColor("#808080"))
+    canvas.setFont(_font(), 5.8)
+    canvas.drawCentredString(width / 2, 13 * mm, provenance)
     canvas.setFillColor(colors.black)
     canvas.showPage()
 

@@ -26,8 +26,10 @@ from crane_plan.pprk_models import CompletenessIssue, PPRKReleaseConfig, Release
 from crane_plan.pprk_text_report import (  # noqa: E402
     build_contents_page_map,
     build_explanatory_note_story,
+    draw_title_page,
     render_pprk_text_report,
 )
+from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 from crane_plan.pprk_templates import load_template_catalog  # noqa: E402
 from crane_plan.report import generate_report  # noqa: E402
 
@@ -226,6 +228,26 @@ def real_composed_bundle():
 
 
 class PPRKTextReportTests(unittest.TestCase):
+    def test_title_page_prints_expert_warning_and_release_provenance(self):
+        sheet = sample_bundle().part("service.title").sheets[0]
+        sheet = replace(sheet, fields=sheet.fields + (
+            ("expert_warning", "ТРЕБУЕТСЯ ЭКСПЕРТНОЕ ПОДТВЕРЖДЕНИЕ УСЛОВИЙ"),
+            ("app_version", "3.4.6"),
+            ("engine_version", "3.2.7"),
+            ("catalog_version", "3.0.0-2026-10-20"),
+            ("release_id", "CRANEPLAN-3.4.6"),
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "title.pdf"
+            canvas = Canvas(str(path))
+            draw_title_page(canvas, sheet, status=ReleaseStatus.PRELIMINARY)
+            canvas.save()
+            text = PdfReader(path).pages[0].extract_text() or ""
+
+        self.assertIn("ТРЕБУЕТСЯ ЭКСПЕРТНОЕ ПОДТВЕРЖДЕНИЕ УСЛОВИЙ", text)
+        self.assertIn("КранПлан 3.4.6", text)
+        self.assertIn("CRANEPLAN-3.4.6", text)
+
     def test_bundle_pdf_renders_exact_front_matter_order_and_eight_approvals(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = render_pprk_text_report(Path(temporary) / "bundle.pdf", sample_bundle())

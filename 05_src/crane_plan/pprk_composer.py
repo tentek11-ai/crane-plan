@@ -30,6 +30,7 @@ from .pprk_templates import (
     TemplateSection,
     render_template_text,
 )
+from .expert_conditions import build_expert_conditions_text
 
 
 @dataclass(frozen=True)
@@ -392,6 +393,18 @@ def compose_pprk(
         ("issue_city", config.issue_city),
         ("issue_year", str(issue_date.year) if issue_date else ("" if config.issue_year is None else str(config.issue_year))),
         ("issue_date", issue_date.isoformat() if issue_date else ""),
+        ("expert_warning", (
+            "ТРЕБУЕТСЯ ЭКСПЕРТНОЕ ПОДТВЕРЖДЕНИЕ УСЛОВИЙ"
+            if "CONDITION" in context.verification_status.upper()
+            or values.get("expert_condition_codes") else ""
+        )),
+        ("app_version", str(values.get("app_version", ""))),
+        ("engine_version", str(values.get("engine_version", ""))),
+        ("catalog_version", str(values.get("catalog_version", ""))),
+        ("calculated_at", str(values.get("calculated_at", ""))),
+        ("release_id", str(values.get("release_id", ""))),
+        ("protocol_run_id", context.protocol_run_id),
+        ("protocol_result_sha256", context.protocol_result_sha256),
     )
     title_field_labels = {
         "title": "Название документа",
@@ -412,8 +425,13 @@ def compose_pprk(
         "issue_year": "Год выпуска",
         "issue_date": "Дата выпуска",
     }
+    optional_title_fields = {
+        "approval_marks", "expert_warning", "app_version", "engine_version",
+        "catalog_version", "calculated_at", "release_id", "protocol_run_id",
+        "protocol_result_sha256",
+    }
     for field_name, field_value in title_fields:
-        if field_name != "approval_marks" and not str(field_value).strip():
+        if field_name not in optional_title_fields and not str(field_value).strip():
             issue(
                 "PPRK_TITLE_FIELD_REQUIRED",
                 "Не заполнено обязательное поле титульного листа: "
@@ -808,8 +826,34 @@ def compose_pprk(
         )
     ]
 
+    expert_parts: list[PPRKDocumentPart] = []
+    expert_codes = tuple(str(item) for item in values.get("expert_condition_codes", ()) or ())
+    has_expert_conditions = "CONDITION" in context.verification_status.upper() or bool(expert_codes)
+    if has_expert_conditions:
+        expert_text = build_expert_conditions_text(
+            verification_status=context.verification_status,
+            codes=expert_codes,
+            reasons=tuple(str(item) for item in values.get("expert_condition_reasons", ()) or ()),
+            messages=tuple(str(item) for item in values.get("verification_messages", ()) or ()),
+            app_version=str(values.get("app_version", "")),
+            engine_version=str(values.get("engine_version", "")),
+            catalog_version=str(values.get("catalog_version", "")),
+            calculated_at=str(values.get("calculated_at", "")),
+            release_id=str(values.get("release_id", "")),
+            protocol_run_id=context.protocol_run_id,
+            protocol_result_sha256=context.protocol_result_sha256,
+        )
+        expert_parts.append(PPRKDocumentPart(
+            "expert.conditions",
+            "Условия экспертного подтверждения",
+            "note",
+            (PPRKSheet("expert.conditions", "Условия экспертного подтверждения", "note"),),
+            rendered_text=expert_text,
+            include_reason="verification_with_conditions",
+        ))
+
     numbered_parts = _with_page_numbers(
-        (*service_parts, *section_parts, *graphical_parts, *appendix_parts, *external_parts)
+        (*service_parts, *expert_parts, *section_parts, *graphical_parts, *appendix_parts, *external_parts)
     )
     contents: list[PPRKContentsEntry] = []
     for part in numbered_parts:

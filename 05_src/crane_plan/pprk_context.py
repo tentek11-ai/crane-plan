@@ -665,6 +665,24 @@ def build_pprk_context(
         "stability_algorithm_version": (
             stability_result.algorithm_version if stability_result is not None else ""
         ),
+        "app_version": str(getattr(protocol, "app_version", "") or project.app_version),
+        "engine_version": str(getattr(protocol, "engine_version", "") or project.engine_version),
+        "catalog_version": str(getattr(protocol, "catalog_version", "") or project.catalog_version),
+        "calculated_at": str(getattr(protocol, "calculated_at", "") or project.calculated_at),
+        "release_id": str(getattr(protocol, "release_id", "") or project.release_id),
+        "verification_messages": tuple(str(message) for message in verification.messages),
+        "expert_condition_codes": tuple(
+            str(check.code) for check in checks
+            if bool(getattr(check, "conditional", False))
+            or bool(getattr(check, "review_required", False))
+            or str(getattr(check, "code", "")).startswith("STAGE2_LOGISTICS_REQUIRED")
+        ),
+        "expert_condition_reasons": tuple(
+            str(getattr(check, "measured_value", "") or "") for check in checks
+            if bool(getattr(check, "conditional", False))
+            or bool(getattr(check, "review_required", False))
+            or str(getattr(check, "code", "")).startswith("STAGE2_LOGISTICS_REQUIRED")
+        ),
     }
     add("crane.count", len(scenario.placements), "count", "ScenarioResult.placements", "Count of accepted crane placements")
     if passport_capacities:
