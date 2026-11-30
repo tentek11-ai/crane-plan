@@ -32,6 +32,38 @@ def sample_project():
 
 
 class ProjectIOTests(unittest.TestCase):
+    def test_project_json_persists_release_provenance_without_schema_change(self):
+        project = sample_project()
+        project.catalog_version = "3.0.0-2026-10-20"
+        project.calculated_at = "2026-11-30T12:00:00+03:00"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = create_project_folder(tmp, project)
+            path = save_project(folder, project)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            restored = load_project(path)
+
+        self.assertEqual(payload["schema_version"], 6)
+        self.assertEqual(payload["app_version"], "3.4.6")
+        self.assertEqual(payload["engine_version"], "3.2.7")
+        self.assertEqual(payload["catalog_version"], "3.0.0-2026-10-20")
+        self.assertEqual(payload["calculated_at"], "2026-11-30T12:00:00+03:00")
+        self.assertEqual(payload["release_id"], "CRANEPLAN-3.4.6")
+        self.assertEqual(restored.release_id, "CRANEPLAN-3.4.6")
+
+    def test_legacy_project_loads_with_empty_calculation_provenance(self):
+        project = sample_project()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = create_project_folder(tmp, project)
+            path = save_project(folder, project)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            for key in ("app_version", "engine_version", "catalog_version", "calculated_at", "release_id"):
+                payload.pop(key, None)
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            restored = load_project(path)
+
+        self.assertEqual(restored.app_version, "")
+        self.assertEqual(restored.calculated_at, "")
+
     def test_preliminary_plan_includes_valid_and_warning_committed_logistics(self):
         project = sample_project()
         valid = LogisticsZone(

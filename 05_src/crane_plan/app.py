@@ -87,7 +87,7 @@ from .pprk_release_workflow import (
     prepare_accepted_release, prepare_publishable_release, prepare_release, publish_release,
     release_fingerprint, release_revision_fingerprint, require_selected_protocol, source_digest,
 )
-from .release_identity import APP_VERSION
+from .release_identity import APP_VERSION, RELEASE_ID
 from .report import generate_report
 from .release_presentation import (
     external_status_from_label,
@@ -5333,6 +5333,11 @@ class CranePlanApp(tk.Tk):
             def stage_project(directory):
                 saved = replace(project)
                 saved.pprk_release = saved_release_config
+                saved.app_version = APP_VERSION
+                saved.engine_version = verification.protocol.algorithm_version
+                saved.catalog_version = verification.protocol.catalog_version
+                saved.calculated_at = verification.protocol.created_at
+                saved.release_id = RELEASE_ID
                 (directory / "sources").mkdir()
                 (directory / "reports").mkdir()
                 accepted_project_dir = self.__dict__.get("_stage1_project_dir")

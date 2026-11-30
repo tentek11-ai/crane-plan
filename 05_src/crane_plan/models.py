@@ -457,6 +457,11 @@ class ProjectInput:
     calculation_input_mode: CalculationInputMode | None = None
     standard_area_case: StandardAreaLoadCase = field(default_factory=StandardAreaLoadCase)
     accepted_stage1_sha256: str = ""
+    app_version: str = ""
+    engine_version: str = ""
+    catalog_version: str = ""
+    calculated_at: str = ""
+    release_id: str = ""
 
     def __post_init__(self) -> None:
         self.workflow_stage = WorkflowStage(self.workflow_stage)

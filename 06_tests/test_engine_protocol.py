@@ -95,6 +95,17 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(first.input_sha256, second.input_sha256)
         self.assertEqual(first.result_sha256, second.result_sha256)
 
+    def test_protocol_records_release_provenance_without_changing_engine_hashes(self):
+        protocol = make_protocol()
+
+        self.assertEqual(protocol.app_version, "3.4.6")
+        self.assertEqual(protocol.engine_version, protocol.algorithm_version)
+        self.assertEqual(protocol.release_id, "CRANEPLAN-3.4.6")
+        self.assertEqual(protocol.calculated_at, protocol.created_at)
+        self.assertEqual(protocol.catalog_version, "catalog-3")
+        self.assertEqual(protocol.input_sha256, make_protocol().input_sha256)
+        self.assertEqual(protocol.result_sha256, make_protocol().result_sha256)
+
     def test_changed_load_mass_changes_input_hash(self):
         project, _, _ = make_inputs()
         changed_load = replace(project.operations[0].load, load_kg=1001)

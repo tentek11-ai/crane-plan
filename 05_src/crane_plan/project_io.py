@@ -33,6 +33,8 @@ from .models import (
 )
 from .logistics_zones import canonicalize_legacy_logistics, sync_legacy_logistics
 from .pprk_models import PPRKReleaseConfig
+from .engine.service import ENGINE_VERSION
+from .release_identity import APP_VERSION, RELEASE_ID
 
 
 def safe_name(value: str) -> str:
@@ -123,6 +125,9 @@ def save_project(
     sync_legacy_logistics(project.site)
     payload = project.to_dict()
     payload["schema_version"] = 6
+    payload["app_version"] = project.app_version or APP_VERSION
+    payload["engine_version"] = project.engine_version or ENGINE_VERSION
+    payload["release_id"] = project.release_id or RELEASE_ID
     payload["saved_at"] = datetime.now().isoformat(timespec="seconds")
     payload["scenarios"] = scenarios or []
     payload["selected_scenario_index"] = selected_scenario_index

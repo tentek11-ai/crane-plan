@@ -16,6 +16,7 @@ from .catalog import CraneConfigurationV3
 from .constraints import PlacementEvaluation
 from .domain import ProjectSolutionV3, ProjectV3, SourceLocator
 from .verification import VerificationReport
+from ..release_identity import APP_VERSION, RELEASE_ID
 
 
 def _primitive(value: object) -> object:
@@ -70,6 +71,10 @@ class CalculationProtocolV3:
     rejected_reason_counts: tuple[tuple[str, int], ...]
     schema_version: int = 3
     warning_acceptances: tuple[tuple[str, str, str], ...] = ()
+    app_version: str = ""
+    engine_version: str = ""
+    calculated_at: str = ""
+    release_id: str = ""
 
 
 def _all_sources(
@@ -145,6 +150,10 @@ def build_protocol(
         verification=verification,
         source_locators=_all_sources(project, catalog),
         rejected_reason_counts=tuple(sorted(reason_counts.items())),
+        app_version=APP_VERSION,
+        engine_version=algorithm_version,
+        calculated_at=created_at,
+        release_id=RELEASE_ID,
     )
 
 
