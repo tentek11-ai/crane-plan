@@ -1,0 +1,56 @@
+{
+  "release_under_test": "3.4.6",
+  "project_count": 7,
+  "passed": true,
+  "comparisons": [
+    {
+      "id": "RCP-01",
+      "passed": true,
+      "differences": [],
+      "runtime_status": "VERIFIED_WITH_CONDITIONS",
+      "runtime_release_allowed": true
+    },
+    {
+      "id": "RCP-02",
+      "passed": true,
+      "differences": [],
+      "runtime_status": "VERIFIED_WITH_CONDITIONS",
+      "runtime_release_allowed": true
+    },
+    {
+      "id": "RCP-03",
+      "passed": true,
+      "differences": [],
+      "runtime_status": "VERIFIED_WITH_CONDITIONS",
+      "runtime_release_allowed": true
+    },
+    {
+      "id": "RCP-04",
+      "passed": true,
+      "differences": [],
+      "runtime_status": "VERIFIED_WITH_CONDITIONS",
+      "runtime_release_allowed": true
+    },
+    {
+      "id": "RCP-05",
+      "passed": true,
+      "differences": [],
+      "runtime_status": "VERIFIED_WITH_CONDITIONS",
+      "runtime_release_allowed": true
+    },
+    {
+      "id": "RCP-06",
+      "passed": true,
+      "differences": [],
+      "runtime_status": "VERIFIED_WITH_CONDITIONS",
+      "runtime_release_allowed": true
+    },
+    {
+      "id": "RCP-07",
+      "passed": true,
+      "differences": [],
+      "runtime_status": "VERIFIED_WITH_CONDITIONS",
+      "runtime_release_allowed": true
+    }
+  ]
+}

@@ -1,0 +1,279 @@
+{
+  "baseline_release": "3.4.5",
+  "engine_version": "3.2.7",
+  "project_count": 7,
+  "projects": [
+    {
+      "id": "RCP-01",
+      "folder_name": "RCP-01 — 2025 — Москва",
+      "project_sha256": "82e8aba187e48f8f5360da7299ffaccbb15ce7a1ba072633c1386b2dcd7db1b4",
+      "accepted_package_sha256": "96c2913b48e659e6a801163a6831a9a555fe586eec13fe1f77cdcfe4783f318b",
+      "protocol_sha256": "9350f203d1d14d6a6b068170b17a8f12a6f1731eced9d6f3d0b16aa28139f718",
+      "project_schema_version": 6,
+      "protocol_schema_version": 3,
+      "engine_version": "3.2.7",
+      "catalog_version": "3.0.0-2026-10-20",
+      "input_sha256": "b364e2f76e55213b273a3471dea28c5b90e5dfb5e0cb276e6ac828a1f42368a1",
+      "result_sha256": "0fddf5c1f04ec5ec20b20a29ebf477c66a6331c23d680c45b8b1a74e18802b42",
+      "verification_status": "VALID_WITH_CONDITIONS",
+      "failed_check_count": 0,
+      "review_check_count": 1,
+      "condition_codes": [
+        "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+      ],
+      "condition_reasons": [
+        "UNLOADING_SOURCE_MISSING"
+      ],
+      "selected_variant_id": "VAR-0113F55914170BA3",
+      "canonical_sha256": "2c5bb200a195b292490303d01e07e7243ab766392b3f37fab874a8cd08132668",
+      "placements": [
+        {
+          "crane_id": "SCENARIO-1-CRANE-1",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-55M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 55.0,
+          "x_m": -46.96954,
+          "y_m": 12.856831,
+          "accepted_height_m": 28.0,
+          "jib_bottom_m": 25.9
+        },
+        {
+          "crane_id": "SCENARIO-1-CRANE-2",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-40M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 40.0,
+          "x_m": -40.96954,
+          "y_m": 61.856831,
+          "accepted_height_m": 24.9,
+          "jib_bottom_m": 22.8
+        }
+      ]
+    },
+    {
+      "id": "RCP-02",
+      "folder_name": "RCP-02 — 2026 — Москва",
+      "project_sha256": "46afc089a45367d89c9af758c3e5be0f3f334d215e1c7f51b0466c33a14fad35",
+      "accepted_package_sha256": "41a4b66987ecddc1ccd8a5b28d44c717984006dfb4fefa3e9df4d74b575439d5",
+      "protocol_sha256": "6e513037a059171f5d54609212dc418232bd8841983ff1eaa35940b01807404e",
+      "project_schema_version": 6,
+      "protocol_schema_version": 3,
+      "engine_version": "3.2.7",
+      "catalog_version": "3.0.0-2026-10-20",
+      "input_sha256": "2f0ecbd124ceae0584b819d8da3c7bfcc844ddef1b4035f020e5626b6f7baf81",
+      "result_sha256": "4f25efe82ba6c7edc79caf910044096edee0a93ca40a8138ac13f06c967b7bf7",
+      "verification_status": "VALID_WITH_CONDITIONS",
+      "failed_check_count": 0,
+      "review_check_count": 1,
+      "condition_codes": [
+        "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+      ],
+      "condition_reasons": [
+        "UNLOADING_SOURCE_MISSING"
+      ],
+      "selected_variant_id": "VAR-8E76C29AE434B08E",
+      "canonical_sha256": "af5f945e60bb06bd50cf25817936df9854cf9520ec5595e33d9c1d64414247d9",
+      "placements": [
+        {
+          "crane_id": "SCENARIO-1-CRANE-1",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-35M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 35.0,
+          "x_m": -12.679745,
+          "y_m": 9.377835,
+          "accepted_height_m": 30.8,
+          "jib_bottom_m": 28.7
+        }
+      ]
+    },
+    {
+      "id": "RCP-03",
+      "folder_name": "RCP-03 — 2027 — Москва",
+      "project_sha256": "9f6b2829aaa6fef2d88fef21f106d5a8e68c80641915096b2efeb0a6ad6000f2",
+      "accepted_package_sha256": "c89b66066a26589bcd8277f41dcaaf90d7ab4e356e7985d319ca6623f6c9ee98",
+      "protocol_sha256": "b48d2e25046fc89038ceacbbbb872ce9e4f3c9fad557a65d4325e3aa4a11f83d",
+      "project_schema_version": 6,
+      "protocol_schema_version": 3,
+      "engine_version": "3.2.7",
+      "catalog_version": "3.0.0-2026-10-20",
+      "input_sha256": "3691c4b54f3e44f31bc6d0739222e677ff608dfe0c35a19095534736069f8329",
+      "result_sha256": "5b793d0468d924559e9bfb9ac2af876e38c76a31043bc29ef12a6c5ef61a91c6",
+      "verification_status": "VALID_WITH_CONDITIONS",
+      "failed_check_count": 0,
+      "review_check_count": 1,
+      "condition_codes": [
+        "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+      ],
+      "condition_reasons": [
+        "UNLOADING_SOURCE_MISSING"
+      ],
+      "selected_variant_id": "VAR-881A3AF5DFBB4B96",
+      "canonical_sha256": "c9644dad64685fea904f4d9d1b849a05e233127ba7446fa58b2d3aabfbe3bfb2",
+      "placements": [
+        {
+          "crane_id": "SCENARIO-1-CRANE-1",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-50M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 50.0,
+          "x_m": -36.037373,
+          "y_m": -10.521705,
+          "accepted_height_m": 49.4,
+          "jib_bottom_m": 47.3
+        }
+      ]
+    },
+    {
+      "id": "RCP-04",
+      "folder_name": "RCP-04 — 2027 — Люберцы",
+      "project_sha256": "38255ab1762d705fed3a0330bd6158a8d0e847da712f2dc3f52f7ee5bc829776",
+      "accepted_package_sha256": "a083e0a388e375dee5efb85000e46277cf2355c04055dc819828736bf9bfe942",
+      "protocol_sha256": "7b38bdd7a2f893443a9b8cf3d168f09120558b6855dc23219a4ed6c2dc1510ec",
+      "project_schema_version": 6,
+      "protocol_schema_version": 3,
+      "engine_version": "3.2.7",
+      "catalog_version": "3.0.0-2026-10-20",
+      "input_sha256": "7b86c5c9be9280fdb3a2eae33b60c36d20211551fdef6b8d29563da0bd6f311c",
+      "result_sha256": "8b2d818a2546a198c758670473d07f81d4b6bc8ff298a492397d3d28b3785483",
+      "verification_status": "VALID_WITH_CONDITIONS",
+      "failed_check_count": 0,
+      "review_check_count": 1,
+      "condition_codes": [
+        "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+      ],
+      "condition_reasons": [
+        "UNLOADING_SOURCE_MISSING"
+      ],
+      "selected_variant_id": "VAR-4E7E099CFFD9144A",
+      "canonical_sha256": "69f38e38b9042a9929f351514ab93cbf46bf780ff3735093b9da0a17f75da699",
+      "placements": [
+        {
+          "crane_id": "SCENARIO-1-CRANE-1",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-50M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 50.0,
+          "x_m": 53.964178,
+          "y_m": -13.097494,
+          "accepted_height_m": 22.8,
+          "jib_bottom_m": 20.7
+        }
+      ]
+    },
+    {
+      "id": "RCP-05",
+      "folder_name": "RCP-05 — 2027 — Москва (требует подтверждения)",
+      "project_sha256": "34ad09257e29a4bc484753b9606fa9603b816553ec34259d814d0db2f1f9b6b1",
+      "accepted_package_sha256": "b62f4e21a646f16165ed6ddeb295b7e4ee4e3eda37063ebd35be9c2197fa4e58",
+      "protocol_sha256": "1d46f62ce31c773d82163a73a953dd4c38c4005421cd7ead1e6849e7b2e439af",
+      "project_schema_version": 6,
+      "protocol_schema_version": 3,
+      "engine_version": "3.2.7",
+      "catalog_version": "3.0.0-2026-10-20",
+      "input_sha256": "d07675b0734bea2508a61b1460954983c9d916138f3eda52dc3d988a166814ba",
+      "result_sha256": "cb56d2ae973f67296428dacb8e2f5b7e06f7e61a68373707b9c1baf43de5fd52",
+      "verification_status": "VALID_WITH_CONDITIONS",
+      "failed_check_count": 0,
+      "review_check_count": 1,
+      "condition_codes": [
+        "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+      ],
+      "condition_reasons": [
+        "UNLOADING_SOURCE_MISSING"
+      ],
+      "selected_variant_id": "VAR-01B3DAFBA00259C3",
+      "canonical_sha256": "f876c507eefe810bc421b748252a7c60d5d50973f67ac4b9c8491a451d55d275",
+      "placements": [
+        {
+          "crane_id": "SCENARIO-1-CRANE-1",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-55M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 55.0,
+          "x_m": -12.214939,
+          "y_m": -44.608245,
+          "accepted_height_m": 30.8,
+          "jib_bottom_m": 28.7
+        }
+      ]
+    },
+    {
+      "id": "RCP-06",
+      "folder_name": "RCP-06 — 2028 — Дмитровский городской округ",
+      "project_sha256": "3f0d93257d65fa32e3fc92df521c362368de257e1d9d82f5820873378058f1ad",
+      "accepted_package_sha256": "f3ca2736abb53474f170ff4aa5d42a02ad6987e2677e1aa05bb8b196fc2a6c1d",
+      "protocol_sha256": "4cab2e4680f8213053501dc067db628a8b60a869687d4e5add0f3282f8df5830",
+      "project_schema_version": 6,
+      "protocol_schema_version": 3,
+      "engine_version": "3.2.7",
+      "catalog_version": "3.0.0-2026-10-20",
+      "input_sha256": "d7eed73483ddd8a54bb2e7eb8855d81410a21d19a4c992d14d07163a51e654f6",
+      "result_sha256": "75e98b19ffe4e5dd0752f14fbc39e6e0d361a917b14d494c8f2d906232231e57",
+      "verification_status": "VALID_WITH_CONDITIONS",
+      "failed_check_count": 0,
+      "review_check_count": 1,
+      "condition_codes": [
+        "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+      ],
+      "condition_reasons": [
+        "UNLOADING_SOURCE_MISSING"
+      ],
+      "selected_variant_id": "VAR-3406A87A97372F05",
+      "canonical_sha256": "154dd5a9254710efa136c5ae0668dbbd3ac4e92d672d5e17c2ea144eb6318478",
+      "placements": [
+        {
+          "crane_id": "SCENARIO-1-CRANE-1",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-55M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 55.0,
+          "x_m": -55.033263,
+          "y_m": 18.545719,
+          "accepted_height_m": 64.4,
+          "jib_bottom_m": 62.3
+        },
+        {
+          "crane_id": "SCENARIO-1-CRANE-2",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-40M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 40.0,
+          "x_m": -1.033263,
+          "y_m": -17.454281,
+          "accepted_height_m": 59.4,
+          "jib_bottom_m": 57.3
+        }
+      ]
+    },
+    {
+      "id": "RCP-07",
+      "folder_name": "RCP-07 — 2026 — Москва",
+      "project_sha256": "b321bbb82ab5148856c94b240b0099efc69d739b5108cff4cd988b4c1d550952",
+      "accepted_package_sha256": "8238f6c1e03934d0efbe28c32547d9d52bbdb2074b83a77695bad6cf9c55b532",
+      "protocol_sha256": "f65d433675bbce817abf20d611e16f3aadb26057ac4310068815faf06bc94ee4",
+      "project_schema_version": 6,
+      "protocol_schema_version": 3,
+      "engine_version": "3.2.7",
+      "catalog_version": "3.0.0-2026-10-20",
+      "input_sha256": "b953017226e28e57341884d9463f0902ba4a0a92545e1ec889fa214f54876189",
+      "result_sha256": "5ce21e0431dd1f23cc3f12819fc1dbd6ea66871f0e85a315c129b9d8affd5c11",
+      "verification_status": "VALID_WITH_CONDITIONS",
+      "failed_check_count": 0,
+      "review_check_count": 1,
+      "condition_codes": [
+        "STAGE2_LOGISTICS_REQUIRED:CONTINUOUS_SERVICE_REGION"
+      ],
+      "condition_reasons": [
+        "UNLOADING_SOURCE_MISSING"
+      ],
+      "selected_variant_id": "VAR-C508F33541A66B47",
+      "canonical_sha256": "062438e355bfc92a9dff3e492a78c16c88aa58a2f0bf4d0ab31bcee19debb3b7",
+      "placements": [
+        {
+          "crane_id": "SCENARIO-1-CRANE-1",
+          "configuration_id": "LIEBHERR-130-ECB-6-60-V3@JIB-55M",
+          "model": "130 EC-B 6",
+          "jib_length_m": 55.0,
+          "x_m": -3.13913,
+          "y_m": 13.062183,
+          "accepted_height_m": 49.4,
+          "jib_bottom_m": 47.3
+        }
+      ]
+    }
+  ]
+}
