@@ -299,8 +299,18 @@ def _merge_vector_background(overlay_page, source: Path, left: float, bottom: fl
     return result
 
 
-def _resolved_plan_danger_offset(project: ProjectInput) -> float | None:
-    """Resolve the optional legacy danger envelope used by `_plan_page`."""
+def _resolved_plan_danger_offset(
+    project: ProjectInput,
+    verified_danger_zone_offset_m: float | None = None,
+    require_verified_danger_zone: bool = False,
+) -> float | None:
+    """Resolve the exact danger envelope used by the plan viewport and drawing."""
+    if require_verified_danger_zone:
+        if verified_danger_zone_offset_m is None and project.work_points:
+            raise ValueError("Для графического листа отсутствует подтверждённый вылет опасной зоны")
+        return verified_danger_zone_offset_m
+    if verified_danger_zone_offset_m is not None:
+        return verified_danger_zone_offset_m
     try:
         offsets = [
             danger_zone_offset_from_outer_edge(
@@ -344,7 +354,12 @@ def _plan_page(
     # engineering overlays share one calibrated transform.
     from .plan_viewport import build_plan_viewport
     from .pprk_sheets import calculated_plan_world_bounds
-    world_bounds=calculated_plan_world_bounds(project,scenario,verified_danger_zone_offset_m)
+    danger_offset = _resolved_plan_danger_offset(
+        project,
+        verified_danger_zone_offset_m,
+        require_verified_danger_zone,
+    )
+    world_bounds=calculated_plan_world_bounds(project,scenario,danger_offset)
     viewport=build_plan_viewport(project,(width,height),(left,bottom,draw_w,draw_h),world_bounds)
     if draw_source:
         viewport.draw_background(canvas)
@@ -372,15 +387,6 @@ def _plan_page(
         canvas.setFillColor(colors.HexColor("#666666"))
         canvas.setFont(font, 6)
         canvas.drawString(label_x + 2 * mm, label_y + 2 * mm, "Предложение — не подтверждено")
-    danger_offset = verified_danger_zone_offset_m
-    if require_verified_danger_zone and danger_offset is None and project.work_points:
-        raise ValueError("Для графического листа отсутствует подтверждённый вылет опасной зоны")
-    if danger_offset is None and not require_verified_danger_zone:
-        try:
-            offsets=[danger_zone_offset_from_outer_edge(wp.level_m,project.loads[wp.load_index].largest_dimension_m) for wp in project.work_points if 0<=wp.load_index<len(project.loads)]
-            danger_offset=max(offsets) if offsets else None
-        except NormativeInputError:
-            danger_offset=None
     if danger_offset is not None:
         canvas.setDash(5,3); _draw_polygon(canvas,offset_polygon(project.site.building,danger_offset),transform,colors.HexColor("#D00000"),None,1.0); canvas.setDash()
     visible_work_points = [

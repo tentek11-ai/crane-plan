@@ -592,6 +592,25 @@ class PPRKSheetTests(unittest.TestCase):
             text = "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
         self.assertIn("12.75", text)
 
+    def test_legacy_site_plan_resolves_danger_offset_before_building_viewport(self):
+        from crane_plan.pprk_sheets import calculated_plan_world_bounds
+        from crane_plan.report import _plan_page, _resolved_plan_danger_offset
+
+        project = _project(); scenario = _scenario()
+        expected = _resolved_plan_danger_offset(project)
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "crane_plan.pprk_sheets.calculated_plan_world_bounds",
+            wraps=calculated_plan_world_bounds,
+        ) as bounds:
+            canvas = Canvas(str(Path(tmp) / "legacy-plan.pdf"))
+            _plan_page(canvas, project, scenario, 1)
+            canvas.save()
+
+        self.assertTrue(
+            any(len(call.args) >= 3 and call.args[2] == expected for call in bounds.call_args_list),
+            bounds.call_args_list,
+        )
+
     def test_full_intensity_vector_plan_remains_vector_in_bundle_graphical_sheet(self):
         project = _project()
         scenario = _scenario()
