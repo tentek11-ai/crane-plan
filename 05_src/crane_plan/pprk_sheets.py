@@ -110,6 +110,7 @@ class CalculatedSheetRenderContext:
     scenario_index: int = 0
     protocol_run_id: str = ""
     protocol_result_sha256: str = ""
+    draw_plan_underlay: bool = True
 
 
 _FORMATS = (
@@ -434,10 +435,13 @@ def _format_for_kind(
             min_x, min_y, max_x, max_y = calculated_plan_world_bounds(
                 project, scenario, verified_danger_zone_offset_m
             )
-        # The main plan is issued at 1:200.  СОЗР sheets reserve a fixed
-        # 170 mm band for their point table and may use 1:286 for the plan
-        # viewport; labels and line weights remain at their paper sizes.
-        plot_scale = 3.5 if kind in {"sozr", "route_plan"} else 5.0
+        from .plan_viewport import combined_plan_world_bounds
+        min_x, min_y, max_x, max_y = combined_plan_world_bounds(
+            project, (min_x, min_y, max_x, max_y)
+        )
+        # Every plan-based sheet is first attempted at the nominal 1:200.
+        # СОЗР sheets reserve a fixed 170 mm band for their point table.
+        plot_scale = 5.0
         reserve = 170.0 if kind in {"sozr", "route_plan"} else 0.0
         required = (
             0.0,
@@ -459,7 +463,7 @@ def _drawing_rect_for_kind(kind: str, sheet_format: SheetFormat) -> tuple[float,
     if kind in {"sozr", "route_plan"}:
         return (20 * mm, 70 * mm, max(225 * mm, width - 195 * mm), height - 92 * mm)
     if kind == "joint_work_plan":
-        return (22 * mm, 48 * mm, min(260 * mm, width - 29 * mm), height - 68 * mm)
+        return (22 * mm, 48 * mm, max(250 * mm, width - 170 * mm), height - 68 * mm)
     return (22 * mm, 48 * mm, width - 29 * mm, height - 68 * mm)
 
 
@@ -764,6 +768,7 @@ def _draw_calculated_sheet_content(
             stage_label=stage_label,
             verified_danger_zone_offset_m=context.verified_danger_zone_offset_m,
             require_verified_danger_zone=context.require_verified_danger_zone,
+            draw_source=context.draw_plan_underlay,
         )
     elif sheet.render_kind == "vertical_section":
         drawing = sheet.section_drawing or _fitting_section_drawing(
@@ -787,9 +792,17 @@ def _draw_calculated_sheet_content(
             title_prefix=title_prefix,
             point_start=sheet.item_start,
             point_end=sheet.item_end,
+            draw_source=context.draw_plan_underlay,
         )
     elif sheet.render_kind == "joint_work_plan":
-        report._coordination_page(canvas, context.project, scenario, context.scenario_index + 1, sheet.designation)
+        report._coordination_page(
+            canvas,
+            context.project,
+            scenario,
+            context.scenario_index + 1,
+            sheet.designation,
+            draw_source=context.draw_plan_underlay,
+        )
     elif sheet.render_kind == "joint_work_schedule":
         if scenario.joint_plan is None:
             raise ValueError("График совместной работы требует подтвержденный план двух кранов")

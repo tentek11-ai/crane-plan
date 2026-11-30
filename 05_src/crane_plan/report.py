@@ -282,11 +282,18 @@ def _pdf_layout(source: Path, render_scale: float, left: float, bottom: float, d
 
 def _merge_vector_background(overlay_page, source: Path, left: float, bottom: float, shown_w: float, shown_h: float):
     from pypdf import PdfReader, PdfWriter, Transformation
-    src=PdfReader(str(source)).pages[0]
+    from pypdf.generic import RectangleObject
+    source_holder=PdfWriter(clone_from=str(source)); src=source_holder.pages[0]
     if src.get("/Rotate",0): src.transfer_rotation_to_content()
+    crop=src.cropbox
+    crop_left,crop_bottom=float(crop.left),float(crop.bottom)
+    crop_width,crop_height=float(crop.width),float(crop.height)
+    src.add_transformation(Transformation().translate(-crop_left,-crop_bottom))
+    src.mediabox=RectangleObject((0,0,crop_width,crop_height))
+    src.cropbox=RectangleObject((0,0,crop_width,crop_height))
     width,height=float(overlay_page.mediabox.width),float(overlay_page.mediabox.height)
     holder=PdfWriter(); result=holder.add_blank_page(width=width,height=height)
-    transform=Transformation().scale(shown_w/float(src.mediabox.width),shown_h/float(src.mediabox.height)).translate(left,bottom)
+    transform=Transformation().scale(shown_w/crop_width,shown_h/crop_height).translate(left,bottom)
     result.merge_transformed_page(src,transform,over=False)
     result.merge_page(overlay_page,over=True)
     return result
@@ -832,7 +839,15 @@ def _installation_page(canvas: Canvas, project: ProjectInput, sheet_number: int)
     _sheet_frame(canvas,project,"Последовательность подъёма и монтажа",str(sheet_number)); canvas.restoreState(); canvas.showPage()
 
 
-def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult | None, variant_number: int, sheet_number: int):
+def _coordination_page(
+    canvas: Canvas,
+    project: ProjectInput,
+    scenario: ScenarioResult | None,
+    variant_number: int,
+    sheet_number: int,
+    *,
+    draw_source: bool = True,
+):
     font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     canvas.drawString(22*mm,height-13*mm,f"СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ. ВАРИАНТ {variant_number}")
     if scenario is None or len(scenario.placements)<2 or not scenario.joint_plan:
@@ -841,7 +856,7 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
         canvas.setFont(font,8); canvas.drawString(25*mm,height-52*mm,"Лист сохранён в составе ППРк как резерв для последующей корректировки.")
         _sheet_frame(canvas,project,"Совместная работа двух кранов",str(sheet_number)); canvas.restoreState(); canvas.showPage(); return
     joint=scenario.joint_plan; placements=scenario.placements[:2]
-    draw_left,draw_bottom,draw_w,draw_h=22*mm,48*mm,260*mm,height-68*mm
+    draw_left,draw_bottom,draw_w,draw_h=22*mm,48*mm,max(250*mm,width-170*mm),height-68*mm
     from .plan_viewport import build_plan_viewport
     from .pprk_sheets import calculated_plan_world_bounds
     viewport=build_plan_viewport(
@@ -850,7 +865,8 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
         (draw_left,draw_bottom,draw_w,draw_h),
         calculated_plan_world_bounds(project,scenario),
     )
-    viewport.draw_background(canvas)
+    if draw_source:
+        viewport.draw_background(canvas)
     transform=viewport.point
     _draw_polygon(canvas,project.site.boundary,transform,colors.black,None,1.1)
     _draw_polygon(canvas,project.site.building,transform,colors.HexColor("#0066CC"),colors.HexColor("#DCE6F1"),1.6)
@@ -868,7 +884,7 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
         tower_edge=transform((p.x+joint.tower_protection_radius_m,p.y)); _draw_tower_protection(canvas,center,abs(tower_edge[0]-center[0]),color)
         _draw_sector_overlay(canvas,center,radius,p,color)
         _draw_tower_crane_plan(canvas,center,target,radius,color,f"К{index}: {p.model}")
-    table_x=292*mm; table_y=height-27*mm
+    table_x=draw_left+draw_w+10*mm; table_y=height-27*mm
     separation, clearance = _joint_vertical_geometry(scenario)
     rows=[["Параметр","Расчётное значение"],["Расстояние между осями",f"{joint.axis_distance_m:.1f} м"],["Рабочий горизонтальный разрыв",f"не менее {joint.working_horizontal_clearance_m:.1f} м"],["Разведение осей стрел",f"{separation:.1f} м = {joint.jib_structural_height_m:.1f} + {clearance:.1f}; зазор ≥{joint.minimum_vertical_clearance_m:.1f} м"],["Стоянка: горизонталь / вертикаль",f"{joint.parking_horizontal_clearance_m:.1f} / 1.0 м"],["Защитный габарит башен",f"{joint.tower_protection_radius_m:.1f} + {joint.tower_protection_radius_m:.1f} = {joint.combined_tower_envelope_m:.1f} м"],["Площадь общей зоны",f"{joint.overlap_area_m2:.1f} м²"],["Приоритет / верхний кран",f"К{joint.priority_crane_index} / К{joint.higher_crane_index}"]]
     for index,p in enumerate(placements,1):
@@ -1089,6 +1105,9 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
         draw_calculated_sheet,
         expand_bundle_graphical_parts,
         plan_calculated_sheets,
+        _drawing_rect_for_kind,
+        _sozr_world_bounds,
+        calculated_plan_world_bounds,
     )
 
     if selected_pages is not None:
@@ -1156,6 +1175,15 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
         if any(page_map[plan.sheet_id] != len(text_pages) + index for index, plan in enumerate(plans, 1)):
             raise ValueError("Нарушена карта физических графических листов")
         binding = bundle.calculation_binding
+        from .pdf_workspace import normalize_crop_box
+        plan_source = Path(project.source_plan_pdf) if project.source_plan_pdf else None
+        vector_plan_underlay = bool(
+            plan_source
+            and plan_source.is_file()
+            and project.plan_m_per_pixel > 0
+            and project.plan_background_intensity >= 1.0
+            and normalize_crop_box(project.plan_crop_box) == (0.0, 0.0, 1.0, 1.0)
+        )
         render_context = CalculatedSheetRenderContext(
             project,
             scenario,
@@ -1164,6 +1192,7 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
             scenario_index=binding.scenario_index if binding else 0,
             protocol_run_id=binding.protocol_run_id if binding else "",
             protocol_result_sha256=binding.protocol_result_sha256 if binding else "",
+            draw_plan_underlay=not vector_plan_underlay,
         )
         for plan in plans:
             packet = io.BytesIO()
@@ -1174,7 +1203,31 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
             generated = PdfReader(packet)
             if len(generated.pages) != 1:
                 raise ValueError(f"Лист {plan.sheet_id} должен формировать ровно одну страницу")
-            writer.add_page(generated.pages[0])
+            generated_page = generated.pages[0]
+            if vector_plan_underlay and plan.render_kind in {
+                "site_plan", "sozr", "route_plan", "joint_work_plan"
+            }:
+                from .plan_viewport import build_plan_viewport
+                bounds = (
+                    _sozr_world_bounds(scenario, plan.crane_index)
+                    if plan.render_kind in {"sozr", "route_plan"}
+                    else calculated_plan_world_bounds(
+                        project,
+                        scenario,
+                        render_context.verified_danger_zone_offset_m,
+                    )
+                )
+                viewport = build_plan_viewport(
+                    project,
+                    plan.sheet_format.page_size,
+                    _drawing_rect_for_kind(plan.render_kind, plan.sheet_format),
+                    bounds,
+                )
+                if viewport.background_rect is not None:
+                    generated_page = _merge_vector_background(
+                        generated_page, plan_source, *viewport.background_rect
+                    )
+            writer.add_page(generated_page)
         for index, appendix in enumerate(appendices, len(text_pages) + len(plans) + 1):
             packet = io.BytesIO()
             appendix_canvas = Canvas(packet)

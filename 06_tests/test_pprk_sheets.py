@@ -368,6 +368,29 @@ class PPRKSheetTests(unittest.TestCase):
         self.assertEqual(plan.sheet_format.name, "A1")
         self.assertGreater(plan.actual_scale_denominator, 200)
 
+    def test_route_plan_preserves_nominal_one_to_two_hundred_when_a2_is_required(self):
+        from crane_plan.pprk_sheets import plan_calculated_sheets
+
+        project = _project()
+        scenario = _scenario()
+        scenario.placements[0].sozr_plan = replace(
+            scenario.placements[0].sozr_plan,
+            technical_radius_m=30,
+            points=(),
+        )
+        route = plan_calculated_sheets(_bundle(("ROUTE_PLAN",)), project, scenario)[0]
+
+        self.assertEqual(route.sheet_format.name, "A2")
+        self.assertLessEqual(route.actual_scale_denominator, 200.01)
+
+    def test_joint_work_plan_uses_available_a1_width_instead_of_fixed_a3_viewport(self):
+        from reportlab.lib.units import mm
+        from crane_plan.pprk_sheets import _FORMATS, _drawing_rect_for_kind
+
+        drawing = _drawing_rect_for_kind("joint_work_plan", _FORMATS[-1])
+
+        self.assertGreater(drawing[2], 500 * mm)
+
     def test_oversized_plan_auto_fits_a1_and_prints_actual_scale(self):
         from crane_plan.pprk_sheets import (
             CalculatedSheetRenderContext,
@@ -542,6 +565,28 @@ class PPRKSheetTests(unittest.TestCase):
             generate_report(path, _project(), [selected], bundle=bundle)
             text = "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
         self.assertIn("12.75", text)
+
+    def test_full_intensity_vector_plan_remains_vector_in_bundle_graphical_sheet(self):
+        project = _project()
+        scenario = _scenario()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "vector-plan.pdf"
+            source_canvas = Canvas(str(source), pagesize=(400, 300))
+            source_canvas.drawString(80, 150, "VECTOR-UNDERLAY-MARKER")
+            source_canvas.save()
+            project.source_plan_pdf = str(source)
+            project.plan_render_scale = 1.5
+            project.plan_m_per_pixel = 0.25
+            project.plan_origin_x_px = 300
+            project.plan_origin_y_px = 225
+            project.plan_background_intensity = 1.0
+            project.plan_crop_box = (0.0, 0.0, 1.0, 1.0)
+            output = Path(tmp) / "vector-bundle.pdf"
+
+            generate_report(output, project, [scenario], bundle=_bound_bundle(("SITE_PLAN",), scenario))
+            text = "\n".join(page.extract_text() or "" for page in PdfReader(str(output)).pages)
+
+        self.assertIn("VECTOR-UNDERLAY-MARKER", text)
 
     def test_unknown_graphical_reference_is_rejected_not_silently_removed(self):
         from crane_plan.pprk_sheets import plan_calculated_sheets

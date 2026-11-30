@@ -9,7 +9,7 @@ from typing import Callable
 from reportlab.lib.utils import ImageReader
 
 from .models import ProjectInput
-from .pdf_workspace import render_page
+from .pdf_workspace import render_page, rendered_crop_size
 
 
 Point = tuple[float, float]
@@ -47,6 +47,37 @@ def _scale_denominator(points_per_metre: float) -> float:
     return 1000.0 / millimetres_per_metre
 
 
+def calibrated_plan_world_bounds(project: ProjectInput) -> tuple[float, float, float, float] | None:
+    """Return the displayed source-plan crop in calibrated world metres."""
+    source = Path(project.source_plan_pdf) if project.source_plan_pdf else None
+    if not (source and source.is_file() and project.plan_m_per_pixel > 0):
+        return None
+    pixel_w, pixel_h = rendered_crop_size(
+        source, 0, project.plan_render_scale, project.plan_crop_box
+    )
+    return (
+        -project.plan_origin_x_px * project.plan_m_per_pixel,
+        (project.plan_origin_y_px - pixel_h) * project.plan_m_per_pixel,
+        (pixel_w - project.plan_origin_x_px) * project.plan_m_per_pixel,
+        project.plan_origin_y_px * project.plan_m_per_pixel,
+    )
+
+
+def combined_plan_world_bounds(
+    project: ProjectInput,
+    engineering_bounds: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    source_bounds = calibrated_plan_world_bounds(project)
+    if source_bounds is None:
+        return engineering_bounds
+    return (
+        min(source_bounds[0], engineering_bounds[0]),
+        min(source_bounds[1], engineering_bounds[1]),
+        max(source_bounds[2], engineering_bounds[2]),
+        max(source_bounds[3], engineering_bounds[3]),
+    )
+
+
 def build_plan_viewport(
     project: ProjectInput,
     page_size: tuple[float, float],
@@ -65,26 +96,31 @@ def build_plan_viewport(
         source and source.is_file() and project.plan_m_per_pixel > 0
     )
     if calibrated:
-        from pypdf import PdfReader
-
-        page = PdfReader(str(source)).pages[0]
-        x0, y0, x1, y1 = project.plan_crop_box
-        pixel_w = float(page.mediabox.width) * project.plan_render_scale * (x1 - x0)
-        pixel_h = float(page.mediabox.height) * project.plan_render_scale * (y1 - y0)
+        pixel_w, pixel_h = rendered_crop_size(source, 0, project.plan_render_scale, project.plan_crop_box)
         if pixel_w <= 0 or pixel_h <= 0:
             raise ValueError("Окно подложки плана должно иметь положительную площадь")
-        scale = min(draw_w / pixel_w, draw_h / pixel_h)
-        shown_w, shown_h = pixel_w * scale, pixel_h * scale
-        image_left = left + (draw_w - shown_w) / 2
-        image_bottom = bottom + (draw_h - shown_h) / 2
+
+        source_min_x, source_min_y, source_max_x, source_max_y = calibrated_plan_world_bounds(project)
+        union_min_x, union_min_y, union_max_x, union_max_y = combined_plan_world_bounds(project, world_bounds)
+        union_w = union_max_x - union_min_x
+        union_h = union_max_y - union_min_y
+        if union_w <= 0 or union_h <= 0:
+            raise ValueError("Инженерные границы планового листа должны иметь положительную площадь")
+        points_per_metre = min(draw_w / union_w, draw_h / union_h)
+        shown_union_w = union_w * points_per_metre
+        shown_union_h = union_h * points_per_metre
+        plot_left = left + (draw_w - shown_union_w) / 2
+        plot_bottom = bottom + (draw_h - shown_union_h) / 2
 
         def transform(point: Point) -> Point:
-            px = project.plan_origin_x_px + point[0] / project.plan_m_per_pixel
-            py = project.plan_origin_y_px - point[1] / project.plan_m_per_pixel
             return (
-                image_left + px * scale,
-                image_bottom + (pixel_h - py) * scale,
+                plot_left + (point[0] - union_min_x) * points_per_metre,
+                plot_bottom + (point[1] - union_min_y) * points_per_metre,
             )
+
+        image_left, image_bottom = transform((source_min_x, source_min_y))
+        shown_w = (source_max_x - source_min_x) * points_per_metre
+        shown_h = (source_max_y - source_min_y) * points_per_metre
 
         return PlanViewport(
             transform,
@@ -97,7 +133,7 @@ def build_plan_viewport(
                 project.plan_crop_box,
                 project.plan_background_intensity,
             ),
-            _scale_denominator(scale / project.plan_m_per_pixel),
+            _scale_denominator(points_per_metre),
         )
 
     min_x, min_y, max_x, max_y = world_bounds

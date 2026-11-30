@@ -164,6 +164,39 @@ def render_page(
         pdf.close()
 
 
+def rendered_crop_size(
+    path: str | Path,
+    page_index: int = 0,
+    scale: float = 1.5,
+    crop_box: tuple[float, float, float, float] | list[float] | None = None,
+) -> tuple[int, int]:
+    """Return the exact oriented pixel dimensions used by ``render_page``."""
+    path = Path(path)
+    _validate_pdf_file(path)
+    if scale <= 0 or scale > MAX_RENDER_SCALE:
+        raise ValueError(f"Масштаб рендеринга должен быть больше 0 и не более {MAX_RENDER_SCALE}")
+    pdf = pdfium.PdfDocument(str(path))
+    if len(pdf) > MAX_PDF_PAGES:
+        pdf.close()
+        raise ValueError(f"PDF содержит более {MAX_PDF_PAGES} страниц")
+    page = None
+    try:
+        if page_index < 0 or page_index >= len(pdf):
+            raise IndexError("Номер страницы вне диапазона")
+        page = pdf[page_index]
+        oriented_width, oriented_height = page.get_size()
+        full_size = (
+            max(1, round(oriented_width * scale)),
+            max(1, round(oriented_height * scale)),
+        )
+        left, top, right, bottom = crop_pixel_box(full_size, crop_box)
+        return right - left, bottom - top
+    finally:
+        if page is not None:
+            page.close()
+        pdf.close()
+
+
 def calibration_m_per_pixel(p1: tuple[float, float], p2: tuple[float, float], known_distance_m: float) -> float:
     pixel_distance = hypot(p2[0] - p1[0], p2[1] - p1[1])
     if pixel_distance <= 0 or known_distance_m <= 0:

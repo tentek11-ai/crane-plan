@@ -117,6 +117,7 @@ def draw_sozr_sheet(
     title_prefix: str = "СОЗР",
     point_start: int = 0,
     point_end: int | None = None,
+    draw_source: bool = True,
 ) -> None:
     font = _font(); width, height = canvas._pagesize
     canvas.saveState()
@@ -139,7 +140,8 @@ def draw_sozr_sheet(
         drawing,
         (min_x,min_y,max_x,max_y),
     )
-    viewport.draw_background(canvas)
+    if draw_source:
+        viewport.draw_background(canvas)
     transform=viewport.point
     cx,cy=transform((sozr_plan.crane_x,sozr_plan.crane_y)); edge,_=transform((sozr_plan.crane_x+sozr_plan.technical_radius_m,sozr_plan.crane_y))
     for contour in sozr_plan.admissible_contours:
