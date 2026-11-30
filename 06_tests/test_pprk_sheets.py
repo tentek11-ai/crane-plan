@@ -307,15 +307,48 @@ class PPRKSheetTests(unittest.TestCase):
         self.assertIn("МАРШРУТЫ ПОДАЧИ", text)
         self.assertIn("К1-1", text)
 
-    def test_planner_fails_closed_when_required_scale_cannot_preserve_readability_on_a1(self):
+    def test_planner_auto_fits_required_plan_extents_on_a1(self):
         from crane_plan.pprk_sheets import plan_calculated_sheets
 
         project = _project()
         project.site.boundary = [(-100, -80), (100, -80), (100, 80), (-100, 80)]
-        with self.assertRaisesRegex(ValueError, "A1"):
-            plan_calculated_sheets(_bundle(("SITE_PLAN",)), project, _scenario())
+        plan, = plan_calculated_sheets(_bundle(("SITE_PLAN",)), project, _scenario())
+        self.assertEqual(plan.sheet_format.name, "A1")
+        self.assertGreater(plan.actual_scale_denominator, 200)
 
-    def test_far_restricted_zone_and_two_hundred_metre_section_fail_before_rendering(self):
+    def test_oversized_plan_auto_fits_a1_and_prints_actual_scale(self):
+        from crane_plan.pprk_sheets import (
+            CalculatedSheetRenderContext,
+            draw_calculated_sheet,
+            plan_calculated_sheets,
+        )
+
+        project = _project()
+        project.site.boundary = [(-220, -160), (220, -160), (220, 160), (-220, 160)]
+        scenario = _scenario()
+        plans = plan_calculated_sheets(
+            _bundle(("SITE_PLAN", "JOINT_WORK_PLAN")), project, scenario
+        )
+
+        self.assertEqual([plan.sheet_format.name for plan in plans], ["A1", "A1"])
+        self.assertTrue(all(plan.actual_scale_denominator > 200 for plan in plans))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "auto-fit.pdf"
+            canvas = Canvas(str(path), pagesize=plans[0].sheet_format.page_size)
+            for plan in plans:
+                canvas.setPageSize(plan.sheet_format.page_size)
+                draw_calculated_sheet(
+                    canvas, plan, CalculatedSheetRenderContext(project, scenario)
+                )
+            canvas.save()
+            text = "\n".join(
+                page.extract_text() or "" for page in PdfReader(str(path)).pages
+            )
+
+        self.assertNotIn("ОЖИДАЕТ РАСЧЁТА", text)
+        self.assertGreaterEqual(text.count("Масштаб 1:"), 2)
+
+    def test_far_plan_zone_auto_fits_but_extreme_sections_still_fail_before_rendering(self):
         from crane_plan.models import RestrictedZone, RestrictedZoneKind
         from crane_plan.pprk_sheets import plan_calculated_sheets
 
@@ -329,8 +362,9 @@ class PPRKSheetTests(unittest.TestCase):
                 20,
             )
         ]
-        with self.assertRaisesRegex(ValueError, "A1"):
-            plan_calculated_sheets(_bundle(("SITE_PLAN",)), project, _scenario())
+        plan, = plan_calculated_sheets(_bundle(("SITE_PLAN",)), project, _scenario())
+        self.assertEqual(plan.sheet_format.name, "A1")
+        self.assertGreater(plan.actual_scale_denominator, 200)
 
         project = _project()
         project.parapet_m = 200

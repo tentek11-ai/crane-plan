@@ -97,6 +97,7 @@ class CalculatedSheetPlan:
     section_drawing: SectionDrawing | None = field(default=None, compare=False, repr=False)
     active_loads: tuple[PPRKActiveLoad, ...] | None = None
     pending_reason: str = ""
+    actual_scale_denominator: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -444,8 +445,45 @@ def _format_for_kind(
             max(1.0, (max_x - min_x) * plot_scale) + reserve,
             max(1.0, (max_y - min_y) * plot_scale),
         )
-        return choose_sheet_format(required, 2.5)
+        try:
+            return choose_sheet_format(required, 2.5)
+        except ValueError:
+            # Plan renderers use a fitted world-to-paper transform.  A1 is the
+            # maximum issue format; the actual reduced scale is printed.
+            return _FORMATS[-1]
     return _FORMATS[0]
+
+
+def _drawing_rect_for_kind(kind: str, sheet_format: SheetFormat) -> tuple[float, float, float, float]:
+    width, height = sheet_format.page_size
+    if kind in {"sozr", "route_plan"}:
+        return (20 * mm, 70 * mm, max(225 * mm, width - 195 * mm), height - 92 * mm)
+    if kind == "joint_work_plan":
+        return (22 * mm, 48 * mm, min(260 * mm, width - 29 * mm), height - 68 * mm)
+    return (22 * mm, 48 * mm, width - 29 * mm, height - 68 * mm)
+
+
+def _actual_plan_scale(
+    kind: str,
+    sheet_format: SheetFormat,
+    project: ProjectInput,
+    scenario: ScenarioResult,
+    crane_index: int | None,
+    verified_danger_zone_offset_m: float | None,
+) -> float:
+    from .plan_viewport import build_plan_viewport
+
+    bounds = (
+        _sozr_world_bounds(scenario, crane_index)
+        if kind in {"sozr", "route_plan"}
+        else calculated_plan_world_bounds(project, scenario, verified_danger_zone_offset_m)
+    )
+    return build_plan_viewport(
+        project,
+        sheet_format.page_size,
+        _drawing_rect_for_kind(kind, sheet_format),
+        bounds,
+    ).actual_scale_denominator
 
 
 _RENDER_KINDS = {
@@ -531,6 +569,18 @@ def plan_calculated_sheets(
                     item_end=item_end,
                     section_drawing=section_drawing,
                     active_loads=bundle.active_loads,
+                    actual_scale_denominator=(
+                        _actual_plan_scale(
+                            render_kind,
+                            sheet_format,
+                            project,
+                            scenario,
+                            crane_index,
+                            verified_danger_offset,
+                        )
+                        if render_kind in {"site_plan", "sozr", "route_plan", "joint_work_plan"}
+                        else 0.0
+                    ),
                 )
             )
     return tuple(result)
@@ -665,6 +715,12 @@ def draw_calculated_sheet(canvas, sheet, context):
         text = (f"Вариант {context.scenario_index + 1}; протокол {context.protocol_run_id or 'Не заполнено'}; "
                 f"результат {context.protocol_result_sha256[:12] or 'Не заполнено'}")
         canvas.drawString(22 * mm, sheet.sheet_format.page_size[1] - 18 * mm, text)
+        if sheet.actual_scale_denominator > 0:
+            canvas.drawRightString(
+                sheet.sheet_format.page_size[0] - 22 * mm,
+                sheet.sheet_format.page_size[1] - 18 * mm,
+                f"Масштаб 1:{round(sheet.actual_scale_denominator):d}",
+            )
         canvas.restoreState()
     def finish_page():
         identity()
