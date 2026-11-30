@@ -87,6 +87,7 @@ from .pprk_release_workflow import (
     prepare_accepted_release, prepare_publishable_release, prepare_release, publish_release,
     release_fingerprint, release_revision_fingerprint, require_selected_protocol, source_digest,
 )
+from .release_identity import APP_VERSION
 from .report import generate_report
 from .release_presentation import (
     external_status_from_label,
@@ -156,7 +157,6 @@ from .stability.serialization import (
 from .stability.service import analyse_variants_stability
 
 
-APP_VERSION = "3.4.5"
 APP_TITLE = f"КранПлан {APP_VERSION} — BIM-среда предварительной расстановки башенных кранов"
 
 
