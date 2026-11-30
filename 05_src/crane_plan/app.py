@@ -88,6 +88,10 @@ from .pprk_release_workflow import (
     release_fingerprint, release_revision_fingerprint, require_selected_protocol, source_digest,
 )
 from .release_identity import APP_VERSION, RELEASE_ID
+from .release_requisites import (
+    find_incomplete_release_requisites,
+    format_preliminary_release_prompt,
+)
 from .report import generate_report
 from .release_presentation import (
     external_status_from_label,
@@ -5288,6 +5292,27 @@ class CranePlanApp(tk.Tk):
                 self.run_calculation()
             inputs = self._current_release_inputs()
             project, scenario, verification, index = inputs
+            incomplete_requisites = find_incomplete_release_requisites(project)
+            if incomplete_requisites and "release_vars" in self.__dict__:
+                proceed = messagebox.askyesno(
+                    "Незаполненные реквизиты ППРк",
+                    format_preliminary_release_prompt(incomplete_requisites),
+                    parent=self,
+                )
+                if not proceed:
+                    if "release_tabs" in self.__dict__:
+                        self.release_tabs.select(0)
+                    self.status.set("Выпуск отменён: заполните или подтвердите реквизиты.")
+                    return
+                project.pprk_release = replace(
+                    project.pprk_release,
+                    status=ReleaseStatus.PRELIMINARY,
+                )
+                self.release_config = project.pprk_release
+                if "release_status_var" in self.__dict__:
+                    self.release_status_var.set(
+                        release_status_label(ReleaseStatus.PRELIMINARY)
+                    )
             fingerprint = release_fingerprint(*inputs)
             view = prepare_publishable_release(inputs, **self._release_stability_kwargs())
             saved_release_config = project.pprk_release
