@@ -132,9 +132,15 @@ def draw_sozr_sheet(
     # Keep the point table at paper size and give larger formats a genuinely
     # larger drawing viewport rather than blank paper.
     drawing=(20*mm,70*mm,max(225*mm,width-195*mm),height-92*mm)
-    scale=min(drawing[2]/max(max_x-min_x,1),drawing[3]/max(max_y-min_y,1))
-    def transform(point):
-        return (drawing[0]+(point[0]-min_x)*scale,drawing[1]+(point[1]-min_y)*scale)
+    from .plan_viewport import build_plan_viewport
+    viewport=build_plan_viewport(
+        project,
+        (width,height),
+        drawing,
+        (min_x,min_y,max_x,max_y),
+    )
+    viewport.draw_background(canvas)
+    transform=viewport.point
     cx,cy=transform((sozr_plan.crane_x,sozr_plan.crane_y)); edge,_=transform((sozr_plan.crane_x+sozr_plan.technical_radius_m,sozr_plan.crane_y))
     for contour in sozr_plan.admissible_contours:
         _polygon(canvas,contour,transform,colors.HexColor("#7EC8E3"),True)

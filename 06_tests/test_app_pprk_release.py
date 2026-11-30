@@ -682,8 +682,9 @@ class ReleaseEditorTests(unittest.TestCase):
             path.write_bytes(b"revised")
             self.assertNotEqual(snapshot, CranePlanApp._project_snapshot(project))
 
-    def test_sheet_too_large_for_a1_is_visible_before_render(self):
+    def test_sheet_too_large_for_nominal_scale_auto_fits_a1_before_render(self):
         from dataclasses import replace
+        from crane_plan.pprk_sheets import plan_calculated_sheets
         project, scenario, verification = _fixture()
         report = verification.protocol.verification
         check = replace(report.checks[0], code="DANGER_ZONE_INSIDE_SITE", measured_value=9.)
@@ -691,8 +692,18 @@ class ReleaseEditorTests(unittest.TestCase):
         project.site.boundary = [(-1000, -1000), (1000, -1000), (1000, 1000), (-1000, 1000)]
         release = app.prepare_release(project, scenario, verification)
         sheet = release.bundle.sheet("drawing.SITE_PLAN")
-        self.assertIn("A1", dict(sheet.fields).get("pending_reason", ""))
-        self.assertTrue(any(i.field_id == sheet.sheet_id for i in release.issues))
+        self.assertNotIn("pending_reason", dict(sheet.fields))
+        plan, = plan_calculated_sheets(
+            replace(release.bundle, parts=tuple(
+                part for part in release.bundle.parts
+                if part.part_id == "drawing.SITE_PLAN"
+            )),
+            release.project,
+            release.scenario,
+        )
+        self.assertEqual(plan.sheet_format.name, "A1")
+        self.assertGreater(plan.actual_scale_denominator, 200)
+        self.assertFalse(any(i.field_id == sheet.sheet_id for i in release.issues))
         release.require_requested_status()
 
     def test_preliminary_renders_physical_pending_sheets_for_missing_engine_evidence(self):

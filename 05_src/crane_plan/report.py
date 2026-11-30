@@ -317,23 +317,15 @@ def _plan_page(
     left,bottom=22*mm,48*mm; draw_w,draw_h=width-29*mm-right_panel_width,height-68*mm; transform=None
     if draw_w <= 80*mm:
         raise ValueError("Боковая панель оставляет недостаточно места для стройгенплана")
-    source=Path(project.source_plan_pdf) if project.source_plan_pdf else None
-    if source and source.exists() and project.plan_m_per_pixel>0:
-        left,bottom,shown_w,shown_h,scale=_pdf_layout(source,project.plan_render_scale,left,bottom,draw_w,draw_h,project.plan_crop_box)
-        if draw_source:
-            image=render_page(source,0,project.plan_render_scale,project.plan_crop_box,project.plan_background_intensity)
-            canvas.drawImage(ImageReader(image),left,bottom,shown_w,shown_h,preserveAspectRatio=True,mask="auto")
-        def transform(point):
-            px=project.plan_origin_x_px+point[0]/project.plan_m_per_pixel
-            py=project.plan_origin_y_px-point[1]/project.plan_m_per_pixel
-            return left+px*scale,bottom+(shown_h/scale-py)*scale
-    else:
-        # Use the same exact envelope as the format planner: crane radii and
-        # remote СОЗР/route geometry must not be clipped outside the site.
-        from .pprk_sheets import calculated_plan_world_bounds
-        min_x,min_y,max_x,max_y=calculated_plan_world_bounds(project,scenario,verified_danger_zone_offset_m)
-        scale=min(draw_w/max(1,max_x-min_x),draw_h/max(1,max_y-min_y))
-        transform=lambda p:(left+(p[0]-min_x)*scale,bottom+(p[1]-min_y)*scale)
+    # Use the same viewport on every plan-based sheet so the underlay and all
+    # engineering overlays share one calibrated transform.
+    from .plan_viewport import build_plan_viewport
+    from .pprk_sheets import calculated_plan_world_bounds
+    world_bounds=calculated_plan_world_bounds(project,scenario,verified_danger_zone_offset_m)
+    viewport=build_plan_viewport(project,(width,height),(left,bottom,draw_w,draw_h),world_bounds)
+    if draw_source:
+        viewport.draw_background(canvas)
+    transform=viewport.point
     _draw_polygon(canvas,project.site.boundary,transform,colors.black)
     _draw_polygon(canvas,project.site.building,transform,colors.HexColor("#0066CC"),colors.HexColor("#DCE6F1"),1.6)
     for zone in project.site.restricted_zones: _draw_polygon(canvas,zone,transform,RED,colors.HexColor("#FADBD8"),1.5)
@@ -841,7 +833,7 @@ def _installation_page(canvas: Canvas, project: ProjectInput, sheet_number: int)
 
 
 def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: ScenarioResult | None, variant_number: int, sheet_number: int):
-    font=_font(); width,height=landscape(A3); canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
+    font=_font(); width,height=canvas._pagesize; canvas.saveState(); canvas.setFont(font,14); canvas.setFillColor(NAVY)
     canvas.drawString(22*mm,height-13*mm,f"СХЕМА СОВМЕСТНОЙ РАБОТЫ ДВУХ БАШЕННЫХ КРАНОВ. ВАРИАНТ {variant_number}")
     if scenario is None or len(scenario.placements)<2 or not scenario.joint_plan:
         canvas.setFillColor(colors.black); canvas.setFont(font,11)
@@ -850,15 +842,16 @@ def _coordination_page(canvas: Canvas, project: ProjectInput, scenario: Scenario
         _sheet_frame(canvas,project,"Совместная работа двух кранов",str(sheet_number)); canvas.restoreState(); canvas.showPage(); return
     joint=scenario.joint_plan; placements=scenario.placements[:2]
     draw_left,draw_bottom,draw_w,draw_h=22*mm,48*mm,260*mm,height-68*mm
-    xs=[]; ys=[]
-    for p in placements:
-        radius=p.jib_length_m or p.max_radius_m; xs.extend([p.x-radius,p.x+radius]); ys.extend([p.y-radius,p.y+radius])
-    for poly in (project.site.boundary,project.site.building):
-        if poly:
-            b=polygon_bounds(poly); xs.extend([b[0],b[2]]); ys.extend([b[1],b[3]])
-    min_x,max_x=min(xs),max(xs); min_y,max_y=min(ys),max(ys); pad=2.0
-    scale=min(draw_w/max(1,max_x-min_x+2*pad),draw_h/max(1,max_y-min_y+2*pad))
-    transform=lambda p:(draw_left+(p[0]-min_x+pad)*scale,draw_bottom+(p[1]-min_y+pad)*scale)
+    from .plan_viewport import build_plan_viewport
+    from .pprk_sheets import calculated_plan_world_bounds
+    viewport=build_plan_viewport(
+        project,
+        (width,height),
+        (draw_left,draw_bottom,draw_w,draw_h),
+        calculated_plan_world_bounds(project,scenario),
+    )
+    viewport.draw_background(canvas)
+    transform=viewport.point
     _draw_polygon(canvas,project.site.boundary,transform,colors.black,None,1.1)
     _draw_polygon(canvas,project.site.building,transform,colors.HexColor("#0066CC"),colors.HexColor("#DCE6F1"),1.6)
     if joint.overlap_polygon:

@@ -307,6 +307,58 @@ class PPRKSheetTests(unittest.TestCase):
         self.assertIn("МАРШРУТЫ ПОДАЧИ", text)
         self.assertIn("К1-1", text)
 
+    def test_calibrated_plan_underlay_is_visible_on_every_plan_based_sheet(self):
+        import pypdfium2 as pdfium
+        from reportlab.lib import colors
+        from crane_plan.pprk_sheets import (
+            CalculatedSheetRenderContext,
+            draw_calculated_sheet,
+            plan_calculated_sheets,
+        )
+
+        project = _project()
+        scenario = _scenario()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "green-plan.pdf"
+            source_canvas = Canvas(str(source), pagesize=(400, 300))
+            source_canvas.setFillColor(colors.black)
+            source_canvas.rect(0, 0, 400, 300, stroke=0, fill=1)
+            source_canvas.save()
+            project.source_plan_pdf = str(source)
+            project.plan_render_scale = 1.5
+            project.plan_m_per_pixel = 0.25
+            project.plan_origin_x_px = 300
+            project.plan_origin_y_px = 225
+            project.plan_background_intensity = 1.0
+            plans = plan_calculated_sheets(
+                _bundle(("SITE_PLAN", "SOZR_PLAN", "ROUTE_PLAN", "JOINT_WORK_PLAN")),
+                project,
+                scenario,
+            )
+            path = Path(tmp) / "underlays.pdf"
+            canvas = Canvas(str(path), pagesize=plans[0].sheet_format.page_size)
+            for plan in plans:
+                canvas.setPageSize(plan.sheet_format.page_size)
+                draw_calculated_sheet(
+                    canvas, plan, CalculatedSheetRenderContext(project, scenario)
+                )
+            canvas.save()
+
+            with pdfium.PdfDocument(str(path)) as document:
+                underlay_pixels = []
+                for page in document:
+                    image = page.render(scale=0.5).to_pil().convert("RGB")
+                    underlay_pixels.append(sum(
+                        1 for red, green, blue in image.get_flattened_data()
+                        if red < 35 and green < 35 and blue < 35
+                    ))
+
+        self.assertEqual(
+            [plan.render_kind for plan in plans],
+            ["site_plan", "sozr", "sozr", "route_plan", "route_plan", "joint_work_plan"],
+        )
+        self.assertTrue(all(count > 1000 for count in underlay_pixels), underlay_pixels)
+
     def test_planner_auto_fits_required_plan_extents_on_a1(self):
         from crane_plan.pprk_sheets import plan_calculated_sheets
 
