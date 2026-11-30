@@ -784,10 +784,10 @@ class FullPPRkEndToEndTests(unittest.TestCase):
             ("drawing.SITE_PLAN", "site_plan", "A1", "СТРОЙГЕНПЛАН"),
             ("drawing.VERTICAL_SECTION", "vertical_section", "A2", "ВЫСОТНАЯ ПРИВЯЗКА"),
             ("drawing.LOAD_SCHEDULE", "load_schedule", "A3", "ГРУЗОВАЯ ВЕДОМОСТЬ"),
-            ("drawing.ROUTE_PLAN.1", "route_plan", "A2", "МАРШРУТЫ ПОДАЧИ И СОЗР. К1"),
-            ("drawing.ROUTE_PLAN.2", "route_plan", "A2", "МАРШРУТЫ ПОДАЧИ И СОЗР. К2"),
-            ("drawing.SOZR_PLAN.1", "sozr", "A2", "СОЗР. К1"),
-            ("drawing.SOZR_PLAN.2", "sozr", "A2", "СОЗР. К2"),
+            ("drawing.ROUTE_PLAN.1", "route_plan", "A1", "МАРШРУТЫ ПОДАЧИ И СОЗР. К1"),
+            ("drawing.ROUTE_PLAN.2", "route_plan", "A1", "МАРШРУТЫ ПОДАЧИ И СОЗР. К2"),
+            ("drawing.SOZR_PLAN.1", "sozr", "A1", "СОЗР. К1"),
+            ("drawing.SOZR_PLAN.2", "sozr", "A1", "СОЗР. К2"),
             ("drawing.JOINT_WORK_PLAN", "joint_work_plan", "A1", "СХЕМА СОВМЕСТНОЙ РАБОТЫ"),
             ("drawing.JOINT_WORK_SCHEDULE", "joint_work_schedule", "A3", "ГРАФИК СОВМЕСТНОЙ РАБОТЫ")]
         plans = plan_calculated_sheets(self.release.bundle, self.project, self.scenario)
