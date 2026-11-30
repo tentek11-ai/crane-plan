@@ -433,7 +433,9 @@ def _format_for_kind(
             min_x, min_y, max_x, max_y = _sozr_world_bounds(scenario, crane_index)
         else:
             min_x, min_y, max_x, max_y = calculated_plan_world_bounds(
-                project, scenario, verified_danger_zone_offset_m
+                project,
+                scenario,
+                verified_danger_zone_offset_m if kind == "site_plan" else None,
             )
         from .plan_viewport import combined_plan_world_bounds
         min_x, min_y, max_x, max_y = combined_plan_world_bounds(
@@ -475,7 +477,11 @@ def _actual_plan_scale(
     bounds = (
         _sozr_world_bounds(scenario, crane_index)
         if kind in {"sozr", "route_plan"}
-        else calculated_plan_world_bounds(project, scenario, verified_danger_zone_offset_m)
+        else calculated_plan_world_bounds(
+            project,
+            scenario,
+            verified_danger_zone_offset_m if kind == "site_plan" else None,
+        )
     )
     return build_plan_viewport(
         project,

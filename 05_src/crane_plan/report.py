@@ -299,6 +299,22 @@ def _merge_vector_background(overlay_page, source: Path, left: float, bottom: fl
     return result
 
 
+def _resolved_plan_danger_offset(project: ProjectInput) -> float | None:
+    """Resolve the optional legacy danger envelope used by `_plan_page`."""
+    try:
+        offsets = [
+            danger_zone_offset_from_outer_edge(
+                point.level_m,
+                project.loads[point.load_index].largest_dimension_m,
+            )
+            for point in project.work_points
+            if 0 <= point.load_index < len(project.loads)
+        ]
+        return max(offsets) if offsets else None
+    except NormativeInputError:
+        return None
+
+
 def _plan_page(
     canvas: Canvas,
     project: ProjectInput,
@@ -1214,7 +1230,11 @@ def _render_bundle_report(path, project, scenarios, selected_pages, document_sta
                     else calculated_plan_world_bounds(
                         project,
                         scenario,
-                        render_context.verified_danger_zone_offset_m,
+                        (
+                            render_context.verified_danger_zone_offset_m
+                            if plan.render_kind == "site_plan"
+                            else None
+                        ),
                     )
                 )
                 viewport = build_plan_viewport(
@@ -1478,8 +1498,20 @@ def _generate_report(
             plan_source=Path(project.source_plan_pdf) if project.source_plan_pdf else None; plan_vector=bool(plan_source and plan_source.exists() and project.plan_m_per_pixel>0 and tuple(project.plan_crop_box)==(0.0,0.0,1.0,1.0) and project.plan_background_intensity>=1.0)
             packet=io.BytesIO(); canvas=Canvas(packet,pagesize=landscape(A4)); _plan_page(canvas,project,scenario,index,draw_source=not plan_vector); canvas.save(); packet.seek(0); plan_page=PdfReader(packet).pages[0]
             if plan_vector:
-                pw,ph=landscape(A4); left,bottom,shown_w,shown_h,_=_pdf_layout(plan_source,project.plan_render_scale,22*mm,48*mm,pw-29*mm,ph-68*mm,project.plan_crop_box)
-                plan_page=_merge_vector_background(plan_page,plan_source,left,bottom,shown_w,shown_h)
+                from .plan_viewport import build_plan_viewport
+                from .pprk_sheets import calculated_plan_world_bounds
+                pw,ph=landscape(A4)
+                viewport=build_plan_viewport(
+                    project,
+                    (pw,ph),
+                    (22*mm,48*mm,pw-29*mm,ph-68*mm),
+                    calculated_plan_world_bounds(
+                        project, scenario, _resolved_plan_danger_offset(project)
+                    ),
+                )
+                plan_page=_merge_vector_background(
+                    plan_page, plan_source, *viewport.background_rect
+                )
             writer.add_page(plan_page)
             for placement in scenario.placements:
                 if placement.sozr_plan is not None:

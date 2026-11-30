@@ -395,6 +395,28 @@ class PPRKSheetTests(unittest.TestCase):
         joint = plan_calculated_sheets(_bundle(("JOINT_WORK_PLAN",)), project, _scenario())[0]
         self.assertAlmostEqual(joint.actual_scale_denominator, 200.0, places=1)
 
+    def test_joint_plan_scale_ignores_site_danger_offset_that_it_does_not_draw(self):
+        from crane_plan.pprk_sheets import plan_calculated_sheets
+
+        project = _project(); scenario = _scenario()
+        with_offset = plan_calculated_sheets(
+            _bound_bundle(("JOINT_WORK_PLAN",), scenario, danger_offset=12.75),
+            project,
+            scenario,
+        )[0]
+        without_offset_bundle = _bound_bundle(
+            ("JOINT_WORK_PLAN",), scenario, danger_offset=None
+        )
+        without_offset = plan_calculated_sheets(
+            without_offset_bundle, project, scenario
+        )[0]
+
+        self.assertEqual(with_offset.sheet_format, without_offset.sheet_format)
+        self.assertEqual(
+            with_offset.actual_scale_denominator,
+            without_offset.actual_scale_denominator,
+        )
+
     def test_oversized_plan_auto_fits_a1_and_prints_actual_scale(self):
         from crane_plan.pprk_sheets import (
             CalculatedSheetRenderContext,
