@@ -597,7 +597,9 @@ class PPRKSheetTests(unittest.TestCase):
         from crane_plan.report import _plan_page, _resolved_plan_danger_offset
 
         project = _project(); scenario = _scenario()
+        project.work_points = [WorkPoint(5, 0, 20, 0)]
         expected = _resolved_plan_danger_offset(project)
+        self.assertIsNotNone(expected)
         with tempfile.TemporaryDirectory() as tmp, patch(
             "crane_plan.pprk_sheets.calculated_plan_world_bounds",
             wraps=calculated_plan_world_bounds,
