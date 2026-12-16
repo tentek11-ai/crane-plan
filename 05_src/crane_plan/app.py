@@ -3927,7 +3927,7 @@ class CranePlanApp(tk.Tk):
         try:
             project = deepcopy(self._project(require_geometry=False))
             settings = self._stage1_settings()
-            catalog = self._stage1_catalog(settings.catalog_mode)
+            catalog = self._stage1_catalog()
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
                 messagebox.showwarning("Расчёт не запущен", _public_error(self, exc, "запустить расчёт"))
@@ -4273,7 +4273,7 @@ class CranePlanApp(tk.Tk):
 
     def _render_stage1_results(self, run) -> None:
         self.results.delete("1.0", "end")
-        if run.settings.catalog_mode == "research":
+        if getattr(getattr(run, "settings", None), "catalog_mode", "commercial") == "research":
             self.results.insert(
                 "end",
                 "ИССЛЕДОВАТЕЛЬСКИЙ РЕЖИМ — ПРИОРИТЕТ МОДЕЛИ ОТКЛЮЧЁН\n"
@@ -4617,7 +4617,7 @@ class CranePlanApp(tk.Tk):
             settings = self._stage1_settings()
             catalog_digest = (
                 self._stage1_run.catalog_digest
-                if self._stage1_run is not None else self._stage1_catalog(settings.catalog_mode).digest
+                if self._stage1_run is not None else self._stage1_catalog().digest
             )
             algorithm_version = (
                 self._stage1_run.algorithm_version
