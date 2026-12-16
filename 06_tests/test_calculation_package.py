@@ -142,6 +142,18 @@ def test_minimal_snapshot_contains_standard_case_and_geometry_not_blank_passport
     assert "author" not in json.dumps(snapshot, ensure_ascii=False)
 
 
+def test_settings_snapshot_records_catalog_mode_and_changes_canonical_input():
+    project = _project()
+    commercial = canonical_input_snapshot(project, CalculationSettings(), "catalog-v1")
+    research = canonical_input_snapshot(
+        project, replace(CalculationSettings(), catalog_mode="research"), "catalog-v1"
+    )
+
+    assert commercial["settings"]["catalog_mode"] == "commercial"
+    assert research["settings"]["catalog_mode"] == "research"
+    assert commercial != research
+
+
 def test_selected_unloading_geometry_does_not_change_engineering_snapshot():
     project = _project()
     first = canonical_input_snapshot(project, CalculationSettings(), "catalog-v1")

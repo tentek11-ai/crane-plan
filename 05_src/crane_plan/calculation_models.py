@@ -36,6 +36,7 @@ class CalculationSettings:
     time_limit_s: float = 120.0
     seed: int = 0
     priority: Literal["balanced", "speed", "cost"] = "balanced"
+    catalog_mode: Literal["commercial", "research"] = "commercial"
     # Entries are zero-based point/load indices and a one-based crane slot.
     fixed_assignments: tuple[tuple[int, int, int], ...] = ()
 

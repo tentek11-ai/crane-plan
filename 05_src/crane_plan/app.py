@@ -498,6 +498,7 @@ class CranePlanApp(tk.Tk):
         self.resource_root = resource_root or Path(__file__).parents[2]
         self.catalog_path = self.resource_root / "02_processed_data/cranes/crane_configurations.json"
         self.catalog_v3_path = self.resource_root / "02_processed_data/cranes/crane_configurations_v3.json"
+        self.catalog_research_v3_path = self.resource_root / "02_processed_data/cranes/crane_configurations_research_v3.json"
         self.loads_path = self.resource_root / "02_processed_data/loads/standard_monolithic_loads.json"
         self.project_root = Path.home() / "Documents" / "КранПлан проекты"
         self.user_crane_root = self.project_root / "Библиотека пользователя" / "краны"
@@ -3827,9 +3828,19 @@ class CranePlanApp(tk.Tk):
         self.loads_verified.set(False)
         self._reset_calculation_results()
 
-    def _stage1_catalog(self) -> CatalogBundle:
+    def _stage1_catalog(self, mode: str | None = None) -> CatalogBundle:
         """Load the exact offline catalog and normative evidence used by Stage 1."""
-        verified = tuple(load_catalog_v3(self.catalog_v3_path))
+        selected_mode = mode or "commercial"
+        if selected_mode not in {"commercial", "research"}:
+            raise ValueError("Неизвестный режим каталога кранов")
+        catalog_path = (
+            self.catalog_research_v3_path
+            if selected_mode == "research"
+            else self.catalog_v3_path
+        )
+        verified = tuple(load_catalog_v3(catalog_path))
+        if selected_mode == "research":
+            verified = tuple(replace(config, priority=0) for config in verified)
         # Stage 1 must optimize and independently verify the exact same
         # passport-backed configurations.  The legacy catalogue remains for
         # the old preview workflow, but mixing its IDs with V3 makes every
@@ -3838,7 +3849,7 @@ class CranePlanApp(tk.Tk):
             CraneConfiguration(
                 id=config.id,
                 model=config.model,
-                priority=config.priority,
+                priority=0 if selected_mode == "research" else config.priority,
                 jib_length_m=config.jib_length_m,
                 max_capacity_kg=max(point.capacity_kg for point in config.capacity_curve),
                 max_free_standing_hook_height_m=config.max_free_standing_hook_height_m,
@@ -3853,7 +3864,7 @@ class CranePlanApp(tk.Tk):
             for config in verified
         )
         rules_path = self.resource_root / "02_processed_data/regulations/fnp_461_rules.json"
-        parts = [self.catalog_v3_path.read_bytes(), rules_path.read_bytes()]
+        parts = [catalog_path.read_bytes(), rules_path.read_bytes()]
         digest = hashlib.sha256(b"\0".join(parts)).hexdigest()
         rule_digest = hashlib.sha256(rules_path.read_bytes()).hexdigest()
         normative = SourceLocator(

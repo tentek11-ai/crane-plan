@@ -722,6 +722,7 @@ def load_accepted_stage1_settings(project_dir: Path) -> CalculationSettings:
         time_limit_s=float(values["time_limit_s"]),
         seed=int(values["seed"]),
         priority=values["priority"],
+        catalog_mode=values.get("catalog_mode", "commercial"),
         fixed_assignments=tuple(tuple(int(item) for item in row) for row in values["fixed_assignments"]),
     )
 
