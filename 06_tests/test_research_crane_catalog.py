@@ -37,4 +37,3 @@ def test_research_catalog_keeps_commercial_catalog_unchanged():
 
     assert tuple(item.id for item in commercial) == ("LIEBHERR-130-ECB-6-60-V3",)
     assert commercial[0].priority == 1
-
