@@ -326,6 +326,7 @@ def run_stage1(
         catalog_digest=catalog.digest,
         catalog_version=catalog_version,
         algorithm_version=ALGORITHM_VERSION,
+        catalog_mode=settings.catalog_mode,
     )
     result_explanation = _no_result_reason(outcome, len(variants))
     diagnostics = tuple(outcome.issues)

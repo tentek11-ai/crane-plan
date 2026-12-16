@@ -2092,6 +2092,18 @@ class CranePlanApp(tk.Tk):
         self.stage1_time_limit = tk.StringVar(value="120")
         ttk.Label(options, text="Лимит расчёта, с").grid(row=9, column=0, padx=5, pady=5, sticky="e")
         ttk.Entry(options, textvariable=self.stage1_time_limit, width=10).grid(row=9, column=1, sticky="w")
+        self.research_catalog_mode = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            options,
+            text="Исследовательский подбор — без приоритета модели",
+            variable=self.research_catalog_mode,
+            command=self._reset_calculation_results,
+        ).grid(row=10, column=1, columnspan=3, sticky="w", pady=(6, 2))
+        ttk.Label(
+            options,
+            text="Только для научного сравнения; не для коммерческого выпуска.",
+            foreground="#C05000",
+        ).grid(row=11, column=1, columnspan=3, sticky="w", pady=(0, 5))
         calculation_bar=ttk.Frame(frame); calculation_bar.pack(fill="x",padx=10,pady=8)
         self.stage1_calculate_button = ttk.Button(
             calculation_bar, text="РАССЧИТАТЬ ВАРИАНТЫ", command=self._run_stage1_calculation,
@@ -3830,7 +3842,11 @@ class CranePlanApp(tk.Tk):
 
     def _stage1_catalog(self, mode: str | None = None) -> CatalogBundle:
         """Load the exact offline catalog and normative evidence used by Stage 1."""
-        selected_mode = mode or "commercial"
+        selected_mode = mode or (
+            "research"
+            if "research_catalog_mode" in self.__dict__ and self.research_catalog_mode.get()
+            else "commercial"
+        )
         if selected_mode not in {"commercial", "research"}:
             raise ValueError("Неизвестный режим каталога кранов")
         catalog_path = (
@@ -3883,8 +3899,13 @@ class CranePlanApp(tk.Tk):
         priority = self.priority.get() if "priority" in self.__dict__ else "balanced"
         if priority not in {"balanced", "speed", "cost"}:
             priority = "balanced"
+        catalog_mode = (
+            "research"
+            if "research_catalog_mode" in self.__dict__ and self.research_catalog_mode.get()
+            else "commercial"
+        )
         base = self._stage1_restored_settings or CalculationSettings()
-        return replace(base, time_limit_s=limit, priority=priority)
+        return replace(base, time_limit_s=limit, priority=priority, catalog_mode=catalog_mode)
 
     def _restore_stage1_settings(self, project_dir: Path) -> None:
         try:
@@ -3895,6 +3916,8 @@ class CranePlanApp(tk.Tk):
         self._stage1_restored_settings = settings
         self.priority.set(settings.priority)
         self.stage1_time_limit.set(f"{settings.time_limit_s:g}")
+        if "research_catalog_mode" in self.__dict__:
+            self.research_catalog_mode.set(settings.catalog_mode == "research")
 
     def _run_stage1_calculation(self) -> bool:
         """Start the public Stage 1 service without invoking PPRk completeness."""
@@ -3903,8 +3926,8 @@ class CranePlanApp(tk.Tk):
         self._stage1_results_owned = True
         try:
             project = deepcopy(self._project(require_geometry=False))
-            catalog = self._stage1_catalog()
             settings = self._stage1_settings()
+            catalog = self._stage1_catalog(settings.catalog_mode)
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
                 messagebox.showwarning("Расчёт не запущен", _public_error(self, exc, "запустить расчёт"))
@@ -4250,6 +4273,12 @@ class CranePlanApp(tk.Tk):
 
     def _render_stage1_results(self, run) -> None:
         self.results.delete("1.0", "end")
+        if run.settings.catalog_mode == "research":
+            self.results.insert(
+                "end",
+                "ИССЛЕДОВАТЕЛЬСКИЙ РЕЖИМ — ПРИОРИТЕТ МОДЕЛИ ОТКЛЮЧЁН\n"
+                "Результат предназначен для научного сравнения, а не для коммерческого выпуска.\n\n",
+            )
         if run.no_result_reason:
             self.results.insert(
                 "end", public_diagnostic("", run.no_result_reason) + "\n\n",
@@ -4588,7 +4617,7 @@ class CranePlanApp(tk.Tk):
             settings = self._stage1_settings()
             catalog_digest = (
                 self._stage1_run.catalog_digest
-                if self._stage1_run is not None else self._stage1_catalog().digest
+                if self._stage1_run is not None else self._stage1_catalog(settings.catalog_mode).digest
             )
             algorithm_version = (
                 self._stage1_run.algorithm_version
