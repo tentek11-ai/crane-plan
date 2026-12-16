@@ -498,6 +498,7 @@ class CranePlanApp(tk.Tk):
         self.resource_root = resource_root or Path(__file__).parents[2]
         self.catalog_path = self.resource_root / "02_processed_data/cranes/crane_configurations.json"
         self.catalog_v3_path = self.resource_root / "02_processed_data/cranes/crane_configurations_v3.json"
+        self.catalog_research_v3_path = self.resource_root / "02_processed_data/cranes/crane_configurations_research_v3.json"
         self.loads_path = self.resource_root / "02_processed_data/loads/standard_monolithic_loads.json"
         self.project_root = Path.home() / "Documents" / "КранПлан проекты"
         self.user_crane_root = self.project_root / "Библиотека пользователя" / "краны"
@@ -2091,6 +2092,18 @@ class CranePlanApp(tk.Tk):
         self.stage1_time_limit = tk.StringVar(value="120")
         ttk.Label(options, text="Лимит расчёта, с").grid(row=9, column=0, padx=5, pady=5, sticky="e")
         ttk.Entry(options, textvariable=self.stage1_time_limit, width=10).grid(row=9, column=1, sticky="w")
+        self.research_catalog_mode = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            options,
+            text="Исследовательский подбор — без приоритета модели",
+            variable=self.research_catalog_mode,
+            command=self._reset_calculation_results,
+        ).grid(row=10, column=1, columnspan=3, sticky="w", pady=(6, 2))
+        ttk.Label(
+            options,
+            text="Только для научного сравнения; не для коммерческого выпуска.",
+            foreground="#C05000",
+        ).grid(row=11, column=1, columnspan=3, sticky="w", pady=(0, 5))
         calculation_bar=ttk.Frame(frame); calculation_bar.pack(fill="x",padx=10,pady=8)
         self.stage1_calculate_button = ttk.Button(
             calculation_bar, text="РАССЧИТАТЬ ВАРИАНТЫ", command=self._run_stage1_calculation,
@@ -3827,9 +3840,23 @@ class CranePlanApp(tk.Tk):
         self.loads_verified.set(False)
         self._reset_calculation_results()
 
-    def _stage1_catalog(self) -> CatalogBundle:
+    def _stage1_catalog(self, mode: str | None = None) -> CatalogBundle:
         """Load the exact offline catalog and normative evidence used by Stage 1."""
-        verified = tuple(load_catalog_v3(self.catalog_v3_path))
+        selected_mode = mode or (
+            "research"
+            if "research_catalog_mode" in self.__dict__ and self.research_catalog_mode.get()
+            else "commercial"
+        )
+        if selected_mode not in {"commercial", "research"}:
+            raise ValueError("Неизвестный режим каталога кранов")
+        catalog_path = (
+            self.catalog_research_v3_path
+            if selected_mode == "research"
+            else self.catalog_v3_path
+        )
+        verified = tuple(load_catalog_v3(catalog_path))
+        if selected_mode == "research":
+            verified = tuple(replace(config, priority=0) for config in verified)
         # Stage 1 must optimize and independently verify the exact same
         # passport-backed configurations.  The legacy catalogue remains for
         # the old preview workflow, but mixing its IDs with V3 makes every
@@ -3838,7 +3865,7 @@ class CranePlanApp(tk.Tk):
             CraneConfiguration(
                 id=config.id,
                 model=config.model,
-                priority=config.priority,
+                priority=0 if selected_mode == "research" else config.priority,
                 jib_length_m=config.jib_length_m,
                 max_capacity_kg=max(point.capacity_kg for point in config.capacity_curve),
                 max_free_standing_hook_height_m=config.max_free_standing_hook_height_m,
@@ -3853,7 +3880,7 @@ class CranePlanApp(tk.Tk):
             for config in verified
         )
         rules_path = self.resource_root / "02_processed_data/regulations/fnp_461_rules.json"
-        parts = [self.catalog_v3_path.read_bytes(), rules_path.read_bytes()]
+        parts = [catalog_path.read_bytes(), rules_path.read_bytes()]
         digest = hashlib.sha256(b"\0".join(parts)).hexdigest()
         rule_digest = hashlib.sha256(rules_path.read_bytes()).hexdigest()
         normative = SourceLocator(
@@ -3872,8 +3899,13 @@ class CranePlanApp(tk.Tk):
         priority = self.priority.get() if "priority" in self.__dict__ else "balanced"
         if priority not in {"balanced", "speed", "cost"}:
             priority = "balanced"
+        catalog_mode = (
+            "research"
+            if "research_catalog_mode" in self.__dict__ and self.research_catalog_mode.get()
+            else "commercial"
+        )
         base = self._stage1_restored_settings or CalculationSettings()
-        return replace(base, time_limit_s=limit, priority=priority)
+        return replace(base, time_limit_s=limit, priority=priority, catalog_mode=catalog_mode)
 
     def _restore_stage1_settings(self, project_dir: Path) -> None:
         try:
@@ -3884,6 +3916,8 @@ class CranePlanApp(tk.Tk):
         self._stage1_restored_settings = settings
         self.priority.set(settings.priority)
         self.stage1_time_limit.set(f"{settings.time_limit_s:g}")
+        if "research_catalog_mode" in self.__dict__:
+            self.research_catalog_mode.set(settings.catalog_mode == "research")
 
     def _run_stage1_calculation(self) -> bool:
         """Start the public Stage 1 service without invoking PPRk completeness."""
@@ -3892,8 +3926,8 @@ class CranePlanApp(tk.Tk):
         self._stage1_results_owned = True
         try:
             project = deepcopy(self._project(require_geometry=False))
-            catalog = self._stage1_catalog()
             settings = self._stage1_settings()
+            catalog = self._stage1_catalog()
         except (ValueError, OSError) as exc:
             if "tk" in self.__dict__:
                 messagebox.showwarning("Расчёт не запущен", _public_error(self, exc, "запустить расчёт"))
@@ -4239,6 +4273,12 @@ class CranePlanApp(tk.Tk):
 
     def _render_stage1_results(self, run) -> None:
         self.results.delete("1.0", "end")
+        if getattr(getattr(run, "settings", None), "catalog_mode", "commercial") == "research":
+            self.results.insert(
+                "end",
+                "ИССЛЕДОВАТЕЛЬСКИЙ РЕЖИМ — ПРИОРИТЕТ МОДЕЛИ ОТКЛЮЧЁН\n"
+                "Результат предназначен для научного сравнения, а не для коммерческого выпуска.\n\n",
+            )
         if run.no_result_reason:
             self.results.insert(
                 "end", public_diagnostic("", run.no_result_reason) + "\n\n",

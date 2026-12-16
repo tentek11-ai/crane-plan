@@ -137,6 +137,8 @@ def _validate_snapshot(snapshot) -> None:
     _require_int(settings["seed"], "snapshot.settings.seed")
     if settings["priority"] not in {"balanced", "speed", "cost"}:
         raise ValueError("snapshot.settings.priority is invalid")
+    if settings.get("catalog_mode", "commercial") not in {"commercial", "research"}:
+        raise ValueError("snapshot.settings.catalog_mode is invalid")
     assignments = _require_sequence(settings["fixed_assignments"], "snapshot.settings.fixed_assignments")
     for index, assignment in enumerate(assignments):
         assignment = _require_sequence(assignment, f"snapshot.settings.fixed_assignments[{index}]")
@@ -709,6 +711,8 @@ def _settings_snapshot(settings: CalculationSettings) -> dict[str, object]:
     seed = _require_int(settings.seed, "settings.seed")
     if settings.priority not in {"balanced", "speed", "cost"}:
         raise ValueError("settings.priority is invalid")
+    if settings.catalog_mode not in {"commercial", "research"}:
+        raise ValueError("settings.catalog_mode is invalid")
     assignments = []
     for index, assignment in enumerate(_require_sequence(settings.fixed_assignments, "settings.fixed_assignments")):
         row = _require_sequence(assignment, f"settings.fixed_assignments[{index}]")
@@ -723,6 +727,7 @@ def _settings_snapshot(settings: CalculationSettings) -> dict[str, object]:
         **numeric,
         "seed": seed,
         "priority": settings.priority,
+        "catalog_mode": settings.catalog_mode,
         "fixed_assignments": assignments,
     }
 

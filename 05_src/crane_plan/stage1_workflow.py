@@ -326,6 +326,7 @@ def run_stage1(
         catalog_digest=catalog.digest,
         catalog_version=catalog_version,
         algorithm_version=ALGORITHM_VERSION,
+        catalog_mode=settings.catalog_mode,
     )
     result_explanation = _no_result_reason(outcome, len(variants))
     diagnostics = tuple(outcome.issues)
@@ -722,6 +723,7 @@ def load_accepted_stage1_settings(project_dir: Path) -> CalculationSettings:
         time_limit_s=float(values["time_limit_s"]),
         seed=int(values["seed"]),
         priority=values["priority"],
+        catalog_mode=values.get("catalog_mode", "commercial"),
         fixed_assignments=tuple(tuple(int(item) for item in row) for row in values["fixed_assignments"]),
     )
 

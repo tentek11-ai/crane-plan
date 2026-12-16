@@ -33,6 +33,7 @@ from .report import (
 
 METADATA_FONT_SIZE = 7.0
 SOZR_TABLE_FONT_SIZE = 7.0
+RESEARCH_MODE_MARKER = "ИССЛЕДОВАТЕЛЬСКИЙ РЕЖИМ — ПРИОРИТЕТ МОДЕЛИ ОТКЛЮЧЁН"
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Stage1ReportMetadata:
     catalog_digest: str
     catalog_version: str
     algorithm_version: str
+    catalog_mode: str = "commercial"
 
     def __post_init__(self) -> None:
         if not isinstance(self.search_status, SearchStatus):
@@ -51,6 +53,8 @@ class Stage1ReportMetadata:
             raise ValueError("catalog_digest must be a complete SHA-256 digest")
         if not self.catalog_version.strip() or not self.algorithm_version.strip():
             raise ValueError("catalog and algorithm versions are required")
+        if self.catalog_mode not in {"commercial", "research"}:
+            raise ValueError("catalog_mode is invalid")
 
     @classmethod
     def from_search_outcome(
@@ -60,10 +64,11 @@ class Stage1ReportMetadata:
         catalog_digest: str,
         catalog_version: str,
         algorithm_version: str,
+        catalog_mode: str = "commercial",
     ) -> "Stage1ReportMetadata":
         if not isinstance(outcome, SearchOutcome):
             raise TypeError("outcome must be SearchOutcome")
-        return cls(outcome.status, catalog_digest, catalog_version, algorithm_version)
+        return cls(outcome.status, catalog_digest, catalog_version, algorithm_version, catalog_mode)
 
 
 def _metadata_lines(
@@ -92,7 +97,11 @@ def _metadata_lines(
         f"Паспорт {index}: {identity}"
         for index, identity in enumerate(passport_sources, 1)
     ) or ("Паспорт каталога: идентификаторы конфигураций в протоколе",)
+    research_lines = (
+        (RESEARCH_MODE_MARKER,) if metadata.catalog_mode == "research" else ()
+    )
     return (
+        *research_lines,
         f"Вариант: {variant.candidate_id}; ранг {variant.rank}",
         f"Конфигурации каталога: {configurations}",
         f"Каталог: {metadata.catalog_version}; SHA-256 {metadata.catalog_digest}",

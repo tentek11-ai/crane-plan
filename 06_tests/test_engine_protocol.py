@@ -98,9 +98,9 @@ class ProtocolTests(unittest.TestCase):
     def test_protocol_records_release_provenance_without_changing_engine_hashes(self):
         protocol = make_protocol()
 
-        self.assertEqual(protocol.app_version, "3.4.6")
+        self.assertEqual(protocol.app_version, "3.4.7-research")
         self.assertEqual(protocol.engine_version, protocol.algorithm_version)
-        self.assertEqual(protocol.release_id, "CRANEPLAN-3.4.6")
+        self.assertEqual(protocol.release_id, "CRANEPLAN-3.4.7-RESEARCH")
         self.assertEqual(protocol.calculated_at, protocol.created_at)
         self.assertEqual(protocol.catalog_version, "catalog-3")
         self.assertEqual(protocol.input_sha256, make_protocol().input_sha256)

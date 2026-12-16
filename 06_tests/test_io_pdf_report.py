@@ -43,12 +43,12 @@ class ProjectIOTests(unittest.TestCase):
             restored = load_project(path)
 
         self.assertEqual(payload["schema_version"], 6)
-        self.assertEqual(payload["app_version"], "3.4.6")
+        self.assertEqual(payload["app_version"], "3.4.7-research")
         self.assertEqual(payload["engine_version"], "3.2.7")
         self.assertEqual(payload["catalog_version"], "3.0.0-2026-10-20")
         self.assertEqual(payload["calculated_at"], "2026-11-30T12:00:00+03:00")
-        self.assertEqual(payload["release_id"], "CRANEPLAN-3.4.6")
-        self.assertEqual(restored.release_id, "CRANEPLAN-3.4.6")
+        self.assertEqual(payload["release_id"], "CRANEPLAN-3.4.7-RESEARCH")
+        self.assertEqual(restored.release_id, "CRANEPLAN-3.4.7-RESEARCH")
 
     def test_legacy_project_loads_with_empty_calculation_provenance(self):
         project = sample_project()
